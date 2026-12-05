@@ -1,0 +1,147 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  height: var(--size-control);
+  padding: 0 calc(var(--sp-4) + var(--sp-1)); /* md: px 10 */
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font: var(--t-button);
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background-color var(--dur-1) linear,
+    border-color var(--dur-1) linear,
+    color var(--dur-1) linear;
+}
+
+.button svg {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+/* Sizes (§3.7): sm h24 px8 · md h28 px10 · lg h32 px12 · xl h40 px16 at 14 px */
+.sm {
+  height: var(--size-control-sm);
+  padding: 0 var(--sp-4);
+}
+
+.lg {
+  height: var(--size-control-lg);
+  padding: 0 var(--sp-5);
+}
+
+.xl {
+  height: var(--size-control-xl);
+  padding: 0 var(--sp-6);
+  font: var(--t-button-xl);
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+/* Variants */
+.primary {
+  background: var(--accent-fill);
+  color: var(--text-on-fill);
+}
+
+.primary:not([aria-disabled='true']):hover {
+  background: var(--accent-fill-hover);
+}
+
+.primary:not([aria-disabled='true']):active {
+  background: var(--accent-fill-press);
+}
+
+.secondary {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+.secondary:not([aria-disabled='true']):hover {
+  background: var(--bg-active);
+}
+
+.secondary:not([aria-disabled='true']):active {
+  background: var(--bg-raised);
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.ghost:not([aria-disabled='true']):hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.ghost:not([aria-disabled='true']):active {
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.danger {
+  background: var(--danger-fill);
+  color: var(--text-on-fill);
+}
+
+.danger:not([aria-disabled='true']):hover {
+  background: var(--danger-fill-hover);
+}
+
+.danger:not([aria-disabled='true']):active {
+  background: var(--danger-fill-press);
+}
+
+/* Disabled: 40% opacity; stays focusable so the tooltip can explain why. */
+.button[aria-disabled='true'] {
+  opacity: 0.4;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.busy .label,
+.busy .icon {
+  visibility: hidden;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2000ms;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

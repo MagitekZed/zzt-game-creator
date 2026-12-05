@@ -1,0 +1,87 @@
+/* 11/500 pills h16 (§3.7). */
+.badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: 16px;
+  min-width: 16px;
+  padding: 0 var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font: var(--t-caption);
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+  --badge-color: var(--text-2);
+  --badge-bg: var(--bg-hover);
+}
+
+.circle {
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  font: 600 9px/1 var(--font-ui);
+}
+
+.square {
+  border-radius: var(--radius-xs);
+}
+
+.neutral {
+  --badge-color: var(--text-2);
+  --badge-bg: var(--bg-hover);
+}
+
+.accent {
+  --badge-color: var(--accent);
+  --badge-bg: var(--accent-subtle);
+}
+
+.info {
+  --badge-color: var(--info);
+  --badge-bg: var(--info-bg);
+}
+
+.warn {
+  --badge-color: var(--warn);
+  --badge-bg: var(--warn-bg);
+}
+
+.error {
+  --badge-color: var(--error);
+  --badge-bg: var(--error-bg);
+}
+
+.block {
+  --badge-color: var(--block);
+  --badge-bg: var(--block-bg);
+}
+
+.ok {
+  --badge-color: var(--ok);
+  --badge-bg: var(--ok-bg);
+}
+
+.style {
+  --badge-color: var(--style);
+  --badge-bg: var(--bg-hover);
+}
+
+.outline {
+  border-color: var(--badge-color);
+  color: var(--badge-color);
+}
+
+.soft {
+  background: var(--badge-bg);
+  color: var(--badge-color);
+}
+
+.solid {
+  background: var(--badge-color);
+  color: var(--text-inverse);
+}

@@ -1,0 +1,30 @@
+.combo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font: inherit;
+  vertical-align: middle;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: var(--size-chip);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-kbd);
+  color: var(--text-2);
+  font: var(--t-kbd);
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.quiet {
+  color: var(--text-3);
+}

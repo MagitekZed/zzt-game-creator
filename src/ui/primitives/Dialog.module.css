@@ -1,0 +1,143 @@
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-scrim);
+}
+
+/* Scrim 0 → .55 over 180 ms (§22). */
+.scrim {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-scrim);
+  background: var(--scrim);
+  animation: scrim-in var(--dur-3) linear both;
+}
+
+.root[data-state='closed'] .scrim {
+  animation: fade-out var(--dur-exit-3) var(--ease-in) both;
+}
+
+.positioner {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-9);
+  pointer-events: none;
+}
+
+.top {
+  align-items: flex-start;
+  padding-top: 15vh;
+}
+
+/* Panel: radius 8, E3; opacity + scale .98 → 1 over 200 ms, 40 ms after the scrim. */
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--e3);
+  color: var(--text-1);
+  pointer-events: auto;
+  outline: none;
+  animation: panel-in var(--dur-dialog) var(--ease-out) var(--delay-dialog) both;
+}
+
+.root[data-state='closed'] .panel {
+  animation: fade-out var(--dur-exit-3) var(--ease-in) both;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-6) var(--sp-6) 0 var(--sp-7);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: var(--t-title);
+  color: var(--text-1);
+}
+
+.close {
+  flex: none;
+  align-self: flex-start;
+}
+
+.description {
+  flex: none;
+  padding: var(--sp-2) var(--sp-7) 0;
+  font: var(--t-body);
+  color: var(--text-2);
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.padded {
+  padding: var(--sp-6) var(--sp-7);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-7) var(--sp-7);
+}
+
+.footerStart {
+  margin-right: auto;
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: scale(calc(1 - 0.02 * var(--motion)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

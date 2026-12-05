@@ -1,0 +1,8 @@
+/* Pixel art: never smoothed, never rounded (§3.5). */
+.glyph {
+  display: inline-block;
+  flex: none;
+  border-radius: var(--radius-none);
+  image-rendering: pixelated;
+  vertical-align: middle;
+}

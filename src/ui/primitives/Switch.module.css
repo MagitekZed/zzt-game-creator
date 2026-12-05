@@ -1,0 +1,80 @@
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.label {
+  font: var(--t-body);
+  color: var(--text-1);
+}
+
+.description {
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+.disabled {
+  opacity: 0.4;
+}
+
+/* 28 × 16 track, 12 px knob, 120 ms --ease-out (§3.7). */
+.switch {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-input);
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out);
+}
+
+.knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-2);
+  /* The knob jumps instead of sliding under reduced motion (--motion: 0). */
+  transition:
+    transform calc(var(--dur-2) * var(--motion)) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out);
+}
+
+.switch[aria-checked='true'] {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+
+.switch[aria-checked='true'] .knob {
+  transform: translateX(12px);
+  background: var(--text-on-fill);
+}
+
+.switch:not([aria-disabled='true']):hover .knob {
+  background: var(--text-1);
+}
+
+.switch[aria-checked='true']:not([aria-disabled='true']):hover {
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
+}
+
+.sm {
+  margin-top: 0;
+}

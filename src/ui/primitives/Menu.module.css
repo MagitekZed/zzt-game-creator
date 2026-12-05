@@ -1,0 +1,98 @@
+.menu {
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-2);
+  max-height: min(var(--zgc-available, 80vh), 80vh);
+  overflow-y: auto;
+  outline: none;
+  user-select: none;
+}
+
+/* Rows 28 h (§2.4). */
+.item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--size-row);
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font: var(--t-body);
+  white-space: nowrap;
+  outline: none;
+}
+
+.item:focus,
+.item[data-active] {
+  background: var(--bg-hover);
+}
+
+.item:focus-visible {
+  outline: none;
+}
+
+.item[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+
+.item[aria-disabled='true'] {
+  color: var(--text-disabled);
+  background: transparent;
+}
+
+.danger {
+  color: var(--block);
+}
+
+.leading {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--text-2);
+}
+
+.leading svg {
+  width: 14px;
+  height: 14px;
+}
+
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Shortcut right-aligned in 12 px mono --text-3 (§2.4). */
+.shortcut {
+  flex: none;
+  margin-left: var(--sp-6);
+  font: 400 12px/16px var(--font-mono);
+  color: var(--text-3);
+}
+
+.chevron {
+  display: inline-flex;
+  flex: none;
+  margin-right: calc(-1 * var(--sp-2));
+  color: var(--text-3);
+}
+
+.separator {
+  flex: none;
+  height: 1px;
+  margin: var(--sp-2) calc(-1 * var(--sp-2));
+  background: var(--border-subtle);
+}
+
+.groupLabel {
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-3);
+}

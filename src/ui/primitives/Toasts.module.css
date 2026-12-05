@@ -1,0 +1,107 @@
+/* Bottom-centre, 8 px above the StatusBar, max-w 360, max 3 stacked (§3.7). */
+.region {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--size-statusbar) + var(--sp-4));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  width: max-content;
+  max-width: min(var(--size-toast-max), calc(100vw - 2 * var(--sp-6)));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  width: 100%;
+  min-height: var(--size-control-lg);
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-body);
+  pointer-events: auto;
+  animation: toast-in var(--dur-3) var(--ease-out) both;
+}
+
+.toast[data-state='closed'] {
+  animation: toast-out var(--dur-exit-2) var(--ease-in) both;
+  pointer-events: none;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 5px;
+}
+
+.icon svg {
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.info .icon {
+  color: var(--info);
+}
+
+.success .icon {
+  color: var(--ok);
+}
+
+.warning .icon {
+  color: var(--warn);
+}
+
+.error .icon {
+  color: var(--block);
+}
+
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2) 0;
+}
+
+.title {
+  font: var(--t-strong);
+}
+
+.message {
+  overflow-wrap: break-word;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(8px * var(--motion)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

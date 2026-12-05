@@ -1,0 +1,122 @@
+/* AppShell placeholder layout (UI-SPEC §2.1). WP0a initial stub; WP1 replaces it. */
+.shell {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr) 28px;
+  background: var(--bg-app);
+  color: var(--text-1);
+  overflow: hidden;
+}
+
+.top,
+.status {
+  display: flex;
+  min-width: 0;
+  background: var(--bg-panel);
+}
+
+.top {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.status {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.body {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.home {
+  min-height: 0;
+  overflow: auto;
+}
+
+.rail,
+.left,
+.right {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-panel);
+  z-index: var(--z-dock);
+}
+
+.rail,
+.left {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.right {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.center {
+  display: grid;
+  grid-template-rows: 40px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.centerHeader {
+  display: flex;
+  min-width: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.well {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-well);
+  overflow: hidden;
+}
+
+.drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+  z-index: var(--z-bottom-drawer);
+}
+
+.help {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 520px;
+  display: flex;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  z-index: var(--z-help-drawer);
+}
+
+.palette {
+  position: fixed;
+  top: 15vh;
+  left: 50%;
+  width: 600px;
+  height: 320px;
+  transform: translateX(-50%);
+  display: flex;
+  background: var(--bg-raised);
+  border-radius: var(--radius-lg);
+  z-index: var(--z-popover);
+}
+
+.playtest {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: var(--bg-app);
+  z-index: var(--z-playtest);
+}

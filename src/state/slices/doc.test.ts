@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { E } from '../../core/elements'
+import { createWorld } from '../../core/create'
+import { storeWith, tileAt, withTile, worldWithBoards } from '../testUtils'
+import { COALESCE_MS } from './history'
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: 1_000_000 })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('doc.apply', () => {
+  it('replaces the world, records one history entry and bumps rev + the changed board rev only', () => {
+    const store = storeWith(worldWithBoards(3))
+    const s0 = store.getState()
+    const rev0 = s0.doc.rev
+    const revs0 = s0.doc.boardRevs
+    const changed = s0.doc.apply('Paint 1 tile', (w) => withTile(w, 1, 5, 5, E.SOLID, 0x0e))
+    const s1 = store.getState()
+    expect(changed).toBe(true)
+    expect(tileAt(s1.doc.world, 1, 5, 5)).toEqual({ element: E.SOLID, color: 0x0e })
+    expect(s1.doc.rev).toBe(rev0 + 1)
+    expect(s1.doc.boardRevs[1]).toBe(s1.doc.rev)
+    expect(s1.doc.boardRevs[0]).toBe(revs0[0])
+    expect(s1.doc.boardRevs[2]).toBe(revs0[2])
+    expect(s1.history.past).toHaveLength(1)
+    expect(s1.history.past[0].label).toBe('Paint 1 tile')
+    expect(s1.history.past[0].world).toBe(s0.doc.world)
+    expect(s1.history.past[0].boardIndex).toBe(1)
+  })
+
+  it('is a no-op (no history, no rev) when fn returns the same world', () => {
+    const store = storeWith()
+    const rev = store.getState().doc.rev
+    expect(store.getState().doc.apply('Nothing', (w) => w)).toBe(false)
+    expect(store.getState().doc.rev).toBe(rev)
+    expect(store.getState().history.past).toHaveLength(0)
+  })
+
+  it('keeps boardRevs aligned when boards are added', () => {
+    const store = storeWith(worldWithBoards(2))
+    store.getState().doc.apply('Add board', (w) => ({ ...w, boards: [...w.boards, worldWithBoards(2).boards[1]] }))
+    const s = store.getState()
+    expect(s.doc.boardRevs).toHaveLength(3)
+    expect(s.doc.boardRevs[2]).toBe(s.doc.rev)
+  })
+
+  it('clears the redo stack on a new change', () => {
+    const store = storeWith()
+    store.getState().doc.apply('A', (w) => withTile(w, 0, 3, 3, E.SOLID, 1))
+    store.getState().history.undo()
+    expect(store.getState().history.future).toHaveLength(1)
+    store.getState().doc.apply('B', (w) => withTile(w, 0, 4, 4, E.SOLID, 1))
+    expect(store.getState().history.future).toHaveLength(0)
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['B'])
+  })
+
+  it('records an undoable meta change with opts.meta', () => {
+    const store = storeWith()
+    store.getState().doc.apply('Favourite', (w) => w, { meta: (m) => ({ ...m, favourites: [E.LION] }) })
+    expect(store.getState().doc.meta.favourites).toEqual([E.LION])
+    store.getState().history.undo()
+    expect(store.getState().doc.meta.favourites).toEqual([])
+    store.getState().history.redo()
+    expect(store.getState().doc.meta.favourites).toEqual([E.LION])
+  })
+})
+
+describe('coalescing', () => {
+  it('merges changes with the same key within the window', () => {
+    const store = storeWith()
+    store.getState().doc.apply('Edit title', (w) => withTile(w, 0, 2, 2, E.SOLID, 1), { coalesceKey: 'field:title' })
+    vi.advanceTimersByTime(COALESCE_MS - 100)
+    store.getState().doc.apply('Edit title', (w) => withTile(w, 0, 2, 2, E.SOLID, 2), { coalesceKey: 'field:title' })
+    vi.advanceTimersByTime(COALESCE_MS - 100)
+    store.getState().doc.apply('Edit title', (w) => withTile(w, 0, 2, 2, E.SOLID, 3), { coalesceKey: 'field:title' })
+    expect(store.getState().history.past).toHaveLength(1)
+    store.getState().history.undo()
+    expect(tileAt(store.getState().doc.world, 0, 2, 2).element).toBe(E.EMPTY)
+  })
+
+  it('starts a new entry after the window, for another key, or without a key', () => {
+    const store = storeWith()
+    const doc = () => store.getState().doc
+    doc().apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 1), { coalesceKey: 'k' })
+    vi.advanceTimersByTime(COALESCE_MS + 1)
+    doc().apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 2), { coalesceKey: 'k' })
+    doc().apply('B', (w) => withTile(w, 0, 2, 2, E.SOLID, 3), { coalesceKey: 'other' })
+    doc().apply('C', (w) => withTile(w, 0, 2, 2, E.SOLID, 4))
+    doc().apply('C', (w) => withTile(w, 0, 2, 2, E.SOLID, 5))
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['A', 'A', 'B', 'C', 'C'])
+  })
+
+  it('honours a custom window (text session 2 s)', () => {
+    const store = storeWith()
+    store.getState().doc.apply('Type', (w) => withTile(w, 0, 2, 2, E.TEXT_BLUE, 65), { coalesceKey: 'text:1', coalesceWindowMs: 2000 })
+    vi.advanceTimersByTime(1500)
+    store.getState().doc.apply('Type', (w) => withTile(w, 0, 3, 2, E.TEXT_BLUE, 66), { coalesceKey: 'text:1', coalesceWindowMs: 2000 })
+    expect(store.getState().history.past).toHaveLength(1)
+  })
+
+  it('does not merge into an entry that was undone and redone', () => {
+    const store = storeWith()
+    store.getState().doc.apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 1), { coalesceKey: 'k' })
+    store.getState().history.undo()
+    store.getState().history.redo()
+    store.getState().doc.apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 2), { coalesceKey: 'k' })
+    expect(store.getState().history.past).toHaveLength(2)
+  })
+})
+
+describe('transactions', () => {
+  it('begin/update/commit makes one entry with the base world; updates are live', () => {
+    const store = storeWith()
+    const base = store.getState().doc.world
+    const rev0 = store.getState().doc.rev
+    store.getState().doc.begin('Draw 3 Solid walls')
+    for (const x of [10, 11, 12]) store.getState().doc.update((w) => withTile(w, 0, x, 5, E.SOLID, 0x0e))
+    expect(store.getState().doc.rev).toBe(rev0 + 3)
+    expect(store.getState().history.past).toHaveLength(0)
+    expect(store.getState().doc.commit()).toBe(true)
+    const s = store.getState()
+    expect(s.doc.txn).toBeNull()
+    expect(s.history.past).toHaveLength(1)
+    expect(s.history.past[0].world).toBe(base)
+    expect(s.history.past[0].label).toBe('Draw 3 Solid walls')
+    s.history.undo()
+    expect(store.getState().doc.world).toBe(base)
+  })
+
+  it('commit without changes adds no history', () => {
+    const store = storeWith()
+    store.getState().doc.begin('Nothing')
+    expect(store.getState().doc.commit()).toBe(false)
+    expect(store.getState().history.past).toHaveLength(0)
+    expect(store.getState().doc.txn).toBeNull()
+  })
+
+  it('cancel restores the base world exactly and bumps rev', () => {
+    const store = storeWith()
+    const base = store.getState().doc.world
+    store.getState().doc.begin('Stroke')
+    store.getState().doc.update((w) => withTile(w, 0, 10, 5, E.SOLID, 0x0e))
+    const rev = store.getState().doc.rev
+    store.getState().doc.cancel()
+    const s = store.getState()
+    expect(s.doc.world).toBe(base)
+    expect(s.doc.rev).toBe(rev + 1)
+    expect(s.doc.boardRevs[0]).toBe(s.doc.rev)
+    expect(s.history.past).toHaveLength(0)
+  })
+
+  it('apply and begin seal an open transaction first', () => {
+    const store = storeWith()
+    store.getState().doc.begin('Stroke')
+    store.getState().doc.update((w) => withTile(w, 0, 10, 5, E.SOLID, 0x0e))
+    store.getState().doc.apply('Other', (w) => withTile(w, 0, 11, 5, E.SOLID, 0x0e))
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Stroke', 'Other'])
+    store.getState().doc.begin('T2')
+    store.getState().doc.update((w) => withTile(w, 0, 12, 5, E.SOLID, 0x0e))
+    store.getState().doc.begin('T3')
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Stroke', 'Other', 'T2'])
+  })
+
+  it('transactions coalesce by key (Tab-draw run)', () => {
+    const store = storeWith()
+    for (let i = 0; i < 3; i++) {
+      store.getState().doc.begin('Draw', 'tabdraw:1')
+      store.getState().doc.update((w) => withTile(w, 0, 10 + i, 5, E.SOLID, 0x0e))
+      store.getState().doc.commit()
+      vi.advanceTimersByTime(300)
+    }
+    expect(store.getState().history.past).toHaveLength(1)
+  })
+
+  it('update without a transaction records a single change', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const store = storeWith()
+    store.getState().doc.update((w) => withTile(w, 0, 10, 5, E.SOLID, 0x0e))
+    expect(store.getState().history.past).toHaveLength(1)
+    warn.mockRestore()
+  })
+
+  it('relabel renames the open transaction', () => {
+    const store = storeWith()
+    store.getState().doc.begin('Paste')
+    store.getState().doc.update((w) => withTile(w, 0, 10, 5, E.SOLID, 0x0e))
+    store.getState().doc.relabel('Paste 12×5 (4 stats)')
+    store.getState().doc.commit()
+    expect(store.getState().history.past[0].label).toBe('Paste 12×5 (4 stats)')
+  })
+})
+
+describe('loadWorld', () => {
+  it('closes code buffers that point into the previous world (review fix)', () => {
+    const store = storeWith(worldWithBoards(2))
+    store.getState().code.openCode({ boardIndex: 1, statIndex: 1 }, { line: 3 })
+    expect(store.getState().code.panelOpen).toBe(true)
+    store.getState().doc.loadWorld(createWorld())
+    const c = store.getState().code
+    expect(c.buffers).toEqual([])
+    expect(c.active).toBe(-1)
+    expect(c.panelOpen).toBe(false)
+    expect(c.reveal).toBeNull()
+  })
+
+  it('resets history, navigation and gives a new world id', () => {
+    const store = storeWith(worldWithBoards(3))
+    const id = store.getState().doc.worldId
+    store.getState().editor.switchBoard(2)
+    store.getState().doc.apply('A', (w) => withTile(w, 2, 3, 3, E.SOLID, 1))
+    const w2 = { ...createWorld(), info: { ...createWorld().info, currentBoard: 0 } }
+    const rev = store.getState().doc.rev
+    store.getState().doc.loadWorld(w2, undefined, { fileName: 'X.ZZT', mode: 'preserve' })
+    const s = store.getState()
+    expect(s.doc.world).toBe(w2)
+    expect(s.doc.worldId).not.toBe(id)
+    expect(s.doc.rev).toBe(rev + 1)
+    expect(s.doc.boardRevs).toEqual([s.doc.rev])
+    expect(s.doc.meta.origin).toEqual({ fileName: 'X.ZZT', mode: 'preserve' })
+    expect(s.history.past).toHaveLength(0)
+    expect(s.editor.boardIndex).toBe(0)
+    expect(s.editor.cursor).toEqual({ x: 30, y: 12 })
+    expect(s.view.fit).toBe(true)
+  })
+
+  it('opens the starting board (info.currentBoard)', () => {
+    const w = worldWithBoards(3)
+    const store = storeWith({ ...w, info: { ...w.info, currentBoard: 2 } })
+    expect(store.getState().editor.boardIndex).toBe(2)
+  })
+})

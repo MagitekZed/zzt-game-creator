@@ -1,0 +1,35 @@
+/* Shared surface + motion for popovers and menus (§3.5 E2, §22). */
+.surface {
+  z-index: var(--z-popover);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  transform-origin: var(--zgc-origin, top left);
+  animation: pop-in var(--dur-2) var(--ease-out) both;
+}
+
+.surface[data-state='closed'] {
+  animation: pop-out var(--dur-exit-1) var(--ease-in) both;
+  pointer-events: none;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(calc(1 - 0.03 * var(--motion)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

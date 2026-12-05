@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     environment: 'node',
+    // Fuzz and property tests run several seconds each; under parallel load they need headroom.
+    testTimeout: 30_000,
   },
 })

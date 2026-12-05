@@ -1,0 +1,81 @@
+.list {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-2);
+  height: var(--size-tab);
+  min-width: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.fill .tab {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: 0 var(--sp-4);
+  color: var(--text-2);
+  font: var(--t-button);
+  white-space: nowrap;
+  transition: color var(--dur-1) linear;
+}
+
+.tab svg {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.tab:not([aria-disabled='true']):hover {
+  color: var(--text-1);
+}
+
+.tab[aria-selected='true'] {
+  color: var(--text-1);
+}
+
+.tab[aria-disabled='true'] {
+  opacity: 0.4;
+}
+
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  display: inline-flex;
+}
+
+/* 2 px --accent underline sliding 120 ms (§3.7). */
+.indicator {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: var(--accent);
+  pointer-events: none;
+  /* Slides 120 ms; jumps under reduced motion (--motion: 0). */
+  transition:
+    transform calc(var(--dur-2) * var(--motion)) var(--ease-out),
+    width calc(var(--dur-2) * var(--motion)) var(--ease-out);
+}
+
+.panel {
+  min-height: 0;
+}
+
+.panel:focus-visible {
+  outline-offset: -2px;
+}

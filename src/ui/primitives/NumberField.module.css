@@ -1,0 +1,42 @@
+.suffix {
+  font: var(--t-mono);
+  color: var(--text-3);
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-right: calc(-1 * var(--sp-2));
+}
+
+.stepButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  transition:
+    background-color var(--dur-1) linear,
+    color var(--dur-1) linear;
+}
+
+.stepButton:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.stepButton:not(:disabled):active {
+  background: var(--bg-active);
+}
+
+.stepButton:disabled {
+  opacity: 0.4;
+}
+
+.stepButton svg {
+  width: 12px;
+  height: 12px;
+}

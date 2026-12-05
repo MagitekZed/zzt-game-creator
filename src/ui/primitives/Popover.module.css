@@ -1,0 +1,24 @@
+.popover {
+  display: flex;
+  flex-direction: column;
+  max-height: min(var(--zgc-available, 80vh), 80vh);
+  overflow: auto;
+  outline: none;
+}
+
+.padded {
+  padding: var(--panel-pad);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+
+.title {
+  font: var(--t-heading);
+  color: var(--text-1);
+}

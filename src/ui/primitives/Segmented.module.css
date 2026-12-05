@@ -1,0 +1,69 @@
+.group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: var(--sp-1);
+  height: var(--size-control);
+  padding: var(--sp-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+}
+
+.fullWidth {
+  display: flex;
+  width: 100%;
+}
+
+.sm {
+  height: var(--size-control-sm);
+}
+
+.option {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font: var(--t-button);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-1) linear,
+    color var(--dur-1) linear;
+}
+
+.sm .option {
+  padding: 0 var(--sp-3);
+  font: var(--t-label);
+}
+
+.option svg {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.option:not([aria-disabled='true']):hover {
+  color: var(--text-1);
+}
+
+.option[aria-checked='true'] {
+  background: var(--bg-active);
+  color: var(--text-1);
+  box-shadow: var(--e1);
+}
+
+.option[aria-disabled='true'] {
+  opacity: 0.4;
+}
+
+.option:focus-visible {
+  outline-offset: 0;
+}
+
+.optionLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

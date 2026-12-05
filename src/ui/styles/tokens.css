@@ -1,0 +1,309 @@
+/*
+ * ZZT Game Creator design tokens (docs/UI-SPEC.md §3, §22, plus the
+ * feature colours named elsewhere in the spec so no component needs a
+ * hard-coded value). Owned by WP0b. Components reference these through CSS
+ * Modules; canvas code can read the mirrored constants in ./tokens.ts.
+ *
+ * Theme: "Graphite", dark only in V1.
+ * Overrides at the bottom: prefers-contrast: more / [data-contrast='more'],
+ * prefers-reduced-motion / [data-motion='reduced'] (Settings can force
+ * either way with data-motion='full' | 'reduced' on <html>).
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ── §3.1 Colour: chrome ─────────────────────────────────────────── */
+  --bg-app: #0e0f13;
+  --bg-panel: #16181e;
+  --bg-raised: #1d2028;
+  --bg-input: #111318;
+  --bg-hover: #242833;
+  --bg-active: #2c3140;
+  --bg-well: #1a1c22;
+  --bg-code: #101217;
+  --bg-kbd: #1a1d24; /* §3.7 keycap */
+
+  --border-subtle: #262a34;
+  --border-strong: #363b48;
+  --border-input: #2a2e38; /* §3.7 input border */
+
+  --text-1: #e8eaf0;
+  --text-2: #a4aab8;
+  --text-3: #7e8597;
+  --text-disabled: #4f5563;
+  --text-inverse: #0e0f13;
+  --text-on-fill: #ffffff; /* white text on --accent-fill / --danger-fill */
+
+  --accent: #9b8cff;
+  --accent-fill: #6d5df5;
+  --accent-fill-hover: #7c6dff;
+  --accent-fill-press: #5b4be0;
+  --accent-subtle: rgba(155, 140, 255, 0.16);
+  --accent-60: rgba(155, 140, 255, 0.6); /* resize-handle hover, card hover border */
+  --focus: #b4a9ff;
+
+  --block: #ff5c6c;
+  --block-bg: rgba(255, 92, 108, 0.14);
+  --error: #ff8a4c;
+  --error-bg: rgba(255, 138, 76, 0.14);
+  --warn: #f5b83d;
+  --warn-bg: rgba(245, 184, 61, 0.14);
+  --info: #6cb4ff;
+  --info-bg: rgba(108, 180, 255, 0.14);
+  --style: #8fa3c7;
+  --ok: #3dd6b5;
+  --ok-bg: rgba(61, 214, 181, 0.14);
+  --danger-fill: #d64555;
+  --danger-fill-hover: #e45363;
+  --danger-fill-press: #c23a4a;
+
+  /* ── §3.2 Colour: EGA (board, swatches, glyph previews; never chrome) ── */
+  --ega-0: #000000;
+  --ega-1: #0000aa;
+  --ega-2: #00aa00;
+  --ega-3: #00aaaa;
+  --ega-4: #aa0000;
+  --ega-5: #aa00aa;
+  --ega-6: #aa5500;
+  --ega-7: #aaaaaa;
+  --ega-8: #555555;
+  --ega-9: #5555ff;
+  --ega-10: #55ff55;
+  --ega-11: #55ffff;
+  --ega-12: #ff5555;
+  --ega-13: #ff55ff;
+  --ega-14: #ffff55;
+  --ega-15: #ffffff;
+
+  /* ── §3.3 Overlay tokens (overlay canvas, device pixels) ──────────── */
+  --ov-cursor-inner: #ffffff; /* 1 px at cell+1 */
+  --ov-cursor-outer: #000000; /* 1 px at cell+2 */
+  --ov-cursor-draw: #9b8cff; /* inner ring 2 px in Draw mode */
+  --ov-hover: rgba(255, 255, 255, 0.7);
+  --ov-hover-outer: rgba(0, 0, 0, 0.7);
+  --ov-ghost-opacity: 0.65;
+  --ov-ants-on: #ffffff;
+  --ov-ants-off: #000000;
+  --ov-ants-dash: 4; /* device px on / off */
+  --ov-fill-preview: rgba(155, 140, 255, 0.3);
+  --ov-fill-preview-edge: #9b8cff;
+  --ov-grid-minor: rgba(255, 255, 255, 0.07);
+  --ov-grid-major: rgba(255, 255, 255, 0.14); /* every 5th / 10th line */
+  --ov-label-bg: rgba(0, 0, 0, 0.78);
+  --ov-label-fg: #ffffff;
+  --ov-label-size: 10px;
+  --ov-label-radius: 3px;
+  --ov-label-padding: 1px 4px;
+  --ov-under: #ffd24a;
+  --ov-invalid: rgba(255, 85, 255, 0.45); /* 45° stripes, 2 px */
+  --ov-refused: #ff5c6c; /* = --block */
+  --ov-outline: #000000; /* every overlay stroke is double-outlined in black */
+  --ov-crosshair: rgba(255, 255, 255, 0.06);
+  --ov-stat-marker: #9b8cff; /* = --accent */
+  --hud-bg: rgba(0, 0, 0, 0.82); /* §3.7 HUD pill */
+  /* The compound §3.3 names, as aliases of their main value (the parts above
+     carry the rest: outer rings, dash length, label size/radius/padding). */
+  --ov-cursor: var(--ov-cursor-inner);
+  --ov-ghost: var(--ov-ghost-opacity);
+  --ov-ants: var(--ov-ants-on);
+  --ov-grid: var(--ov-grid-minor);
+  --ov-label: var(--ov-label-bg);
+
+  /* ── §3.4 Typography ──────────────────────────────────────────────── */
+  --font-ui: 'Inter Variable', system-ui, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --font-dos: 'ZGC CP437', 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+
+  /* `font` shorthands: use as `font: var(--t-body)`. */
+  --t-display: 700 28px/36px var(--font-ui);
+  --t-title: 600 20px/28px var(--font-ui);
+  --t-heading: 600 15px/20px var(--font-ui);
+  --t-body-lg: 400 15px/22px var(--font-ui);
+  --t-body: 400 13px/18px var(--font-ui);
+  --t-strong: 600 13px/18px var(--font-ui);
+  --t-label: 500 12px/16px var(--font-ui);
+  --t-caption: 500 11px/14px var(--font-ui);
+  --t-overline: 600 11px/14px var(--font-ui); /* + uppercase, --tracking-caps, --text-3 */
+  --t-micro: 600 10px/12px var(--font-ui); /* + uppercase, --tracking-caps */
+  --t-mono: 400 12px/16px var(--font-mono);
+  --t-code: 400 16px/20px var(--font-dos); /* exactly 16 px: one font pixel = one CSS px */
+  --t-button: 500 13px/18px var(--font-ui);
+  --t-button-xl: 500 14px/20px var(--font-ui);
+  --t-tooltip: 400 12px/16px var(--font-ui);
+  --t-kbd: 400 11px/16px var(--font-mono);
+  --t-chip: 700 11px/14px var(--font-ui); /* mode chips, uppercase */
+  --tracking-caps: 0.06em;
+
+  /* ── §3.5 Spacing (4 px base) ─────────────────────────────────────── */
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 12px;
+  --sp-6: 16px;
+  --sp-7: 20px;
+  --sp-8: 24px;
+  --sp-9: 32px;
+  --sp-10: 40px;
+  --sp-11: 48px;
+  --panel-pad: 12px;
+  --section-gap: 16px;
+
+  /* ── §3.5 Radii ───────────────────────────────────────────────────── */
+  --radius-none: 0; /* canvas, glyph wells, emulator: pixel art is never rounded */
+  --radius-xs: 2px; /* colour cells, small chips */
+  --radius-sm: 4px; /* inputs, small buttons, keycaps, tooltips */
+  --radius-md: 6px; /* buttons, cards, menus, popovers */
+  --radius-lg: 8px; /* dialogs, coach card */
+  --radius-pill: 999px;
+
+  /* ── §3.5 Sizes ───────────────────────────────────────────────────── */
+  --size-control: 28px; /* panels */
+  --size-control-lg: 32px; /* prominent, dialogs */
+  --size-control-sm: 24px;
+  --size-control-xl: 40px;
+  --size-row-dense: 24px;
+  --size-row: 28px;
+  --size-row-comfortable: 32px;
+  --size-icon: 16px; /* panels */
+  --size-icon-rail: 18px;
+  --size-target-min: 24px;
+  --size-topbar: 44px;
+  --size-statusbar: 28px;
+  --size-center-header: 40px;
+  --size-tab: 32px;
+  --size-rail: 48px;
+  --size-rail-button: 36px;
+  --size-left-dock: 264px;
+  --size-right-dock: 340px;
+  --size-code-panel: 560px;
+  --size-help-drawer: 520px;
+  --size-bottom-drawer: 240px;
+  --size-menu-min: 240px;
+  --size-menu-max: 320px;
+  --size-context-menu: 220px;
+  --size-tooltip-max: 280px;
+  --size-toast-max: 360px;
+  --size-chip: 18px; /* mode chips */
+  --size-meter: 112px;
+  --size-resize-hit: 6px;
+
+  /* ── §3.5 Elevation ───────────────────────────────────────────────── */
+  --e1: 0 1px 0 rgba(0, 0, 0, 0.4);
+  --e2: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px #363b48;
+  --e3: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px #363b48;
+  --e-drawer: 0 -8px 24px rgba(0, 0, 0, 0.45);
+  --e-drawer-side: -8px 0 24px rgba(0, 0, 0, 0.45);
+  --e-board-frame: 0 0 0 1px #000000, 0 0 0 2px #363b48, 0 12px 32px rgba(0, 0, 0, 0.5);
+
+  /* ── §3.5 Z-layers ────────────────────────────────────────────────── */
+  --z-board: 0;
+  --z-overlay: 1;
+  --z-hud: 10;
+  --z-dock: 20;
+  --z-bottom-drawer: 30;
+  --z-help-drawer: 35;
+  --z-popover: 40;
+  --z-which-key: 45;
+  --z-tooltip: 50;
+  --z-scrim: 59;
+  --z-dialog: 60;
+  --z-playtest: 70;
+  --z-toast: 80;
+  --z-drop: 90;
+
+  /* ── §3.6 Motion ──────────────────────────────────────────────────── */
+  --dur-1: 80ms; /* hover / press colour, tool highlight */
+  --dur-2: 120ms; /* tooltips, toggles, tab underline, popover open */
+  --dur-3: 180ms; /* menus, toasts in, dialog scrim */
+  --dur-4: 240ms; /* panels, drawers, dialogs, pan-to-locate */
+  --dur-5: 400ms; /* emphasis */
+  --dur-exit-1: 80ms; /* popover / menu close */
+  --dur-exit-2: 120ms; /* toast out */
+  --dur-exit-3: 140ms; /* dialog close */
+  --dur-exit-4: 170ms; /* panels / drawers out */
+  --dur-dialog: 200ms; /* dialog panel in (starts 40 ms after the scrim) */
+  --delay-dialog: 40ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --blink-half: 267ms; /* EGA blink phase (0.534 s cycle, matches Zeta) */
+  --caret-half: 530ms;
+  /* Multiplier for every motion distance/scale delta (0 under reduced motion). */
+  --motion: 1;
+
+  /* ── Feature colours named in the spec (§5.3, §11.2–11.3, §13.4, §15.3, §17.2, §18.4) ── */
+  --code-active-line: #171a21;
+  --code-selection: rgba(155, 140, 255, 0.28);
+  --code-caret: #e8eaf0;
+  --code-guide-warn: rgba(245, 184, 61, 0.5); /* dashed, after column 42 */
+  --code-guide-block: rgba(255, 92, 108, 0.6); /* solid, after column 50 */
+  --code-overflow-warn-bg: rgba(245, 184, 61, 0.14);
+  --code-overflow-block-bg: rgba(255, 92, 108, 0.18);
+  --syn-name: #ffd580;
+  --syn-name-muted: #6b7385;
+  --syn-label: #7ee7c1;
+  --syn-comment: #8a91a1;
+  --syn-command: #b4a6ff;
+  --syn-target: #5fe0c8;
+  --syn-label-ref: #ffd580;
+  --syn-direction: #6cb6ff;
+  --syn-kind: #a6e37a;
+  --syn-colour: var(--text-1);
+  --syn-counter: #f7c873;
+  --syn-flag: #ff9ecf;
+  --syn-number: #f78c6c;
+  --syn-centred: #ffffff;
+  --syn-text: #e8eaf0;
+  --syn-rest: #6b7385;
+  --atlas-dot-grid: rgba(255, 255, 255, 0.04);
+  --drop-veil: rgba(14, 15, 19, 0.88);
+  --playtest-scrim: #050608;
+  --focus-veil: rgba(0, 0, 0, 0.55);
+  --scrim: rgba(0, 0, 0, 0.55); /* dialog scrim (0 -> .55) */
+  --spotlight-glow: rgba(155, 140, 255, 0.35);
+}
+
+/* ── §3.1 prefers-contrast: more (or Settings) ─────────────────────── */
+@media (prefers-contrast: more) {
+  :root:not([data-contrast='normal']) {
+    --border-subtle: #3a3f4c;
+    --border-strong: #4a5060;
+    --border-input: #4a5060;
+    --text-3: #a4aab8;
+  }
+}
+:root[data-contrast='more'] {
+  --border-subtle: #3a3f4c;
+  --border-strong: #4a5060;
+  --border-input: #4a5060;
+  --text-3: #a4aab8;
+}
+
+/* ── §22 prefers-reduced-motion (or Settings): transforms removed,
+ *    transitions opacity-only ≤ 120 ms. Components multiply every
+ *    translate/scale delta by var(--motion). ───────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) {
+    --motion: 0;
+    --dur-3: 120ms;
+    --dur-4: 120ms;
+    --dur-5: 120ms;
+    --dur-exit-3: 120ms;
+    --dur-exit-4: 120ms;
+    --dur-dialog: 120ms;
+    --delay-dialog: 0ms;
+  }
+}
+:root[data-motion='reduced'] {
+  --motion: 0;
+  --dur-3: 120ms;
+  --dur-4: 120ms;
+  --dur-5: 120ms;
+  --dur-exit-3: 120ms;
+  --dur-exit-4: 120ms;
+  --dur-dialog: 120ms;
+  --delay-dialog: 0ms;
+}

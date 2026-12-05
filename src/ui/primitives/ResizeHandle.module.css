@@ -1,0 +1,95 @@
+/*
+ * 6 px hit area over a 1 px --border-subtle divider; on hover (after 80 ms)
+ * or while dragging the divider becomes 2 px --accent at 60% (§2.1).
+ * Place inside a position: relative panel; it sits centred on the edge.
+ */
+.handle {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+  outline: none;
+}
+
+.handle::after {
+  content: '';
+  position: absolute;
+  background: var(--border-subtle);
+  transition:
+    background-color var(--dur-1) linear,
+    width var(--dur-1) linear,
+    height var(--dur-1) linear;
+}
+
+.noDivider::after {
+  background: transparent;
+}
+
+.vertical {
+  top: 0;
+  bottom: 0;
+  width: var(--size-resize-hit);
+  cursor: col-resize;
+}
+
+.vertical::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.horizontal {
+  left: 0;
+  right: 0;
+  height: var(--size-resize-hit);
+  cursor: row-resize;
+}
+
+.horizontal::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.left {
+  left: calc(var(--size-resize-hit) / -2);
+}
+
+.right {
+  right: calc(var(--size-resize-hit) / -2);
+}
+
+.top {
+  top: calc(var(--size-resize-hit) / -2);
+}
+
+.bottom {
+  bottom: calc(var(--size-resize-hit) / -2);
+}
+
+.handle:hover::after,
+.handle[data-dragging]::after,
+.handle:focus-visible::after {
+  background: var(--accent-60);
+  transition-delay: var(--dur-1);
+}
+
+.handle[data-dragging]::after,
+.handle:focus-visible::after {
+  transition-delay: 0ms;
+}
+
+.vertical:hover::after,
+.vertical[data-dragging]::after,
+.vertical:focus-visible::after {
+  width: 2px;
+}
+
+.horizontal:hover::after,
+.horizontal[data-dragging]::after,
+.horizontal:focus-visible::after {
+  height: 2px;
+}
