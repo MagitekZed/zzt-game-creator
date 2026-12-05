@@ -1,0 +1,20 @@
+# Normalize text files to LF in the repo
+* text=auto eol=lf
+
+# ZZT data and engine files are binary: never touch line endings
+*.zzt binary
+*.ZZT binary
+*.brd binary
+*.BRD binary
+*.sav binary
+*.SAV binary
+*.hi binary
+*.HI binary
+*.dat binary
+*.DAT binary
+*.exe binary
+*.EXE binary
+*.zip binary
+*.png binary
+*.woff binary
+*.woff2 binary

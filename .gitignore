@@ -1,0 +1,15 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+.vite/
+*.log
+
+# local-only reference material (cloned upstream sources, engine binaries for local testing)
+reference/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
