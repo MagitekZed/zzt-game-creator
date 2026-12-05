@@ -1,0 +1,117 @@
+.wrap {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+/* 24 h status chip (§17.2). */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 24px;
+  max-width: 100%;
+  padding: 0 var(--sp-5) 0 var(--sp-4);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font: var(--t-label);
+  white-space: nowrap;
+  animation: chip-in var(--dur-2) var(--ease-out) 120ms both;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.busy {
+  color: var(--text-2);
+}
+
+.ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+  animation:
+    chip-in var(--dur-2) var(--ease-out) 120ms both,
+    ok-flash var(--dur-5) var(--ease-out) 120ms 1;
+}
+
+.attention {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.error {
+  color: var(--block);
+  background: var(--block-bg);
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+.ring {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+
+.ringTrack {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+
+/* Circumference 2πr = 37.7 for r = 6: the dash empties over the countdown. */
+.ringFill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 37.7;
+  stroke-dashoffset: 0;
+  animation-name: countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(4px * var(--motion)));
+  }
+}
+
+@keyframes ok-flash {
+  0% {
+    box-shadow: 0 0 0 0 var(--ok);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes countdown {
+  to {
+    stroke-dashoffset: 37.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .spin,
+  :root:not([data-motion='full']) .ringFill {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .spin,
+:root[data-motion='reduced'] .ringFill {
+  animation: none;
+}

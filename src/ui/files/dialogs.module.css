@@ -1,0 +1,253 @@
+/* WP8 dialogs: New world, Save as, .SAV, Version history. Tokens only. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  margin: 0;
+}
+
+.fileName {
+  font: 600 12px/16px var(--font-mono);
+  color: var(--text-1);
+}
+
+.nameWarning {
+  color: var(--warn);
+}
+
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.legend {
+  margin-bottom: var(--sp-4);
+  padding: 0;
+  color: var(--text-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+/* Starting-point radio cards, 160 × 120 */
+.cards {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  width: 152px;
+  min-height: 120px;
+  padding: var(--sp-4) var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-2);
+  font: var(--t-label);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) linear,
+    background-color var(--dur-1) linear;
+}
+
+.card:hover {
+  border-color: var(--accent-60);
+  background: var(--bg-hover);
+}
+
+.card:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+  color: var(--text-1);
+}
+
+.card:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cardTitle {
+  color: var(--text-1);
+  font: var(--t-strong);
+}
+
+.cardBadge {
+  color: var(--text-3);
+  font: var(--t-micro);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--text-1);
+  font: var(--t-body);
+  cursor: pointer;
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
+
+.checkHint {
+  margin: calc(-1 * var(--sp-3)) 0 0 calc(16px + var(--sp-4));
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.radioRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.error {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: var(--radius-sm);
+  background: var(--block-bg);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.note {
+  margin: 0;
+  color: var(--text-2);
+  font: var(--t-body);
+}
+
+/* ------------------------------------------------------- version history */
+
+.history {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.versions {
+  margin: 0;
+  padding: var(--sp-3);
+  overflow-y: auto;
+  border-right: 1px solid var(--border-subtle);
+  list-style: none;
+}
+
+.version {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  width: 100%;
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: var(--t-label);
+  text-align: left;
+  cursor: pointer;
+}
+
+.version:hover {
+  background: var(--bg-hover);
+}
+
+.version[aria-selected='true'] {
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.version:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.versionText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.versionTime {
+  color: var(--text-1);
+  font: var(--t-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.versionReason {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--sp-5) var(--sp-6);
+  overflow-y: auto;
+}
+
+.previewHead {
+  margin: 0 0 var(--sp-5);
+  color: var(--text-2);
+  font: var(--t-body);
+}
+
+.previewGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 120px);
+  gap: var(--sp-5) var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.previewItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  font: var(--t-caption);
+}
+
+.previewItem span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--sp-8);
+  color: var(--text-2);
+  font: var(--t-body);
+  text-align: center;
+}

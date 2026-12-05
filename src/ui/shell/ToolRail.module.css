@@ -1,0 +1,63 @@
+/* §2.6: 48 w, 36×36 buttons, 4 px gap, groups split by 8 px + 16 px hairline. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-3) 0;
+  gap: var(--sp-4);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.divider {
+  display: block;
+  width: 16px;
+  height: 1px;
+  margin: var(--sp-2) 0;
+  background: var(--border-subtle);
+}
+
+.chips {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 44px;
+  overflow: hidden;
+}
+
+.chips span {
+  max-width: 44px;
+}
+
+.bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.brush {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--ega-0);
+  transition: border-color var(--dur-1) linear;
+}
+
+.brush:hover {
+  border-color: var(--accent);
+}

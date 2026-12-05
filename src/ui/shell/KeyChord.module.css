@@ -1,0 +1,17 @@
+.chord,
+.list,
+.alt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+
+.list {
+  gap: var(--sp-3);
+}
+
+.or {
+  font: var(--t-caption);
+  color: var(--text-3);
+}

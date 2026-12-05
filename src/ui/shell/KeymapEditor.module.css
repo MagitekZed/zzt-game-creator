@@ -1,0 +1,156 @@
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.search {
+  flex: 1;
+  min-width: 180px;
+}
+
+.tableWrap {
+  height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  font: var(--t-body);
+}
+
+.table th:nth-child(2) {
+  width: 92px;
+}
+
+.table th:nth-child(3) {
+  width: 150px;
+}
+
+.table th:nth-child(4) {
+  width: 168px;
+}
+
+.table td {
+  overflow: hidden;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-raised);
+  text-align: left;
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.table td {
+  padding: var(--sp-3) var(--sp-4);
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.table tr[data-conflict] td {
+  background: var(--warn-bg);
+}
+
+.table tr[data-capturing] td {
+  background: var(--accent-subtle);
+}
+
+.title {
+  display: block;
+  color: var(--text-1);
+}
+
+.category {
+  display: block;
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+.conflict {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  font: var(--t-caption);
+  color: var(--warn);
+}
+
+.pending {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-2);
+  font: var(--t-label);
+  color: var(--warn);
+}
+
+.scope {
+  font: var(--t-label);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.keys {
+  white-space: normal;
+}
+
+.listening {
+  font: var(--t-label);
+  color: var(--accent);
+}
+
+.unbound {
+  color: var(--text-3);
+}
+
+.modified {
+  margin-left: var(--sp-3);
+  font: var(--t-caption);
+  color: var(--accent);
+}
+
+.actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: var(--sp-6);
+  color: var(--text-3);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.footerNote {
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+/* Segments size to their labels (the primitive's equal-width segments truncate inline labels). */
+.seg [role='radio'] {
+  flex: 0 0 auto;
+}

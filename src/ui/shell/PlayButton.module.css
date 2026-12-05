@@ -1,0 +1,58 @@
+/* §2.4 item 6: primary split button, h32; 24 px caret. */
+.split {
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--size-control-lg);
+  flex: none;
+  border-radius: var(--radius-md);
+}
+
+.main,
+.caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-fill);
+  color: var(--text-on-fill);
+  font: var(--t-button);
+  transition: background-color var(--dur-1) linear;
+}
+
+.main {
+  position: relative;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-5) 0 var(--sp-4);
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.caret {
+  width: 24px;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  border-left: 1px solid var(--accent-fill-press);
+}
+
+.main:hover,
+.caret:hover,
+.caret[aria-expanded='true'] {
+  background: var(--accent-fill-hover);
+}
+
+.main:active,
+.caret:active {
+  background: var(--accent-fill-press);
+}
+
+.main[aria-disabled] {
+  opacity: 0.4;
+}
+
+.blockerDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--block);
+  box-shadow: 0 0 0 1px var(--accent-fill);
+}

@@ -1,0 +1,234 @@
+/* §2.7: 28 h, 12 px. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  width: 100%;
+  height: var(--size-statusbar);
+  padding: 0 var(--sp-4);
+  background: var(--bg-panel);
+  font: var(--t-label);
+  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* §5.4: mono 12, --text-2 with values --text-1. */
+.readout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font: var(--t-mono);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.value {
+  color: var(--text-1);
+}
+
+.dim {
+  color: var(--text-2);
+}
+
+/* An EGA colour preview (not chrome): inline PALETTE_RGB colours. */
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  line-height: 12px;
+  font-size: 10px;
+  text-align: center;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hint[data-kind='refusal'] {
+  color: var(--block);
+}
+
+.hint[data-kind='warning'] {
+  color: var(--warn);
+}
+
+.hint[data-kind='info'] {
+  color: var(--text-1);
+}
+
+.autosave,
+.autosaveError {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+  flex: none;
+}
+
+.autosaveError {
+  color: var(--block);
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.meters {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.limitsChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 20px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  font: var(--t-micro);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.limitsChip[data-level='warn'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.limitsChip[data-level='block'] {
+  border-color: var(--block);
+  color: var(--block);
+}
+
+.zoom {
+  font: var(--t-mono);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+
+.keymap {
+  height: 20px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  font: var(--t-caption);
+  color: var(--text-2);
+  flex: none;
+  transition: background-color var(--dur-1) linear;
+}
+
+.keymap:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+/* MeterPopover */
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  max-height: min(70vh, 620px);
+  overflow-y: auto;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.detailHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.detailLabel {
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.detailValue {
+  font: var(--t-mono);
+  color: var(--text-1);
+}
+
+.detailValue[data-level='warn'] {
+  color: var(--warn);
+}
+
+.detailValue[data-level='block'] {
+  color: var(--block);
+}
+
+.copy {
+  font: var(--t-label);
+  color: var(--text-2);
+}
+
+.breakdown {
+  font: var(--t-mono);
+  color: var(--text-3);
+}
+
+.top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.top li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  font: var(--t-label);
+}
+
+.link {
+  color: var(--accent);
+  font: var(--t-mono);
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.growth {
+  font: var(--t-caption);
+  color: var(--warn);
+}
+
+/* Meters are 112 w (§14.2) but never cut their value ("16 / 101"). */
+.meters [role='meter'] {
+  width: auto;
+  min-width: var(--size-meter);
+}

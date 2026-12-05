@@ -1,0 +1,695 @@
+/* WP2 Board canvas (UI-SPEC §2.3, §3, §5, §8.3, §9.2). Tokens only; EGA colours via --ega-*. */
+
+/* ---- Viewport, stage, canvases ------------------------------------------ */
+
+.viewport {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-well);
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The focused region shows a 1 px --accent inset line on its edge (§4.1). */
+.viewport:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.inputSurface {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  touch-action: none;
+}
+
+.stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.boardCanvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  box-shadow: var(--e-board-frame);
+}
+
+.overlayCanvas {
+  position: absolute;
+  display: block;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.rulerTop,
+.rulerLeft {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.rulerTop {
+  left: 0;
+  bottom: 100%;
+}
+
+.rulerLeft {
+  top: 0;
+  right: 100%;
+}
+
+/* ---- Frame label (§5.2) ---------------------------------------------------- */
+
+.frameLabel {
+  position: absolute;
+  left: -4px;
+  bottom: calc(100% + 46px);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: 22px;
+  max-width: calc(100% + 8px);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.frameTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 420px;
+  height: 22px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: 500 12px/16px var(--font-ui);
+  cursor: pointer;
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+.frameTitle:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.frameTitle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.frameIndex {
+  font-family: var(--font-mono);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.frameSep {
+  color: var(--text-3);
+}
+
+.frameText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.frameBadge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+}
+
+.renameField {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.renameInput {
+  width: 300px;
+  height: 22px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-1);
+  font: var(--t-label);
+  outline: none;
+}
+
+.renameCount,
+.renameCountWarn {
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.renameCountWarn {
+  color: var(--warn);
+}
+
+/* ---- Exit chips (§5.2) ------------------------------------------------------ */
+
+.chipSlot {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.chipN {
+  left: 50%;
+  bottom: calc(100% + 20px);
+  transform: translateX(-50%);
+}
+
+.chipS {
+  left: 50%;
+  top: calc(100% + 20px);
+  transform: translateX(-50%);
+}
+
+.chipW {
+  right: calc(100% + 20px);
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: column;
+}
+
+.chipE {
+  left: calc(100% + 20px);
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: column;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 20px;
+  max-width: 240px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font: 500 11px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chipWide {
+  max-width: 240px;
+}
+
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chipOneWay {
+  border-color: var(--warn);
+}
+
+.chipMissing {
+  border-color: var(--block);
+}
+
+.chipGhost {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.chipTwoWay {
+  padding: 0 var(--sp-3);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.crossfade {
+  animation: fadeIn var(--dur-2) var(--ease-out);
+}
+
+/* ---- HUD pill (§3.7) --------------------------------------------------------- */
+
+.hud {
+  position: absolute;
+  z-index: var(--z-hud);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  max-width: 420px;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--hud-bg);
+  color: var(--ov-label-fg);
+  font: 500 11px/14px var(--font-ui);
+  white-space: nowrap;
+  pointer-events: auto;
+  animation: fadeIn var(--dur-2) var(--ease-out);
+}
+
+.hud > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hudRefusal {
+  box-shadow: inset 0 0 0 1px var(--block);
+  animation: shakeA 150ms linear;
+}
+
+.hudWarning {
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.hudWhy {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---- Float HUD (§8.3) ---------------------------------------------------------- */
+
+.floatHud {
+  position: absolute;
+  z-index: var(--z-hud);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+  transform: translate(-100%, calc(-100% - 4px));
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.floatHudRefused {
+  border-color: var(--block);
+}
+
+.floatLabel {
+  font: var(--t-micro);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.floatToggle,
+.floatIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: var(--t-caption);
+  cursor: pointer;
+}
+
+.floatIcon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-color: transparent;
+}
+
+.floatToggle:hover,
+.floatIcon:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.floatToggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.floatToggle:focus-visible,
+.floatIcon:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---- Hover card (§5.5) ---------------------------------------------------------- */
+
+.hoverCard {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  padding: var(--sp-5);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-label);
+  pointer-events: none;
+  animation: fadeIn var(--dur-2) var(--ease-out);
+}
+
+.hoverHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  margin-bottom: var(--sp-4);
+}
+
+.hoverGlyph {
+  display: inline-flex;
+  padding: var(--sp-2);
+  border-radius: var(--radius-xs);
+  background: var(--ega-0);
+}
+
+.hoverTitle {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hoverName {
+  font: var(--t-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hoverMuted {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.hoverList {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-1) var(--sp-5);
+  margin: 0;
+}
+
+.hoverList dt {
+  color: var(--text-3);
+}
+
+.hoverList dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hoverRow {
+  display: contents;
+}
+
+.hoverProblem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-2);
+}
+
+/* ---- Board toast, empty hint, read-only note (§5.6, §18.4, §19) --------------- */
+
+.boardToast {
+  position: absolute;
+  left: var(--sp-4);
+  top: var(--sp-4);
+  z-index: var(--z-hud);
+  padding: var(--sp-2) var(--sp-5);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: 600 13px/18px var(--font-ui);
+  pointer-events: none;
+  animation: boardToast 1620ms linear both;
+}
+
+.emptyHint {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 22px);
+  transform: translateX(-50%);
+  color: var(--text-3);
+  font: 400 12px/16px var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fadeIn var(--dur-3) var(--ease-out);
+}
+
+.readOnlyNote {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 22px);
+  color: var(--block);
+  font: var(--t-label);
+  white-space: nowrap;
+}
+
+/* ---- F1/F2/F3 element menus (§9.2) ----------------------------------------------- */
+
+.fmenuList {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  padding: var(--sp-2) 0;
+}
+
+.fmenuHeader {
+  padding: var(--sp-3) var(--sp-5) var(--sp-1);
+  color: var(--text-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+.fmenuRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  padding: 0 var(--sp-5);
+  color: var(--text-1);
+  font: var(--t-body);
+  cursor: pointer;
+}
+
+.fmenuActive {
+  background: var(--bg-hover);
+}
+
+.fmenuGlyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 18px;
+  background: var(--ega-0);
+}
+
+.fmenuName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmenuFooter {
+  display: block;
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--sp-5);
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-2);
+  font: var(--t-label);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fmenuFooter:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.fmenuFooter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.shake0 {
+  animation: shakeA 150ms linear;
+}
+
+.shake1 {
+  animation: shakeB 150ms linear;
+}
+
+/* ---- Find on board (§8.2) --------------------------------------------------------- */
+
+.findBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.findRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.findLabel {
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.findFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.findStatus {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+/* ---- Motion (§22): translations scale with --motion (0 under reduced motion) ------ */
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes boardToast {
+  0% {
+    opacity: 0;
+  }
+  7.4% {
+    opacity: 1;
+  }
+  81.5% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Refusal shake 0 → −3 → 3 → −2 → 0 px over 150 ms; two copies so a repeated shake restarts. */
+@keyframes shakeA {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(calc(-3px * var(--motion, 1)));
+  }
+  50% {
+    transform: translateX(calc(3px * var(--motion, 1)));
+  }
+  75% {
+    transform: translateX(calc(-2px * var(--motion, 1)));
+  }
+}
+
+@keyframes shakeB {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(calc(-3px * var(--motion, 1)));
+  }
+  50% {
+    transform: translateX(calc(3px * var(--motion, 1)));
+  }
+  75% {
+    transform: translateX(calc(-2px * var(--motion, 1)));
+  }
+}
+
+/* Reduced motion: shakes become a 2 px --block outline flash (300 ms). */
+@keyframes refusalFlash {
+  0%,
+  80% {
+    outline: 2px solid var(--block);
+  }
+  100% {
+    outline: 2px solid transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(html:not([data-motion='full'])) .hudRefusal,
+  :global(html:not([data-motion='full'])) .shake0,
+  :global(html:not([data-motion='full'])) .shake1 {
+    animation: refusalFlash 300ms linear;
+  }
+}
+
+:global(html[data-motion='reduced']) .hudRefusal,
+:global(html[data-motion='reduced']) .shake0,
+:global(html[data-motion='reduced']) .shake1 {
+  animation: refusalFlash 300ms linear;
+}

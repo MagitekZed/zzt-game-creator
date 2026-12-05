@@ -1,0 +1,346 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { World } from '../../core/model'
+import { EXIT_EAST, EXIT_WEST, tileIndex } from '../../core/model'
+import { E } from '../../core/elements'
+import { placeElement, setStatCode, setTileRaw } from '../../core/ops'
+import { appStore } from '../../state/store'
+import { ParamSlider } from './widgets/ParamSlider'
+import { DirectionPad } from './widgets/DirectionPad'
+import { BoardList } from './widgets/BoardPicker'
+import { TileInspector } from './tile/TileInspector'
+import { BoardInfoPanel } from './board/BoardInfoPanel'
+import { StatsList } from './stats/StatsList'
+import { RightDock } from './RightDock'
+import { PassageDestinationPopover } from './prompt/PassageDestinationPopover'
+import { mapBoard } from './logic/worldEdit'
+import { makeWorld, place, resetStore } from './testUtils'
+
+vi.mock('../code', () => ({
+  CodePanel: () => <div data-testid="CodePanel">code</div>,
+}))
+vi.mock('../palette', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  CP437Picker: (p: { onPick: (c: number) => void }) => (
+    <button type="button" onClick={() => p.onPick(65)}>
+      pick A
+    </button>
+  ),
+}))
+
+const get = () => appStore.getState()
+
+beforeEach(() => resetStore())
+afterEach(cleanup)
+
+function inspect(boardIndex: number, x: number, y: number, statIndex?: number): void {
+  act(() => {
+    if (get().editor.boardIndex !== boardIndex) get().editor.switchBoard(boardIndex)
+    get().editor.inspect({ boardIndex, x, y, ...(statIndex !== undefined ? { statIndex } : {}) })
+  })
+}
+
+describe('ParamSlider (UI-SPEC §10.2)', () => {
+  it('stores 0–8 labelled 1–9 with ZZT keys', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<ParamSlider label="Intelligence" value={4} onChange={onChange} ends={['Slow', 'Fast']} />)
+    const s = screen.getByRole('slider', { name: 'Intelligence' })
+    expect(s.getAttribute('aria-valuenow')).toBe('5')
+    expect(screen.getByText('5 / 9')).toBeTruthy()
+    fireEvent.keyDown(s, { key: '7', code: 'Digit7' })
+    expect(onChange).toHaveBeenLastCalledWith(6)
+    fireEvent.keyDown(s, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith(5)
+    fireEvent.keyDown(s, { key: 'Home' })
+    expect(onChange).toHaveBeenLastCalledWith(0)
+    fireEvent.keyDown(s, { key: 'End' })
+    expect(onChange).toHaveBeenLastCalledWith(8)
+    rerender(<ParamSlider label="Intelligence" value={12} onChange={onChange} warning="Bear sensitivity ≥ 9: never moves" />)
+    expect(screen.getByText('Custom: 12')).toBeTruthy()
+    expect(screen.getByText('Bear sensitivity ≥ 9: never moves')).toBeTruthy()
+  })
+})
+
+describe('DirectionPad', () => {
+  it('chooses directions with the arrow keys; idle only when allowed', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<DirectionPad label="Pushes" stepX={1} stepY={0} onChange={onChange} meaning="Pushes east." />)
+    expect(screen.getByRole('radio', { name: 'East' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('radio', { name: 'Idle' })).toBeNull()
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'East' }), { key: 'ArrowUp' })
+    expect(onChange).toHaveBeenLastCalledWith({ stepX: 0, stepY: -1 })
+    rerender(<DirectionPad label="Walk" stepX={0} stepY={0} allowIdle onChange={onChange} />)
+    expect(screen.getByRole('radio', { name: 'Idle' }).getAttribute('aria-checked')).toBe('true')
+  })
+})
+
+describe('BoardList', () => {
+  it('matches indices first when typing digits; Enter picks; Esc never clears', () => {
+    resetStore(makeWorld(12))
+    const onPick = vi.fn()
+    const onCancel = vi.fn()
+    render(<BoardList value={3} mode="passage" onPick={onPick} onCancel={onCancel} />)
+    const input = screen.getByRole('combobox')
+    fireEvent.change(input, { target: { value: '1' } })
+    const opts = screen.getAllByRole('option')
+    expect(opts[0].textContent).toContain('1 · Board 1')
+    expect(opts[1].textContent).toContain('10 · Board 10')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith(10)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(onPick).toHaveBeenCalledTimes(1)
+  })
+
+  it('exit lists start with None; passages list the title screen with a warning', () => {
+    const onPick = vi.fn()
+    const { unmount } = render(<BoardList value={0} mode="exit" onPick={onPick} />)
+    const first = screen.getAllByRole('option')[0]
+    expect(first.textContent).toContain('None')
+    fireEvent.click(first)
+    expect(onPick).toHaveBeenCalledWith(0)
+    unmount()
+    render(<BoardList value={1} mode="passage" onPick={onPick} />)
+    expect(screen.getAllByRole('option')[0].textContent).toContain('0 · Title screen')
+    expect(screen.getByLabelText('Warning: the title screen')).toBeTruthy()
+  })
+})
+
+describe('TileInspector (§10.1)', () => {
+  it('shows the empty state', () => {
+    render(<TileInspector />)
+    expect(screen.getByText(/Ctrl\+click a tile, or press Enter at the cursor/)).toBeTruthy()
+  })
+
+  it('edits a Lion through doc.apply and remembers the template', () => {
+    const { world, stat } = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c, { p1: 4 })
+    resetStore(world)
+    inspect(1, 5, 5)
+    render(<TileInspector />)
+    expect(screen.getByRole('heading', { name: 'Lion' })).toBeTruthy()
+    const slider = screen.getByRole('slider', { name: 'Intelligence' })
+    fireEvent.keyDown(slider, { key: '9', code: 'Digit9' })
+    expect(get().doc.world.boards[1].stats[stat].p1).toBe(8)
+    expect(get().doc.meta.elementTemplates[E.LION]?.p1).toBe(8)
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(get().doc.world.boards[1].stats[stat].p1).toBe(7)
+    // Consecutive slider changes coalesce into one history entry.
+    expect(get().history.past.length).toBe(1)
+    act(() => get().history.undo())
+    expect(get().doc.world.boards[1].stats[stat].p1).toBe(4)
+  })
+
+  it('shows problems from the validator with a Fix', () => {
+    const { world, stat } = place(makeWorld(2), 1, 5, 5, E.TRANSPORTER, 0x0f, { cycle: 0 })
+    resetStore(world)
+    inspect(1, 5, 5)
+    render(<TileInspector />)
+    const strip = screen.getByRole('list', { name: 'Problems with this tile' })
+    expect(within(strip).getByText(/has cycle 0/)).toBeTruthy()
+    fireEvent.click(within(strip).getByRole('button', { name: 'Use default speed' }))
+    expect(get().doc.world.boards[1].stats[stat].cycle).toBe(2)
+  })
+
+  it('changes a statless tile in place and adds a missing stat', () => {
+    let world: World = place(makeWorld(2), 1, 5, 5, E.SOLID, 0x0e).world
+    world = mapBoard(world, 1, (b) => setTileRaw(b, 7, 7, E.LION, 0x0c))
+    resetStore(world)
+    inspect(1, 5, 5)
+    const { unmount } = render(<TileInspector />)
+    const select = screen.getByRole('combobox', { name: 'Element' })
+    fireEvent.change(select, { target: { value: String(E.WATER) } })
+    expect(get().doc.world.boards[1].elements[tileIndex(5, 5)]).toBe(E.WATER)
+    unmount()
+    inspect(1, 7, 7)
+    render(<TileInspector />)
+    expect(screen.getByText(/This Lion has no data/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add default stat' }))
+    expect(get().doc.world.boards[1].stats.some((s) => s.x === 7 && s.y === 7)).toBe(true)
+  })
+
+  it('passages: destination, arrival and matching passage', () => {
+    const { world, stat } = place(makeWorld(3), 1, 10, 5, E.PASSAGE, 0x5f, { p3: 2 })
+    resetStore(world)
+    inspect(1, 10, 5)
+    render(<TileInspector />)
+    expect(screen.getByRole('button', { name: /Leads to: board 2/ })).toBeTruthy()
+    expect(screen.getByText(/No matching passage/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Add matching passage' }))
+    expect(get().doc.world.boards[2].elements[tileIndex(10, 5)]).toBe(E.PASSAGE)
+    expect(screen.getByText(/Player arrives at the purple passage at \(10, 5\)/)).toBeTruthy()
+    expect(get().view.toasts.at(-1)?.message).toMatch(/Added a matching passage on board 2/)
+    expect(stat).toBeGreaterThan(0)
+  })
+
+  it('objects: character, program summary and Edit program', () => {
+    let { world, stat } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+    world = mapBoard(world, 1, (b) => setStatCode(b, stat, '@my door\r:touch\r"Hello\r'))
+    resetStore(world)
+    inspect(1, 6, 6)
+    render(<TileInspector />)
+    expect(screen.getByText('@my')).toBeTruthy()
+    expect(screen.getByText(/ZZT reads “MY”/)).toBeTruthy()
+    expect(screen.getByText(/3 lines/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Character: Char 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'pick A' }))
+    expect(get().doc.world.boards[1].stats[stat].p1).toBe(65)
+    fireEvent.click(screen.getByRole('button', { name: /Edit program/ }))
+    expect(get().code.panelOpen).toBe(true)
+    expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+  })
+
+  it('player: speed locked at 1 and Move player… arms the one-shot pointer', () => {
+    act(() => get().editor.switchBoard(1))
+    inspect(1, 30, 12)
+    render(<TileInspector />)
+    expect(screen.getByText("The player's speed is always 1.")).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Move player…' }))
+    expect(get().editor.brush.element).toBe(E.PLAYER)
+    expect(get().editor.tool).toBe('pencil')
+  })
+
+  it('summarises a multi-cell selection', async () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c, { p1: 4 }).world
+    world = place(world, 1, 6, 5, E.LION, 0x0c, { p1: 6 }).world
+    resetStore(world)
+    const { rectSelection } = await import('../../state/slices/editor')
+    act(() => {
+      get().editor.switchBoard(1)
+      get().editor.setSelection(rectSelection({ x: 4, y: 4 }, { x: 7, y: 6 }))
+    })
+    render(<TileInspector />)
+    expect(screen.getByText(/2 stats \(2 Lion\)/)).toBeTruthy()
+    const shared = screen.getByRole('slider', { name: 'Intelligence' })
+    expect(shared.getAttribute('aria-valuetext')).toBe('Mixed values')
+    fireEvent.keyDown(shared, { key: '9', code: 'Digit9' })
+    expect(get().doc.world.boards[1].stats.slice(1).map((s) => s.p1)).toEqual([8, 8])
+    expect(get().history.past.length).toBe(1)
+  })
+})
+
+describe('Placement prompts (§10.4)', () => {
+  function startPrompt(element: number, x = 5, y = 5): void {
+    act(() => {
+      const s = get()
+      s.editor.switchBoard(1)
+      s.doc.begin(`Place ${element}`)
+      s.doc.update((w) => mapBoard(w, 1, (b) => placeElement(b, x, y, element, 0x0c, { exactColor: true }).board))
+      s.editor.startPrompt({ boardIndex: 1, x, y })
+    })
+  }
+
+  it('Always mode: banner, focused field, Enter walks the fields and commits once', () => {
+    act(() => get().prefs.set('placementPrompts', 'always'))
+    render(<TileInspector />)
+    startPrompt(E.TIGER)
+    expect(screen.getByText(/Placing Tiger/)).toBeTruthy()
+    const intel = screen.getByRole('slider', { name: 'Intelligence' })
+    expect(document.activeElement).toBe(intel)
+    fireEvent.keyDown(intel, { key: '3', code: 'Digit3' })
+    fireEvent.keyDown(intel, { key: 'Enter' })
+    expect(get().editor.placementPrompt?.step).toBe(1)
+    const rate = screen.getByRole('slider', { name: 'Firing rate' })
+    expect(document.activeElement).toBe(rate)
+    fireEvent.keyDown(rate, { key: 'Enter' })
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Enter' })
+    expect(get().editor.placementPrompt).toBeNull()
+    const stats = get().doc.world.boards[1].stats
+    expect(stats[stats.length - 1].p1).toBe(2)
+    expect(get().history.past.length).toBe(1)
+  })
+
+  it('Esc (cancelPrompt) removes the placed stat without history', () => {
+    act(() => get().prefs.set('placementPrompts', 'always'))
+    render(<TileInspector />)
+    startPrompt(E.LION)
+    act(() => get().editor.cancelPrompt())
+    expect(get().doc.world.boards[1].elements[tileIndex(5, 5)]).toBe(E.EMPTY)
+    expect(get().history.past.length).toBe(0)
+  })
+
+  it('Essentials: the passage popover sets the destination and adds a matching passage', () => {
+    resetStore(makeWorld(3))
+    render(<PassageDestinationPopover />)
+    startPrompt(E.PASSAGE, 12, 8)
+    const dialog = screen.getByRole('dialog', { name: 'Where does this passage lead?' })
+    const option = within(dialog)
+      .getAllByRole('option')
+      .find((o) => o.textContent?.includes('2 · Board 2'))
+    expect(option).toBeTruthy()
+    fireEvent.click(option as Element)
+    expect(get().editor.placementPrompt).toBeNull()
+    const b1 = get().doc.world.boards[1]
+    expect(b1.stats.find((s) => s.x === 12 && s.y === 8)?.p3).toBe(2)
+    expect(get().doc.world.boards[2].elements[tileIndex(12, 8)]).toBe(E.PASSAGE)
+    expect(get().history.past.length).toBe(1)
+  })
+})
+
+describe('BoardInfoPanel (§10.3)', () => {
+  it('edits darkness, time limit and adds a linked board with a doorway', () => {
+    act(() => get().editor.switchBoard(1))
+    render(<BoardInfoPanel />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Dark room' }))
+    expect(get().doc.world.boards[1].info.isDark).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'New board to the east' }))
+    const w = get().doc.world
+    expect(w.boards.length).toBe(4)
+    expect(w.boards[1].info.exits[EXIT_EAST]).toBe(3)
+    expect(w.boards[3].info.exits[EXIT_WEST]).toBe(1)
+    expect(w.boards[1].elements[tileIndex(60, 13)]).toBe(E.EMPTY)
+    const time = screen.getByRole('spinbutton', { name: 'Time limit' })
+    fireEvent.change(time, { target: { value: '90' } })
+    fireEvent.keyDown(time, { key: 'Enter' })
+    expect(get().doc.world.boards[1].info.timeLimitSec).toBe(90)
+    expect(screen.getByText(/At 10 s left ZZT warns/)).toBeTruthy()
+  })
+
+  it('edits the title with a counter', () => {
+    act(() => get().editor.switchBoard(1))
+    render(<BoardInfoPanel />)
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    fireEvent.change(title, { target: { value: 'Dungeon entrance' } })
+    expect(get().doc.world.boards[1].title).toBe('Dungeon entrance')
+    expect(screen.getByText('16 / 50')).toBeTruthy()
+  })
+})
+
+describe('StatsList (§10.5)', () => {
+  it('lists stats, filters, inspects on click and deletes with Del', () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c).world
+    world = place(world, 1, 9, 3, E.BEAR, 0x06).world
+    resetStore(world)
+    act(() => get().editor.switchBoard(1))
+    render(<StatsList />)
+    const grid = screen.getByRole('grid')
+    expect(within(grid).getAllByRole('row')).toHaveLength(4) // header + player + 2
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter stats' }), { target: { value: 'bear' } })
+    expect(within(grid).getAllByRole('row')).toHaveLength(2)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter stats' }), { target: { value: '' } })
+    const lionRow = within(grid).getByText('Lion').closest('[role="row"]') as HTMLElement
+    fireEvent.click(lionRow)
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 5, y: 5, statIndex: 1 })
+    fireEvent.keyDown(grid, { key: 'Delete' })
+    expect(get().doc.world.boards[1].stats.length).toBe(2)
+    expect(get().doc.world.boards[1].elements[tileIndex(5, 5)]).toBe(E.EMPTY)
+  })
+})
+
+describe('RightDock', () => {
+  it('switches tabs and swaps to the Code panel', () => {
+    act(() => get().editor.switchBoard(1))
+    render(<RightDock />)
+    expect(screen.getByRole('tab', { name: /Tile/ }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: /Board/ }))
+    expect(get().view.layout.rightTab).toBe('board')
+    expect(screen.getByRole('switch', { name: 'Dark room' })).toBeTruthy()
+    act(() => get().code.openCode({ boardIndex: 1, statIndex: 0 }))
+    expect(screen.getByTestId('CodePanel')).toBeTruthy()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    act(() => get().code.closePanel())
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse the inspector' }))
+    expect(screen.getByRole('button', { name: 'Show the inspector' })).toBeTruthy()
+  })
+})

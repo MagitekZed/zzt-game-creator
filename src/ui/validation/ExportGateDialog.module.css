@@ -1,0 +1,80 @@
+.octagon {
+  width: 24px;
+  height: 24px;
+  color: var(--block);
+}
+
+.ok {
+  width: 24px;
+  height: 24px;
+  color: var(--ok);
+}
+
+/* Up to 6 rows (32 h) visible; scroll beyond (§14.5). */
+.list {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(6 * 40px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 40px;
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  color: var(--text-1);
+  font: var(--t-body);
+  text-overflow: ellipsis;
+}
+
+.caption {
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: var(--sp-2);
+}
+
+.understand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--text-2);
+  font: var(--t-body);
+  cursor: pointer;
+}
+
+.understand input {
+  accent-color: var(--danger-fill);
+}
+
+.understand input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

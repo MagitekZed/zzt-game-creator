@@ -1,0 +1,177 @@
+/* The emulator: square corners, 1 px black frame (§3.5 radius 0; §17.2). */
+.frame {
+  position: relative;
+  flex: none;
+  border-radius: var(--radius-none);
+  outline: 1px solid var(--ov-outline);
+  box-shadow: var(--e-board-frame);
+  background: var(--ega-0);
+}
+
+.host {
+  position: absolute;
+  inset: 0;
+}
+
+.host > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Focus veil: rgba(0,0,0,.55) "Click the game to play". */
+.veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-6);
+  border: 0;
+  background: var(--focus-veil);
+  color: var(--text-1);
+  cursor: pointer;
+  animation: fade-in var(--dur-2) var(--ease-out) both;
+}
+
+.veil:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+
+.veilTitle {
+  padding: var(--sp-3) var(--sp-6);
+  border-radius: var(--radius-pill);
+  background: var(--hud-bg);
+  font: var(--t-heading);
+}
+
+.veilHint {
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+/* "Press P to play": pulsing opacity .6 ↔ 1 over 1200 ms (static under reduced motion). */
+.pill {
+  position: absolute;
+  left: 50%;
+  bottom: var(--sp-8);
+  transform: translateX(-50%);
+  padding: var(--sp-3) var(--sp-6);
+  border: 1px solid var(--accent-60);
+  border-radius: var(--radius-pill);
+  background: var(--hud-bg);
+  color: var(--text-1);
+  font: var(--t-strong);
+  white-space: nowrap;
+  animation: pulse 1200ms var(--ease-inout) infinite alternate;
+}
+
+button.pill {
+  cursor: pointer;
+}
+
+button.pill:hover {
+  border-color: var(--accent);
+}
+
+button.pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* First-run coach chip over the emulator bottom. */
+.coach {
+  position: absolute;
+  left: 50%;
+  bottom: var(--sp-6);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: calc(100% - 32px);
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-6);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-body);
+  animation: rise-in var(--dur-3) var(--ease-out) 400ms both;
+}
+
+/* Error panel (§17.2 "ZZT couldn't start: <reason>"). */
+.error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  padding: var(--sp-8);
+  background: var(--bg-raised);
+  text-align: center;
+}
+
+.errorIcon {
+  color: var(--block);
+}
+
+.errorTitle {
+  color: var(--text-1);
+  font: var(--t-title);
+}
+
+.errorText {
+  max-width: 520px;
+  color: var(--text-2);
+  font: var(--t-body-lg);
+  overflow-wrap: anywhere;
+}
+
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pulse {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(6px * var(--motion)));
+  }
+  to {
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .pill {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .pill {
+  animation: none;
+}

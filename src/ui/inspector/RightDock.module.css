@@ -1,0 +1,74 @@
+/* RightDock (UI-SPEC §2.1: 340 w, tabs 32 h, collapses to a 28 px vertical tab). */
+
+.dock {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg-panel);
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-right: var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+}
+
+.tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.count {
+  font: var(--t-mono);
+  font-size: 11px;
+  color: var(--text-3);
+  margin-left: var(--sp-2);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.code {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.collapsed {
+  height: 100%;
+  width: 28px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.collapsedTab {
+  all: unset;
+  box-sizing: border-box;
+  width: 28px;
+  padding: var(--sp-5) 0;
+  writing-mode: vertical-rl;
+  text-align: center;
+  font: var(--t-label);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.collapsedTab:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.collapsedTab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

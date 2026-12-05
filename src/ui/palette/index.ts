@@ -1,14 +1,30 @@
 /**
- * WP4 Brush & palette: public components (UI-SPEC §24.3).
+ * WP4 Brush & palette: public components and helpers (UI-SPEC §6, §9.1, §24.3).
  *
- * INITIAL STUB by WP0a: placeholders with the final export names so the app
- * renders end-to-end. WP4 owns this file and replaces each placeholder
- * with the real component, keeping the export name.
+ * - `LeftDock`: tabs Elements | Boards (BoardsTab from src/ui/boards), the
+ *   pinned BrushPanel, resize handle and collapse (mounted by WP1's AppShell).
+ * - `ElementPalette`, `BrushPanel`: the two halves of the dock.
+ * - `MiniToolbelt`: 48 px brush strip for the ToolRail while the dock is collapsed.
+ * - `CP437Picker` / `CP437PickerPopover`: the shared CP437 character picker
+ *   (Inspector, code editor, brush).
+ * - Drag-and-drop: palette rows carry `ELEMENT_DRAG_TYPE`
+ *   ('application/x-zgc-element', value = element ID); the canvas drop target
+ *   reads it with `readElementDrag` and places with `dropElementAt`.
  */
 
-import { makePlaceholder } from '../../app/Placeholder'
-
-export const LeftDock = makePlaceholder('LeftDock')
-export const ElementPalette = makePlaceholder('ElementPalette', { scope: 'list' })
-export const BrushPanel = makePlaceholder('BrushPanel')
-export const CP437Picker = makePlaceholder('CP437Picker', { hidden: true })
+export { LeftDock, MiniToolbelt, setLeftDockCollapsed } from './LeftDock'
+export { ElementPalette } from './ElementPalette'
+export { BrushPanel } from './BrushPanel'
+export { CP437Picker, CP437PickerPopover, describeChar } from './CP437Picker'
+export type { CP437PickerPopoverProps, CP437PickerProps } from './CP437Picker'
+export { ColourMatrixPopover } from './ColourMatrix'
+export {
+  ELEMENT_DRAG_TYPE,
+  armMovePlayer,
+  cancelMovePlayer,
+  dropElementAt,
+  isMovePlayerArmed,
+  placeBrushAt,
+  readElementDrag,
+} from './placement'
+export { elementFacts, elementLabel, entryFor } from './catalog'

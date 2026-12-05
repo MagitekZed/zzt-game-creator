@@ -1,0 +1,28 @@
+/* §2.4: 13/500 --text-2, items 28 h, 8 px padding. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+.title {
+  height: var(--size-control);
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  font: var(--t-button);
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+.title:hover,
+.title[data-open] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.collapsed {
+  display: flex;
+  flex: none;
+}

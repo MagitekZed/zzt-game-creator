@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { World } from '../../core/model'
+import { E } from '../../core/elements'
+import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
+import { appStore } from '../../state/store'
+import { withStat, withTile, worldWithBoards } from '../../state/testUtils'
+import { DEFAULT_PROBLEMS_FILTER, guardPlaytest, preflightStore } from '../../state/validation'
+import { registerCommands } from './commands'
+import { ExportGateDialog } from './ExportGateDialog'
+import { FindView } from './FindView'
+import { PreflightSheet } from './PreflightSheet'
+import { ProblemsView } from './ProblemsView'
+
+const get = appStore.getState
+
+function withExit(world: World, board: number, dir: number, to: number): World {
+  const b = world.boards[board]
+  const exits = b.info.exits.slice()
+  exits[dir] = to
+  const boards = world.boards.slice()
+  boards[board] = { ...b, info: { ...b.info, exits } }
+  return { ...world, boards }
+}
+
+function withObject(world: World, board: number, x: number, y: number, code: string): World {
+  return withStat(withTile(world, board, x, y, E.OBJECT, 0x0f), board, { x, y, p1: 2, cycle: 3, code })
+}
+
+function problemWorld(): World {
+  const w = worldWithBoards(3)
+  return withObject(withExit({ ...w, info: { ...w.info, currentBoard: 1, name: 'TEST' } }, 1, 3, 2), 1, 10, 10, '@guard\r#fly\r')
+}
+
+async function load(world: World): Promise<void> {
+  await act(async () => {
+    get().doc.loadWorld(world, undefined, { fileName: null, mode: 'clean' })
+    get().validation.setFilter(DEFAULT_PROBLEMS_FILTER)
+    get().prefs.set('experience', 'basic')
+    await get().validation.validateNow()
+  })
+}
+
+beforeEach(() => {
+  for (const d of get().view.dialogs) get().view.closeDialog(d.id)
+  for (const t of get().view.toasts) get().view.dismissToast(t.id)
+  preflightStore.getState().close()
+})
+afterEach(cleanup)
+
+describe('ProblemsView', () => {
+  it('groups problems by board with counts, and locates a row on click', async () => {
+    await load(problemWorld())
+    render(<ProblemsView />)
+    const tree = screen.getByRole('tree', { name: 'Problems' })
+    expect(within(tree).getByRole('treeitem', { name: /^1 · Board 1, \d+ problems?$/ })).toBeTruthy()
+    const row = within(tree).getByText("Exit east to 'Board 2' is one-way: Board 2 doesn't lead back.")
+    expect(screen.getByRole('button', { name: /Errors\s*1/ })).toBeTruthy()
+    fireEvent.click(row)
+    expect(get().validation.focus?.id).toMatch(/^v\|P-EXIT-2/)
+    expect(get().view.flash?.rect).toEqual({ x: 60, y: 1, w: 1, h: 25 })
+  })
+
+  it('fixes from the row and the problem disappears', async () => {
+    await load(problemWorld())
+    render(<ProblemsView />)
+    const title = screen.getByText("Exit east to 'Board 2' is one-way: Board 2 doesn't lead back.")
+    const row = title.closest('[role="treeitem"]') as HTMLElement
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Fix' }))
+    })
+    expect(get().doc.world.boards[2].info.exits[2]).toBe(1)
+    expect(screen.queryByText("Exit east to 'Board 2' is one-way: Board 2 doesn't lead back.")).toBeNull()
+    expect(get().view.toasts.at(-1)?.message).toBe('Fixed: Make two-way.')
+  })
+
+  it('filters by level chip and search, ignores and unignores', async () => {
+    await load(problemWorld())
+    render(<ProblemsView />)
+    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }))
+    expect(screen.queryByText(/one-way/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter problems' }), { target: { value: 'one-way' } })
+    const row = screen.getByText(/one-way/).closest('[role="treeitem"]') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'Ignore' }))
+    expect(get().doc.meta.ignoredDiagnostics).toHaveLength(1)
+    const ignoredGroup = screen.getByRole('treeitem', { name: /^Ignored, 1 problem$/ })
+    expect(ignoredGroup.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(ignoredGroup)
+    const ignoredRow = screen.getByText(/one-way/).closest('[role="treeitem"]') as HTMLElement
+    fireEvent.click(within(ignoredRow).getByRole('button', { name: 'Unignore' }))
+    expect(get().doc.meta.ignoredDiagnostics).toHaveLength(0)
+  })
+
+  it('is keyboard operable: arrows move, Space explains, Enter locates', async () => {
+    await load(problemWorld())
+    render(<ProblemsView />)
+    const items = screen.getAllByRole('treeitem')
+    act(() => items[0].focus())
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    const focused = document.activeElement as HTMLElement
+    expect(focused.getAttribute('aria-level')).toBe('2')
+    fireEvent.keyDown(focused, { key: ' ' })
+    expect(screen.getByText('What happens in ZZT:')).toBeTruthy()
+    fireEvent.keyDown(focused, { key: 'Enter' })
+    expect(get().validation.focus).not.toBeNull()
+  })
+
+  it('shows the empty state for a world without problems', async () => {
+    const w = worldWithBoards(2)
+    await load({ ...w, info: { ...w.info, currentBoard: 1, name: 'TEST' } })
+    render(<ProblemsView />)
+    expect(screen.getByText('No problems. ZZT will load this world.')).toBeTruthy()
+  })
+})
+
+describe('ExportGateDialog', () => {
+  it('lists blockers, fixes them automatically and continues the save', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    const proceed = vi.fn()
+    const onClose = vi.fn()
+    render(<ExportGateDialog dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { fileName: 'TEST.ZZT', proceed } }} onClose={onClose} />)
+    expect(screen.getByRole('alertdialog', { name: "Can't save TEST.ZZT yet" })).toBeTruthy()
+    expect(screen.getByText(/1 problem would make ZZT crash or fail to load/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Export anyway' })).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Fix automatically (1)' }))
+    })
+    expect(get().doc.world.info.currentBoard).toBe(1)
+    expect(onClose).toHaveBeenCalled()
+    expect(proceed).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Export anyway only to experts with risky exports allowed, behind a checkbox', async () => {
+    let w = problemWorld()
+    w = withStat(withTile(w, 1, 5, 5, E.DUPLICATOR, 0x0f), 1, { x: 5, y: 5, p2: 9, cycle: 2 })
+    await load(w)
+    act(() => {
+      get().prefs.set('experience', 'expert')
+      get().prefs.set('allowRiskyExports', true)
+    })
+    const proceed = vi.fn()
+    render(<ExportGateDialog dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { proceed } }} onClose={() => {}} />)
+    const anyway = screen.getByRole('button', { name: 'Export anyway' })
+    fireEvent.click(anyway)
+    expect(proceed).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand ZZT may crash' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Export anyway' }))
+    expect(proceed).toHaveBeenCalledTimes(1)
+    act(() => {
+      get().prefs.set('experience', 'basic')
+      get().prefs.set('allowRiskyExports', false)
+    })
+  })
+})
+
+describe('PreflightSheet', () => {
+  it('shows guardPlaytest requests and plays anyway or fixes first', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    render(
+      <>
+        <button data-play-button>Play</button>
+        <PreflightSheet />
+      </>,
+    )
+    const onPlay = vi.fn()
+    let ok = true
+    act(() => {
+      ok = guardPlaytest(get, { kind: 'board', onPlay })
+    })
+    expect(ok).toBe(false)
+    expect(screen.getByRole('dialog', { name: 'ZZT may crash during this test' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Play anyway' }))
+    expect(onPlay).toHaveBeenCalledTimes(1)
+    act(() => {
+      guardPlaytest(get, { kind: 'board', onPlay })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Fix first' }))
+    expect(onPlay).toHaveBeenCalledTimes(1)
+    expect(get().view.layout.drawer).toMatchObject({ open: true, tab: 'problems' })
+    expect(get().validation.focus?.id).toMatch(/W-HDR-2/)
+  })
+})
+
+describe('FindView', () => {
+  it('searches the world and locates results', async () => {
+    await load(problemWorld())
+    render(<FindView />)
+    const input = screen.getByRole('searchbox', { name: 'Find in world' })
+    fireEvent.change(input, { target: { value: '@guard' } })
+    const list = await screen.findByRole('listbox', { name: 'Find results' })
+    expect(within(list).getAllByRole('option')).toHaveLength(1)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(get().editor.boardIndex).toBe(1)
+    expect(get().editor.cursor).toEqual({ x: 10, y: 10 })
+    fireEvent.change(input, { target: { value: 'zzzz-nothing' } })
+    expect(await screen.findByText('Nothing matches in this world.')).toBeTruthy()
+  })
+})
+
+describe('commands', () => {
+  const registry = new CommandRegistry({ getState: appStore.getState, platform: 'other' })
+  registerCommands(registry)
+
+  it('registers the WP9 catalogue with keys in every preset', () => {
+    for (const id of ['world.validate', 'problems.open', 'problems.next', 'problems.prev', 'problems.fixAllTidy', 'edit.findInWorld']) {
+      expect(registry.has(id)).toBe(true)
+    }
+    for (const preset of ['modern', 'zzt', 'kevedit'] as const) {
+      expect(registry.keysFor('problems.next', preset)).toEqual([{ key: 'F8' }])
+      expect(registry.keysFor('problems.prev', preset)).toEqual([{ key: 'F8', shift: true }])
+      expect(registry.keysFor('edit.findInWorld', preset)).toEqual([{ key: 'f', ctrl: true, shift: true }])
+    }
+  })
+
+  it('F8 locates the next problem and says what it is', async () => {
+    await load(problemWorld())
+    act(() => get().validation.setFilter({ levels: { blocker: true, error: true, warning: false, tidy: false, info: false, style: false } }))
+    act(() => {
+      registry.run('problems.next', { source: 'key', scope: 'board' })
+    })
+    expect(get().view.hud?.text).toMatch(/fly|command/i)
+    expect(get().editor.cursor).toEqual({ x: 10, y: 10 })
+    // Inside code, F8 belongs to the editor.
+    expect(registry.run('problems.next', { source: 'key', scope: 'code' })).toBe(false)
+  })
+
+  it('opens the drawers', () => {
+    render(
+      <CommandRegistryContext.Provider value={registry}>
+        <span />
+      </CommandRegistryContext.Provider>,
+    )
+    act(() => {
+      registry.run('edit.findInWorld')
+    })
+    expect(get().view.layout.drawer).toMatchObject({ open: true, tab: 'find' })
+    act(() => {
+      registry.run('problems.open')
+    })
+    expect(get().view.layout.drawer).toMatchObject({ open: true, tab: 'problems' })
+  })
+})

@@ -1,0 +1,94 @@
+/* §4.4: 18 h pills, 11/700 uppercase. */
+.row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 18px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  font: 700 11px/14px var(--font-ui);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+
+.chip[data-kind='draw'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-inverse);
+}
+
+.chip[data-kind='selection'],
+.chip[data-kind='anchor'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chip[data-kind='float'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.chip[data-kind='prompt'] {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.chip[data-kind='leader'] {
+  font-family: var(--font-mono);
+  border-style: dashed;
+}
+
+/* DRAW: 4 px dot pulsing opacity 1↔.4 over 1060 ms (static under reduced motion). */
+.dot {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--text-inverse);
+  animation: drawPulse 1060ms ease-in-out infinite;
+}
+
+@keyframes drawPulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .dot {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .dot {
+  animation: none;
+}
+
+/* The swatch is an EGA preview, not chrome: inline EGA colours (PALETTE_RGB). */
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-xs);
+  font: 700 9px/12px var(--font-mono);
+}

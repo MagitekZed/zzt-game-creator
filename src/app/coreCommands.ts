@@ -11,7 +11,7 @@
  *   move the float ±1 and Shift+arrows ±5 (§8.3). In Draw mode every move
  *   plots (EditorServices.plotAtCursor, WP3).
  * - board.followExit* (Ctrl+arrows)
- * - view.overlayLeader ('O') and view.overlay.* (O + key, §5.3; Grid also Ctrl+')
+ * - view.overlayLeader ('O') and view.overlay.* (O + key, §5.3; Ctrl+' is WP2's view.grid)
  */
 
 import type { Command, CommandContext, CommandRegistry } from '../state/commands'
@@ -304,7 +304,8 @@ export function coreCommands(): Command[] {
       title: `Overlay: ${o.title}`,
       category: 'View',
       scope: 'global',
-      keys: { modern: o.key === 'grid' ? keys(`O ${o.letter}`, "Ctrl+'") : keys(`O ${o.letter}`) },
+      // Ctrl+' belongs to WP2's view.grid (BUILD-PLAN §5), which toggles the same flag at 2× and above.
+      keys: { modern: keys(`O ${o.letter}`) },
       checked: (ctx) => overlayChecked(ctx.get().view.overlays, o.key),
       run: (ctx) => ctx.get().view.toggleOverlay(o.key),
     })

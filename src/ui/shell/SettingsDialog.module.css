@@ -1,0 +1,122 @@
+/* §21: 720×560, left nav 160. */
+.body {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+  height: 100%;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-4);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.navItem {
+  height: var(--size-row);
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font: var(--t-body);
+  color: var(--text-2);
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+.navItem:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.navItem[aria-selected='true'] {
+  background: var(--bg-active);
+  color: var(--text-1);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-6) var(--sp-7);
+  overflow-y: auto;
+  min-height: 0;
+  outline: none;
+  animation: panelIn var(--dur-2) var(--ease-out);
+}
+
+/* §22 Dock tab switch: content crossfade 120 ms (no slide). */
+@keyframes panelIn {
+  from {
+    opacity: 0;
+  }
+}
+
+.panel > * {
+  flex: none;
+}
+
+.sectionTitle {
+  font: var(--t-heading);
+  color: var(--text-1);
+}
+
+.heading {
+  margin-top: var(--sp-4);
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.note {
+  font: var(--t-caption);
+  color: var(--text-3);
+  margin-top: calc(-1 * var(--sp-3));
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.rowLabel {
+  font: var(--t-body);
+  color: var(--text-1);
+}
+
+.rowDesc {
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+.rowControl {
+  flex: none;
+}
+
+.switchRow {
+  padding: var(--sp-1) 0;
+}
+
+/* Segments size to their labels (the primitive's equal-width segments truncate inline labels). */
+.seg [role='radio'] {
+  flex: 0 0 auto;
+}

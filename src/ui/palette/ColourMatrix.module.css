@@ -1,0 +1,108 @@
+/* Colour matrix (UI-SPEC §6.3): 16 fg columns × 8 bg rows of 24×28 cells. */
+.matrix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+}
+
+.readout {
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.table {
+  display: flex;
+}
+
+.corner {
+  width: 72px;
+  flex: none;
+}
+
+.colHead {
+  display: flex;
+  justify-content: center;
+  width: 24px;
+}
+
+.headChip {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.grid {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.grid:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.row {
+  display: flex;
+}
+
+.rowHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 72px;
+  flex: none;
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.rowName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.cell:hover {
+  z-index: 1;
+  box-shadow: inset 0 0 0 1px var(--ega-15);
+}
+
+.selected {
+  z-index: 1;
+  box-shadow:
+    inset 0 0 0 2px var(--ega-15),
+    0 0 0 1px var(--ega-0);
+}
+
+.grid:focus-visible .active {
+  z-index: 2;
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 0 1px var(--ega-0);
+}

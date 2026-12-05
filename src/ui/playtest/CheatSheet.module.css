@@ -1,0 +1,185 @@
+/* Right panel, 300 w (§17.3). */
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+  width: 300px;
+  flex: none;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--panel-pad);
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  animation: slide-in var(--dur-4) var(--ease-out) both;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.heading {
+  color: var(--text-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+.subheading {
+  margin-bottom: var(--sp-2);
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.group + .group {
+  margin-top: var(--sp-4);
+}
+
+.caption {
+  color: var(--text-2);
+  font: var(--t-caption);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+/* Two-column keycap rows. */
+.keyRow {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--size-row-dense);
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.chord {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.or,
+.extra {
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.action {
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.noteButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: help;
+}
+
+.noteButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.noteButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.debugRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--size-row);
+  padding: var(--sp-1) 0;
+}
+
+.command {
+  color: var(--syn-command);
+  font: var(--t-mono);
+  overflow-wrap: anywhere;
+}
+
+.effect {
+  color: var(--text-1);
+  font: var(--t-label);
+}
+
+.flagRow {
+  position: relative;
+  padding: var(--sp-3) 0 var(--sp-2);
+}
+
+.flagForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.flagButtons {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.active .command {
+  color: var(--accent);
+}
+
+/* Progress underline while "Type it" injects keys. */
+.progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.progressFill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-2) linear;
+}
+
+.bullets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-left: var(--sp-6);
+  color: var(--text-2);
+  font: var(--t-label);
+  list-style: disc;
+}
+
+.warning {
+  color: var(--warn);
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(12px * var(--motion)));
+  }
+}

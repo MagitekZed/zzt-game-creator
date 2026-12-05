@@ -1,0 +1,177 @@
+/* Brush template line and popover (UI-SPEC §6.2, §10.2 widgets). */
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  color: var(--text-2);
+  font: var(--t-caption);
+  text-align: left;
+}
+
+.line:hover {
+  color: var(--text-1);
+}
+
+.lineText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.fieldHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.label {
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.value {
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 9 segments 18×16, 2 px gaps (178 w). */
+.slider {
+  display: flex;
+  gap: 2px;
+  width: max-content;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.slider:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.segment {
+  width: 18px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+}
+
+.filled {
+  background: var(--accent-subtle);
+}
+
+.current {
+  background: var(--accent-fill);
+}
+
+.custom .segment {
+  background: repeating-linear-gradient(45deg, var(--bg-input) 0 3px, var(--bg-hover) 3px 6px);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  width: 182px;
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.pad {
+  display: grid;
+  grid-template-areas:
+    '. n .'
+    'w c e'
+    '. s .';
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(3, 28px);
+  gap: 2px;
+}
+
+.dir {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+  font: var(--t-strong);
+}
+
+.dir:hover {
+  color: var(--text-1);
+}
+
+.dirOn {
+  background: var(--accent-fill);
+  color: var(--text-on-fill);
+  box-shadow: none;
+}
+
+.charButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  width: max-content;
+  padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-1);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.charButton:hover {
+  background: var(--bg-hover);
+}
+
+.charWell {
+  display: inline-flex;
+  background: var(--ega-0);
+}
+
+.code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.reset {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--accent);
+  font: var(--t-label);
+}
+
+.reset:hover {
+  text-decoration: underline;
+}
+
+.clearCode {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--accent);
+  font: var(--t-caption);
+}
+
+.clearCode:hover {
+  text-decoration: underline;
+}

@@ -1,18 +1,27 @@
 /**
- * WP6 Code: public components (UI-SPEC §24.3).
+ * WP6 Code: public components (UI-SPEC §11, §24.3).
  *
- * INITIAL STUB by WP0a: placeholders with the final export names so the app
- * renders end-to-end. WP6 owns this file and replaces each placeholder
- * with the real component, keeping the export name.
+ * - CodePanel: the ZZT-OOP editor panel (RightDock replacement while
+ *   `code.panelOpen`).
+ * - ZztOopEditor: the CodeMirror surface for one program.
+ * - LabelOutline, TextWindowPreview, MusicPlayer, RenameDialog,
+ *   TemplatePicker: the panel's parts, usable on their own.
+ * - ReferencesView: the BottomDrawer › References tab.
  */
 
-import { makePlaceholder } from '../../app/Placeholder'
-
-export const CodePanel = makePlaceholder('CodePanel', { scope: 'code' })
-export const ZztOopEditor = makePlaceholder('ZztOopEditor', { scope: 'code' })
-export const LabelOutline = makePlaceholder('LabelOutline')
-export const TextWindowPreview = makePlaceholder('TextWindowPreview')
-export const MusicPlayer = makePlaceholder('MusicPlayer', { hidden: true })
-export const ReferencesView = makePlaceholder('ReferencesView', { scope: 'list' })
-export const RenameDialog = makePlaceholder('RenameDialog', { hidden: true })
-export const TemplatePicker = makePlaceholder('TemplatePicker', { hidden: true })
+export { CodePanel } from './CodePanel'
+export { ZztOopEditor } from './ZztOopEditor'
+export type { ZztOopEditorProps, ZztOopEditorHooks } from './ZztOopEditor'
+export { LabelOutline } from './LabelOutline'
+export type { LabelOutlineProps } from './LabelOutline'
+export { TextWindowPreview } from './TextWindowPreview'
+export type { TextWindowPreviewProps } from './TextWindowPreview'
+export { MusicPlayer } from './MusicPlayer'
+export type { MusicPlayerProps } from './MusicPlayer'
+export { ReferencesView } from './ReferencesView'
+export { RenameDialog } from './RenameDialog'
+export type { RenameDialogProps } from './RenameDialog'
+export { TemplatePicker } from './TemplatePicker'
+export type { TemplatePickerProps } from './TemplatePicker'
+export { getActiveCodeEditor } from './editorBridge'
+export type { CodeEditorApi } from './editorBridge'

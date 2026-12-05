@@ -1,0 +1,146 @@
+/* 44 h bar on --bg-panel (§17.2). Three columns: title · status · actions. */
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-5);
+  height: var(--size-topbar);
+  padding: 0 var(--sp-5);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--e1);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* "PLAYTEST" chip on --accent-subtle. */
+.chip {
+  flex: none;
+  height: var(--size-chip);
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-pill);
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font: var(--t-chip);
+  line-height: var(--size-chip);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+.what {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font: var(--t-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.world {
+  color: var(--text-1);
+  font: 600 13px/18px var(--font-mono);
+}
+
+.origin {
+  color: var(--text-2);
+}
+
+.badgeTrigger {
+  display: inline-flex;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+
+.badgeTrigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.pct {
+  width: 3.2em;
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native range input styled with tokens (no slider primitive yet). */
+.slider {
+  appearance: none;
+  width: 88px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.slider:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--border-strong) var(--fill));
+}
+
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.slider::-moz-range-progress {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text-1);
+  border: 0;
+}
+
+.slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-1);
+  border: 0;
+}
+
+.primaryKbd {
+  opacity: 0.85;
+}
+
+@media (max-width: 1365px) {
+  .pct {
+    display: none;
+  }
+}

@@ -1,0 +1,143 @@
+/* Full window, z 70 (§3.5, §17.2). */
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-playtest);
+  outline: none;
+}
+
+/* Scrim #050608 0 → .94 over 200 ms. */
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--playtest-scrim);
+  opacity: 0.94;
+  animation: scrim-in 200ms var(--ease-out) both;
+}
+
+/* Frame .98 → 1 + fade over 220 ms, starting 80 ms in. */
+.frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  animation: frame-in 220ms var(--ease-out) 80ms both;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+}
+
+/* Return (§17.5): frame 1 → 0 and 1 → .98 over 140 ms, scrim fades 160 ms. */
+.closing .frame {
+  animation: frame-out var(--dur-exit-3) var(--ease-in) forwards;
+}
+
+.closing .scrim {
+  animation: scrim-out 160ms var(--ease-in) forwards;
+}
+
+/* Run notes (bottom-left of the stage). */
+.notes {
+  position: absolute;
+  left: var(--sp-6);
+  bottom: var(--sp-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: min(440px, calc(100% - 32px));
+}
+
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-label);
+  animation: note-in var(--dur-3) var(--ease-out) 300ms both;
+}
+
+.note[data-tone='warning'] {
+  box-shadow: var(--e2), inset 3px 0 0 var(--warn);
+}
+
+.noteIcon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--info);
+}
+
+.note[data-tone='warning'] .noteIcon {
+  color: var(--warn);
+}
+
+.noteList {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes scrim-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes frame-in {
+  from {
+    opacity: 0;
+    transform: scale(calc(1 - 0.02 * var(--motion)));
+  }
+}
+
+@keyframes frame-out {
+  to {
+    opacity: 0;
+    transform: scale(calc(1 - 0.02 * var(--motion)));
+  }
+}
+
+@keyframes note-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(6px * var(--motion)));
+  }
+}
+
+/* Reduced motion: the overlay appears and leaves instantly (§22). */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .scrim,
+  :root:not([data-motion='full']) .frame {
+    animation: none;
+  }
+}
+
+:root[data-motion='reduced'] .scrim,
+:root[data-motion='reduced'] .frame {
+  animation: none;
+}

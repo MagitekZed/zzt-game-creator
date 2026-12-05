@@ -1,0 +1,269 @@
+/* Tile tab (UI-SPEC §10.1). */
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-5);
+  min-height: 72px;
+  padding: var(--sp-4) var(--sp-5);
+  margin: calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)) 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+}
+
+@keyframes headerFlash {
+  0% {
+    background: transparent;
+  }
+  40% {
+    background: var(--accent-subtle);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.flash {
+  animation: headerFlash 600ms var(--ease-inout);
+}
+
+.well {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 64px;
+  background: var(--ega-0);
+  border-radius: var(--radius-none);
+  flex: none;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.headText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.name {
+  margin: 0;
+  font: var(--t-heading);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  font: var(--t-mono);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.nameRow > .name {
+  flex: 1;
+  min-width: 0;
+}
+
+.headButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+.stackChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* Problem strip: 28 h rows */
+
+.problems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.problem {
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  border-left: 2px solid var(--border-strong);
+}
+
+.problem_blocker {
+  border-left-color: var(--block);
+}
+
+.problem_error {
+  border-left-color: var(--error);
+}
+
+.problem_warning {
+  border-left-color: var(--warn);
+}
+
+.problem_tidy {
+  border-left-color: var(--ok);
+}
+
+.problem_info {
+  border-left-color: var(--info);
+}
+
+.problem_style {
+  border-left-color: var(--style);
+}
+
+.problemRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-height: 28px;
+  padding: var(--sp-1) var(--sp-3);
+}
+
+.problemRow > button:not(.problemText) {
+  margin-left: auto;
+}
+
+.problemIcon {
+  display: inline-flex;
+  flex: none;
+}
+
+.problem_blocker .problemIcon {
+  color: var(--block);
+}
+
+.problem_error .problemIcon {
+  color: var(--error);
+}
+
+.problem_warning .problemIcon {
+  color: var(--warn);
+}
+
+.problem_tidy .problemIcon {
+  color: var(--ok);
+}
+
+.problem_info .problemIcon {
+  color: var(--info);
+}
+
+.problem_style .problemIcon {
+  color: var(--style);
+}
+
+.problemText {
+  all: unset;
+  flex: 1 1 160px;
+  min-width: 0;
+  font: var(--t-label);
+  color: var(--text-1);
+  cursor: pointer;
+}
+
+.problemText:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.problemExplain {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-3) 28px;
+  font: var(--t-caption);
+  color: var(--text-2);
+}
+
+.rule {
+  font: var(--t-mono);
+  font-size: 10px;
+}
+
+.ruleInline {
+  font: var(--t-mono);
+  font-size: 10px;
+}
+
+.more {
+  all: unset;
+  cursor: pointer;
+  font: var(--t-caption);
+  color: var(--accent);
+  padding: var(--sp-1) var(--sp-3);
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.objName {
+  font: var(--t-mono);
+  color: var(--syn-name);
+}
+
+.kbdHint {
+  margin-left: var(--sp-3);
+  font: var(--t-mono);
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.cycleField {
+  width: 112px;
+}
+
+.disclosure {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  border-radius: var(--radius-xs);
+}
+
+.disclosure:hover {
+  color: var(--text-1);
+}
+
+.disclosure:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.emptyGlyph {
+  display: inline-flex;
+  background: var(--ega-0);
+  padding: var(--sp-2);
+}

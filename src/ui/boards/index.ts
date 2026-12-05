@@ -1,22 +1,36 @@
 /**
- * WP7 Boards & map: public components (UI-SPEC §24.3).
+ * WP7 Boards & map: public components (UI-SPEC §24.3, BUILD-PLAN §6).
  *
- * INITIAL STUB by WP0a: placeholders with the final export names so the app
- * renders end-to-end. WP7 owns this file and replaces each placeholder
- * with the real component, keeping the export name.
+ * - BoardsTab: the LeftDock "Boards" tab (§13.1).
+ * - WorldMap: the centre "Map" view (§13.4).
+ * - Dialogs for WP1's DialogHost, each `{ dialog, onClose }`:
+ *   worldSettings → WorldSettingsDialog, deleteBoard → DeleteBoardDialog,
+ *   clearBoard → ClearBoardDialog, transfer → TransferDialog,
+ *   brdImport → BrdImportDialog (props: { file?: File, bytes?: Uint8Array,
+ *   name?: string, boardIndex?: number, mode?: 'add' | 'replace' }).
+ * - useThumbnail(boardIndex, scale) / BoardThumbnail: board thumbnails cached
+ *   per board revision (§13.1), for the board switcher, ExitCompass, Home…
  */
 
-import { makePlaceholder } from '../../app/Placeholder'
-
-export const BoardsTab = makePlaceholder('BoardsTab', { scope: 'list' })
-export const DeleteBoardDialog = makePlaceholder('DeleteBoardDialog', { hidden: true })
-export const ClearBoardDialog = makePlaceholder('ClearBoardDialog', { hidden: true })
-export const TransferDialog = makePlaceholder('TransferDialog', { hidden: true })
-export const BrdImportDialog = makePlaceholder('BrdImportDialog', { hidden: true })
-export const WorldMap = makePlaceholder('WorldMap', { scope: 'atlas', focusable: true, label: 'World map' })
-export const WorldSettingsDialog = makePlaceholder('WorldSettingsDialog', { hidden: true })
-
-/** Board thumbnail for (boardIndex, scale), cached per board revision (§13.1). Stub: always null until WP7 lands. */
-export function useThumbnail(_boardIndex: number, _scale: number): CanvasImageSource | null {
-  return null
-}
+export { BoardsTab } from './BoardsTab'
+export { WorldMap } from './map/WorldMap'
+export { WorldSettingsDialog } from './WorldSettingsDialog'
+export type { WorldSettingsDialogProps, WorldSettingsSection } from './WorldSettingsDialog'
+export { BrdImportDialog, ClearBoardDialog, DeleteBoardDialog, TransferDialog } from './BoardDialogs'
+export type { BoardDialogProps } from './BoardDialogs'
+export { BoardThumbnail } from './BoardThumbnail'
+export type { BoardThumbnailProps } from './BoardThumbnail'
+export { ThumbnailService, thumbnailService, useThumbnail } from './thumbnails'
+export {
+  addLinkedBoard,
+  addNewBoard,
+  deleteBoardAt,
+  duplicateBoardAt,
+  exportBrdBytes,
+  importBrdBytes,
+  linkBoards,
+  makeExitsTwoWay,
+  moveBoardTo,
+  openDoorway,
+} from './boardOps'
+export { layoutWorld } from './map/mapLayout'

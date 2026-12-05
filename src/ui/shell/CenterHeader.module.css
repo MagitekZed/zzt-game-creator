@@ -1,0 +1,201 @@
+/* §2.5: 40 h; left tool options (28 h controls, 8 px gaps); right view controls. */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  width: 100%;
+  height: var(--size-center-header);
+  padding: 0 var(--sp-5);
+  background: var(--bg-panel);
+  min-width: 0;
+}
+
+.mergedBar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex: none;
+}
+
+/* §22 Tool switch: options fade in 120 ms with a 4 px rise. */
+.options {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  min-width: 0;
+  animation: optionsIn var(--dur-2) var(--ease-out);
+}
+
+@keyframes optionsIn {
+  from {
+    opacity: 0;
+    transform: translateY(calc(4px * var(--motion)));
+  }
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex: none;
+}
+
+.label {
+  font: var(--t-label);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.hint {
+  font: var(--t-label);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-subtle);
+  flex: none;
+}
+
+.readout {
+  font: var(--t-mono);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.inlineKey {
+  margin-left: var(--sp-3);
+  font: var(--t-kbd);
+  color: var(--text-3);
+}
+
+.swatches {
+  display: inline-flex;
+  gap: var(--sp-2);
+}
+
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--ega-0);
+}
+
+.swatch[data-on] {
+  box-shadow: 0 0 0 2px var(--accent);
+  border-color: var(--ega-0);
+}
+
+.overlaysButton,
+.zoomValue,
+.fit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--size-control);
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  font: var(--t-button);
+  transition: background-color var(--dur-1) linear, color var(--dur-1) linear;
+}
+
+.overlaysButton:hover,
+.zoomValue:hover,
+.fit:hover,
+.overlaysButton[aria-expanded='true'],
+.zoomValue[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.fit[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.zoomValue {
+  min-width: 56px;
+  justify-content: center;
+  font: 500 12px/16px var(--font-mono);
+}
+
+.overlayList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: min(560px, 70vh);
+  overflow-y: auto;
+  margin: 0 calc(-1 * var(--sp-2));
+  padding: 0 var(--sp-2);
+}
+
+.overlaySwitch {
+  padding: var(--sp-2) 0;
+}
+
+.overlayRow {
+  padding-top: var(--sp-4);
+}
+
+.overlayText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.overlayName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font: var(--t-body);
+  color: var(--text-1);
+}
+
+.overlayDesc {
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+.leaderKey {
+  font: var(--t-kbd);
+  color: var(--text-3);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-kbd);
+}
+
+/* Segments size to their labels (the primitive's equal-width segments truncate inline labels). */
+.seg [role='radio'] {
+  flex: 0 0 auto;
+}

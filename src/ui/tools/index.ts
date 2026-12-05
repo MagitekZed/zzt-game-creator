@@ -1,20 +1,85 @@
 /**
- * WP3 Tools & services: public API (UI-SPEC §24.3 WP3).
+ * WP3 Tools & services: public API (UI-SPEC §24.3 WP3). Non-visual: the
+ * board canvas (WP2) drives the tool modules and draws `toolPreviewStore`;
+ * other packages use the services below.
  *
- * INITIAL STUB by WP0a. WP3 owns this folder: tool modules
- * (pencil, eraser, line, rect, fill, select, eyedropper, text, hand), keyboard
- * drawing, placement prompt, clipboard and selection services. WP3 also
- * installs the editor services the store needs (float ops, Draw-mode
- * plotting, pointer-gesture cancel) with `installEditorServices` from
- * src/state/slices/editor.ts, e.g. from its registerCommands().
+ * - Tool modules: `getToolModule(id)` (pencil, eraser, line, rect, fill,
+ *   select, eyedropper, text, hand), contract in ./types.
+ * - Keyboard drawing (Space, Tab, Enter, Insert, Del, F/X/f) and the shape
+ *   anchor two-step: ./keyboardDrawing.
+ * - Placement prompts (§10.4): `placeSingle`, `concludePlacement`, `promptStyle`.
+ * - Selection and floats (§8): ./selectionService.
+ * - Clipboard (§8.5): ./clipboardService.
+ * - F1–F3 menus: commands open WP2's ElementMenuPopover; `chooseMenuElement` places with prompts.
+ * - Text mode: `textModeStore` (CP437 picker request), `insertPickedCharacter`.
+ * - Editor services are installed by registerCommands (./services).
  */
 
-import type { ToolId } from '../../state/types'
-import type { ToolModule } from './types'
-
 export * from './types'
-
-/** The module implementing a tool (undefined until WP3 lands). */
-export function getToolModule(_id: ToolId): ToolModule | undefined {
-  return undefined
-}
+export { getToolModule, cancelAllToolGestures, publishToolHint } from './toolRegistry'
+export { selectTool, wp3Commands } from './commands'
+export { installToolServices } from './services'
+export {
+  applyAtCursor,
+  cancelShapeAnchor,
+  commitShapeAnchor,
+  eraseAtCursorOrSelection,
+  fillAtCursorOrSelection,
+  inspectAtCursor,
+  pickUpAtCursor,
+  plotAtCursor,
+  startShapeAnchor,
+  toggleDrawMode,
+} from './keyboardDrawing'
+export { concludePlacement, placeSingle, promptDecision, promptStyle } from './placementPrompt'
+export type { PlacementOrigin, PromptDecision } from './placementPrompt'
+export {
+  combineSelection,
+  commitFloatChecked,
+  commitFloatWithoutStats,
+  deleteFloat,
+  deleteSelection,
+  duplicateSelection,
+  fillSelection,
+  moveSelection,
+  nudgeSelection,
+  outlineMask,
+  outlineSelection,
+  randomFill,
+  recolourSelection,
+  selectAll,
+  selectFloodAt,
+  selectSimilarAt,
+  selectionSummary,
+} from './selectionService'
+export type { SelectMode } from './selectionService'
+export {
+  clipArt,
+  clipPreviewBoard,
+  clipboardClip,
+  copyToClipboard,
+  decodeClip,
+  encodeClip,
+  handleCopyEvent,
+  handlePasteEvent,
+  hasClipboardClip,
+  pasteClipAsFloat,
+  pasteFromClipboard,
+  textToClip,
+} from './clipboardService'
+export { TOOL_FLOAT_OPS, copySelectionClip, planStamp } from './floatOps'
+export type { ToolClip } from './floatOps'
+export { chooseMenuElement, menuEntries, menuPlacesAtCursor, openElementMenu } from './elementMenu'
+export type { ElementMenuEntry, MenuCategory } from './elementMenu'
+export {
+  cycleTextColour,
+  enterTextMode,
+  exitTextMode,
+  insertPickedCharacter,
+  textModeStore,
+  toggleTextMode,
+  typeCharCode,
+} from './textMode'
+export type { TextModeState } from './textMode'
+export { fillAt } from './tools/fill'
+export { commitLine, commitRect } from './tools/shapes'

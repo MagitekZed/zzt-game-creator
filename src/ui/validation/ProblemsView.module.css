@@ -1,0 +1,341 @@
+.root {
+  container: problems / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+/* Toolbar ---------------------------------------------------------------- */
+
+.toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--size-control-sm);
+  padding: 0 var(--sp-4) 0 var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-3);
+  font: var(--t-label);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) linear,
+    color var(--dur-1) linear,
+    border-color var(--dur-1) linear;
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.chip[data-empty] {
+  opacity: 0.7;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chipCount {
+  font: var(--t-mono);
+  color: inherit;
+}
+
+/* Narrow drawers: chips show icon + count (the name stays in aria-label and the tooltip). */
+@container problems (max-width: 1180px) {
+  .chipLabel {
+    display: none;
+  }
+}
+
+.search {
+  flex: 0 1 200px;
+  min-width: 120px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 16px;
+  margin-left: auto;
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2400ms;
+  }
+}
+
+/* List ------------------------------------------------------------------- */
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: var(--sp-4);
+}
+
+.empty {
+  flex: 1;
+}
+
+.groupHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--size-row-dense);
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font: var(--t-strong);
+  cursor: pointer;
+  user-select: none;
+}
+
+.groupHeader:hover {
+  color: var(--text-1);
+}
+
+.groupHeader:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-3);
+}
+
+.groupLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCount {
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.row {
+  position: relative;
+  min-height: var(--size-row-comfortable);
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.current {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.ignoredRow .title {
+  color: var(--text-3);
+}
+
+.rowMain {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--size-row-comfortable);
+  padding: var(--sp-1) var(--sp-5) var(--sp-1) calc(var(--sp-5) + 18px);
+}
+
+/* Title (≤ 2 lines) and the mono location caption share the 32 px row. */
+.rowText {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.title {
+  display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.caption {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: 45%;
+  min-width: 0;
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.location {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule {
+  flex: none;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  opacity: 0;
+  transition: opacity var(--dur-1) linear;
+}
+
+.row:hover .actions,
+.row:focus-within .actions,
+.row:focus-visible .actions,
+.current .actions {
+  opacity: 1;
+}
+
+/* Explanation ------------------------------------------------------------- */
+
+.explain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: 0 var(--sp-6) var(--sp-5) calc(var(--sp-5) + 18px + 16px + var(--sp-4));
+  color: var(--text-2);
+  font: var(--t-body);
+  cursor: default;
+}
+
+.what,
+.how {
+  margin: 0;
+  max-width: 72ch;
+}
+
+.explainLabel {
+  color: var(--text-1);
+  font: var(--t-strong);
+}
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.breakdown p {
+  margin: 0;
+}
+
+.mono {
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.topList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topList li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-4);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: var(--t-body);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.explainActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}

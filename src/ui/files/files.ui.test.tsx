@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
+import { appStore } from '../../state/store'
+import { bstrToUnicode } from '../../core/cp437'
+import { parseWorld } from '../../core/format'
+import { stopPersistence } from '../../state/persistence/runtime'
+import { demoBytes, settle, startTestPersistence } from '../../state/persistence/testUtils'
+import type { DialogState } from '../../state/types'
+import { registerCommands } from './commands'
+import { HomeScreen, gridMove } from './HomeScreen'
+import { NewWorldDialog } from './NewWorldDialog'
+import { SaveAsDialog } from './SaveAsDialog'
+import { SavDialog } from './SavDialog'
+import { VersionHistoryDialog } from './VersionHistoryDialog'
+import { OpenController } from './OpenController'
+import { DropOverlay } from './DropOverlay'
+import { installDropListeners } from './dropState'
+
+function resetStore(): void {
+  appStore.setState((s) => ({
+    files: { ...s.files, recent: [], currentKey: null, prompt: null, notices: [], recovery: null, ready: false, lastKey: null, snapshots: [], savedRev: null, savedAt: null, handle: null, lock: 'owner' },
+    view: { ...s.view, dialogs: [], toasts: [], screen: 'home' },
+  }))
+}
+
+function withRegistry(ui: ReactNode): { registry: CommandRegistry; node: ReactNode } {
+  const registry = new CommandRegistry({ getState: appStore.getState, platform: 'other' })
+  registerCommands(registry)
+  return { registry, node: <CommandRegistryContext.Provider value={registry}>{ui}</CommandRegistryContext.Provider> }
+}
+
+const dialog = (kind: string, props?: Record<string, unknown>): DialogState => ({ id: `d-${kind}`, kind, modal: true, ...(props ? { props } : {}) })
+
+beforeEach(() => {
+  stopPersistence()
+  resetStore()
+})
+
+afterEach(() => {
+  cleanup()
+  stopPersistence()
+})
+
+describe('HomeScreen (§15.1)', () => {
+  it('shows the hero, the empty recent state, and opens New world through the command', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    await act(() => runtime.ready)
+    expect(screen.getByRole('heading', { name: 'ZZT Game Creator' })).toBeTruthy()
+    expect(screen.getByText(/No worlds yet\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /New world/ }))
+    expect(appStore.getState().view.dialogs.at(-1)?.kind).toBe('newWorld')
+  })
+
+  it('lists stored worlds as cards that open, with a Continue card for the last world', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    act(() => appStore.getState().files.newWorld({ name: 'CARDS' }))
+    await act(async () => {
+      await settle(10)
+      await appStore.getState().files.closeWorld()
+    })
+    const key = appStore.getState().files.recent[0].id
+    act(() => appStore.setState((s) => ({ files: { ...s.files, lastKey: key } })))
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    expect(screen.getByText('CARDS', { selector: 'span' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Continue where you left off' })).toBeTruthy()
+    const card = screen.getByRole('button', { name: /^Open CARDS\./ })
+    await act(async () => {
+      fireEvent.click(card)
+      await settle(5)
+    })
+    expect(appStore.getState().view.screen).toBe('editor')
+    expect(appStore.getState().files.currentKey).toBe(key)
+  })
+
+  it('shows the recovery banner with Restore / Discard', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    const recover = vi.spyOn(appStore.getState().files, 'recover')
+    act(() => appStore.setState((s) => ({ files: { ...s.files, recovery: { key: 'k', name: 'CASTLE', editedAt: Date.now(), hasLastSaved: false } } })))
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    const banner = screen.getByTestId('RecoveryBanner')
+    expect(banner.textContent).toMatch(/CASTLE has changes from \d\d:\d\d that were never saved to a file\./)
+    expect(screen.queryByRole('button', { name: 'Open last saved file' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(recover).toHaveBeenCalled()
+  })
+
+  it('moves through the grid with arrow keys', () => {
+    expect(gridMove(0, 'ArrowRight', 6, 4)).toBe(1)
+    expect(gridMove(1, 'ArrowDown', 6, 4)).toBe(5)
+    expect(gridMove(2, 'ArrowDown', 6, 4)).toBe(2)
+    expect(gridMove(5, 'ArrowUp', 6, 4)).toBe(1)
+    expect(gridMove(3, 'Home', 6, 4)).toBe(0)
+    expect(gridMove(0, 'End', 6, 4)).toBe(5)
+    expect(gridMove(0, 'ArrowLeft', 6, 4)).toBe(0)
+  })
+})
+
+describe('NewWorldDialog (§15.2)', () => {
+  it('forces an 8.3 name, flashes on illegal keys, and creates the world', async () => {
+    startTestPersistence(appStore)
+    const onClose = vi.fn()
+    render(<NewWorldDialog dialog={dialog('newWorld')} onClose={onClose} />)
+    const create = screen.getByRole('button', { name: 'Create world' })
+    expect(create.getAttribute('aria-disabled')).toBe('true')
+    const input = screen.getByLabelText('World name') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'my castle!' } })
+    expect(input.value).toBe('MYCASTLE')
+    expect(screen.getByText('Letters, digits and – only')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /Starter adventure/ }))
+    fireEvent.click(create)
+    expect(onClose).toHaveBeenCalled()
+    expect(bstrToUnicode(appStore.getState().doc.world.info.name)).toBe('MYCASTLE')
+    expect(appStore.getState().doc.world.boards).toHaveLength(4)
+    expect(appStore.getState().view.screen).toBe('editor')
+  })
+
+  it('shows "Saves as NAME.ZZT" and hides Blank outside Expert mode', () => {
+    render(<NewWorldDialog dialog={dialog('newWorld')} onClose={() => {}} />)
+    fireEvent.change(screen.getByLabelText('World name'), { target: { value: 'cave' } })
+    expect(screen.getByText('CAVE.ZZT')).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: /Blank/ })).toBeNull()
+  })
+})
+
+describe('SaveAsDialog (§15.4)', () => {
+  it('downloads when the browser has no File System Access and closes', async () => {
+    startTestPersistence(appStore)
+    act(() => appStore.getState().files.newWorld({ name: 'SAVEME' }))
+    const onClose = vi.fn()
+    render(<SaveAsDialog dialog={dialog('saveAs', { purpose: 'saveAs' })} onClose={onClose} />)
+    expect((screen.getByLabelText('World name') as HTMLInputElement).value).toBe('SAVEME')
+    fireEvent.change(screen.getByLabelText('World name'), { target: { value: 'other' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download .ZZT' }))
+      await settle(5)
+    })
+    expect(onClose).toHaveBeenCalled()
+    expect(bstrToUnicode(appStore.getState().doc.world.info.name)).toBe('OTHER')
+    expect(appStore.getState().files.savedAt).not.toBeNull()
+  })
+
+  it('export clean copy keeps the document name', async () => {
+    startTestPersistence(appStore)
+    act(() => appStore.getState().files.newWorld({ name: 'KEEP' }))
+    render(<SaveAsDialog dialog={dialog('saveAs', { purpose: 'exportClean' })} onClose={() => {}} />)
+    fireEvent.change(screen.getByLabelText('File name'), { target: { value: 'copy' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download clean copy' }))
+      await settle(5)
+    })
+    expect(bstrToUnicode(appStore.getState().doc.world.info.name)).toBe('KEEP')
+    expect(appStore.getState().view.toasts.some((t) => t.message.startsWith('Downloaded a clean copy: COPY.ZZT'))).toBe(true)
+  })
+})
+
+describe('SavDialog (§15.3)', () => {
+  it('opens a copy of the saved game as a named world', () => {
+    startTestPersistence(appStore)
+    const { world } = parseWorld(demoBytes())
+    const onClose = vi.fn()
+    render(<SavDialog dialog={dialog('sav', { world: { ...world, info: { ...world.info, isSave: 1 } }, issues: [], fileName: 'SAVED1.SAV' })} onClose={onClose} />)
+    expect((screen.getByLabelText('Name for the copy') as HTMLInputElement).value).toBe('SAVED1')
+    fireEvent.click(screen.getByRole('button', { name: 'Open as world' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(appStore.getState().doc.world.info.isSave).toBe(0)
+    expect(bstrToUnicode(appStore.getState().doc.world.info.name)).toBe('SAVED1')
+  })
+})
+
+describe('VersionHistoryDialog (§15.5)', () => {
+  it('lists versions and restores one here', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    act(() => appStore.getState().files.newWorld({ name: 'VERS' }))
+    await act(async () => {
+      await settle(5)
+      await appStore.getState().files.snapshotNow('Checkpoint')
+    })
+    act(() => {
+      appStore.getState().doc.apply('Drop board', (w) => ({ ...w, boards: [w.boards[0]] }))
+    })
+    const onClose = vi.fn()
+    render(<VersionHistoryDialog dialog={dialog('versionHistory')} onClose={onClose} />)
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0))
+    const checkpoint = screen.getAllByRole('option').find((o) => o.textContent?.includes('Checkpoint'))
+    expect(checkpoint).toBeTruthy()
+    fireEvent.click(checkpoint!)
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Boards in this version' })).toBeTruthy())
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restore here' }))
+      await settle(5)
+    })
+    expect(onClose).toHaveBeenCalled()
+    expect(appStore.getState().doc.world.boards).toHaveLength(2)
+  })
+})
+
+describe('OpenController, banners, prompts and drop (§15.3, §19)', () => {
+  it('renders file banners with their actions and the error prompt', async () => {
+    startTestPersistence(appStore)
+    act(() => appStore.getState().files.newWorld({ name: 'BANNER' }))
+    act(() =>
+      appStore.setState((s) => ({
+        files: { ...s.files, notices: [{ id: 'problems', kind: 'problems', tone: 'warning', message: 'x', count: 3, action: 'review' }] },
+      })),
+    )
+    const { node } = withRegistry(<OpenController />)
+    render(node)
+    expect(screen.getByText('Opened with 3 problems ZZT may trip on.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(appStore.getState().view.layout.drawer).toMatchObject({ open: true, tab: 'problems' })
+    await act(() => appStore.getState().files.open({ name: 'X.ZZT', data: new Uint8Array([1, 2, 3]) }))
+    expect(screen.getByRole('alertdialog', { name: "This doesn't look like a ZZT world" })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose another file' })).toBeTruthy()
+  })
+
+  it('shows the drop veil for file drags and hands the dropped file over', () => {
+    render(<DropOverlay />)
+    const onDrop = vi.fn()
+    const off = installDropListeners(window, { onDrop })
+    const file = new File([new Uint8Array(4)], 'CASTLE.ZZT')
+    const drag = (type: string, files: File[] = []) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files, dropEffect: 'none' } })
+      Object.defineProperty(ev, 'relatedTarget', { value: document.body })
+      act(() => {
+        window.dispatchEvent(ev)
+      })
+    }
+    drag('dragenter')
+    expect(screen.getByTestId('DropOverlay').textContent).toMatch(/Drop a ZZT world/)
+    drag('drop', [file])
+    expect(screen.queryByTestId('DropOverlay')).toBeNull()
+    expect(onDrop).toHaveBeenCalledWith(file)
+    off()
+  })
+})

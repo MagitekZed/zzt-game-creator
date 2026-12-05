@@ -1,0 +1,188 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg-panel);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.search {
+  width: 320px;
+  min-width: 180px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--size-control-sm);
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-3);
+  font: var(--t-label);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) linear,
+    color var(--dur-1) linear;
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.count {
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  margin-left: auto;
+  color: var(--text-3);
+  font: var(--t-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  flex: 1;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: var(--sp-4);
+}
+
+.list:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.groupHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--size-row-dense);
+  padding: 0 var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font: var(--t-strong);
+}
+
+.groupCount {
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--size-row-comfortable);
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.option:hover {
+  background: var(--bg-hover);
+}
+
+.active {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.mark2 {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 16px;
+}
+
+.kindIcon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+
+.sigil {
+  color: var(--text-3);
+  font: var(--t-mono);
+  font-weight: 600;
+}
+
+.glyph {
+  flex: none;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.preview {
+  overflow: hidden;
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.code {
+  font: var(--t-mono);
+}
+
+.mark {
+  border-radius: var(--radius-xs);
+  background: var(--accent-subtle);
+  color: var(--text-1);
+  box-shadow: 0 0 0 1px var(--accent-60);
+}
+
+.caption {
+  overflow: hidden;
+  color: var(--text-3);
+  font: var(--t-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

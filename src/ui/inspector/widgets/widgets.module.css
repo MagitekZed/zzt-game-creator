@@ -1,0 +1,478 @@
+/* Parameter widgets (UI-SPEC §10.2). */
+
+/* ---- ParamSlider: 9 segments 18×16, 2 px gaps (178 w) ---- */
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.sliderHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  width: 178px;
+}
+
+.sliderLabel {
+  font: var(--t-label);
+  color: var(--text-2);
+}
+
+.sliderValue {
+  font: var(--t-mono);
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  display: flex;
+  gap: 2px;
+  width: 178px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.track:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.segment {
+  flex: none;
+  width: 18px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition: background var(--dur-1) linear;
+}
+
+.segment:hover {
+  background: var(--bg-hover);
+}
+
+.segmentOn,
+.segmentOn:hover {
+  background: var(--accent-fill);
+  box-shadow: none;
+}
+
+.segmentHatched {
+  background: repeating-linear-gradient(135deg, var(--warn-bg) 0 3px, transparent 3px 6px), var(--bg-input);
+}
+
+.trackCustom {
+  outline: 1px dashed var(--warn);
+  outline-offset: 1px;
+}
+
+.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sliderEnds {
+  display: flex;
+  justify-content: space-between;
+  width: 178px;
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+.raw {
+  font: var(--t-mono);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.customRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.customField {
+  width: 72px;
+}
+
+.warnChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--text-1);
+  font: var(--t-caption);
+}
+
+.warnChip svg {
+  color: var(--warn);
+  flex: none;
+}
+
+.help {
+  margin: 0;
+  font: var(--t-caption);
+  color: var(--text-3);
+  max-width: 300px;
+}
+
+/* ---- DirectionPad: 3×3 of 28×28 ---- */
+
+.padWrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+}
+
+.pad {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(3, 28px);
+  gap: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.pad:focus-within {
+  outline: none;
+}
+
+.padButton {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+  font: var(--t-caption);
+  cursor: pointer;
+  transition: background var(--dur-1) linear;
+}
+
+.padButton:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.padButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.padButton[aria-checked='true'] {
+  background: var(--accent-fill);
+  color: var(--text-on-fill);
+  box-shadow: none;
+}
+
+.padButton[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.padEmpty {
+  width: 28px;
+  height: 28px;
+}
+
+.padMeaning {
+  font: var(--t-label);
+  color: var(--text-2);
+  max-width: 180px;
+}
+
+/* ---- CharPicker field ---- */
+
+.charField {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 36px;
+  padding: 0 var(--sp-4) 0 var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--text-1);
+  font: var(--t-mono);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.charField:hover {
+  border-color: var(--border-strong);
+}
+
+.charField:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+.charField[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.charWell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 30px;
+  background: var(--ega-0);
+  border-radius: var(--radius-none);
+}
+
+/* ---- BoardPicker ---- */
+
+.pickerTrigger {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--size-control);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--text-1);
+  font: var(--t-body);
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pickerTrigger:hover {
+  border-color: var(--border-strong);
+}
+
+.pickerTrigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+.pickerTrigger[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pickerCompact {
+  padding: 0 var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.pickerText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerIndex {
+  font: var(--t-mono);
+  color: var(--text-3);
+}
+
+.pickerChevron {
+  display: inline-flex;
+  color: var(--text-3);
+  flex: none;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.listbox {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 40px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-1);
+  font: var(--t-body);
+  flex: none;
+}
+
+.option:hover {
+  background: var(--bg-hover);
+}
+
+.optionActive {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.optionSelected .optionName {
+  font-weight: 600;
+}
+
+.optionName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optionBadges {
+  display: inline-flex;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.optionNone {
+  width: 48px;
+  height: 35px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  flex: none;
+}
+
+.listFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--sp-3);
+}
+
+.empty {
+  padding: var(--sp-5);
+  color: var(--text-3);
+  font: var(--t-label);
+}
+
+/* ---- Thumbnails ---- */
+
+.thumb {
+  display: block;
+  background: var(--ega-0);
+  border-radius: var(--radius-none);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  flex: none;
+}
+
+/* ---- Colour field / picker ---- */
+
+.colourField {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--size-control);
+  padding: 0 var(--sp-4) 0 var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--text-1);
+  font: var(--t-body);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.colourField:hover {
+  border-color: var(--border-strong);
+}
+
+.colourField:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.colourField[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.swatchRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.swatchButton {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  width: 26px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+}
+
+.swatchButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.swatchButton[aria-checked='true']::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 2px solid var(--text-1);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--text-inverse);
+}
+
+.pickerGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.preview {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+/* ---- Under / generic tile chip ---- */
+
+.tileChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.muted {
+  color: var(--text-3);
+}

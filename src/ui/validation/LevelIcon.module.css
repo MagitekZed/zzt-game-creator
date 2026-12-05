@@ -1,0 +1,38 @@
+.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+}
+
+.icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.icon[data-level='blocker'] {
+  color: var(--block);
+}
+
+.icon[data-level='error'] {
+  color: var(--error);
+}
+
+.icon[data-level='warning'] {
+  color: var(--warn);
+}
+
+.icon[data-level='tidy'] {
+  color: var(--ok);
+}
+
+.icon[data-level='info'] {
+  color: var(--info);
+}
+
+.icon[data-level='style'] {
+  color: var(--style);
+}

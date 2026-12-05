@@ -1,0 +1,311 @@
+/* Element palette (UI-SPEC §9.1). */
+.palette {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: var(--sp-4) var(--panel-pad) 0;
+}
+
+.compact {
+  height: min(480px, 70vh);
+  padding: 0;
+}
+
+.search {
+  flex: none;
+}
+
+.clear {
+  display: inline-flex;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.clear:hover {
+  color: var(--text-1);
+}
+
+/* Category tabs: six segments in a 240 px dock — tighter than the default segment padding. */
+.categories {
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.categories::-webkit-scrollbar {
+  display: none;
+}
+
+.categories button {
+  flex: 1 0 auto;
+  padding: 0 var(--sp-1);
+  font: var(--t-caption);
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--panel-pad));
+  padding: 0 var(--sp-3) var(--sp-5);
+  overflow-y: auto;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+  border-radius: var(--radius-sm);
+}
+
+.list:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: flex-end;
+  height: 24px;
+  padding: 0 var(--sp-3) var(--sp-1);
+  color: var(--text-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+/* Rows 32 h: 20×28 glyph box, 8 px gap, name, badges, keycap. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--size-row-comfortable);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font: var(--t-body);
+  cursor: default;
+  user-select: none;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.selected,
+.selected:hover {
+  background: var(--bg-active);
+}
+
+.selected::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+}
+
+.list:focus-visible .active {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+.glyphBox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 28px;
+  margin-right: var(--sp-2);
+  background: var(--ega-0);
+}
+
+.emptyBox {
+  background: transparent;
+  outline: 1px dotted var(--text-3);
+  outline-offset: -4px;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.fav {
+  display: inline-flex;
+  color: var(--text-3);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.row:hover .fav {
+  opacity: 1;
+}
+
+.fav:hover {
+  color: var(--text-1);
+}
+
+.favOn {
+  color: var(--warn);
+  opacity: 1;
+}
+
+.key {
+  flex: none;
+  min-width: 18px;
+  text-align: center;
+}
+
+.ns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 24px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font: var(--t-label);
+  text-align: left;
+}
+
+.disclosure:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.disclosure:disabled {
+  color: var(--text-3);
+}
+
+.nsCaption {
+  margin: 0;
+  padding: 0 var(--sp-3);
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.textExtra {
+  margin-top: var(--sp-4);
+}
+
+.insertChar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--size-row-comfortable);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font: var(--t-body);
+}
+
+.insertChar:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+/* Element card (280 w). */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+}
+
+.cardGlyph {
+  display: inline-flex;
+  background: var(--ega-0);
+}
+
+.cardEmpty {
+  width: 32px;
+  height: 56px;
+  outline: 1px dotted var(--text-3);
+  outline-offset: -6px;
+}
+
+.cardTitle {
+  color: var(--text-1);
+  font: var(--t-heading);
+}
+
+.cardText {
+  margin: 0;
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.cardNote {
+  margin: 0;
+  color: var(--warn);
+  font: var(--t-caption);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.expert {
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.link {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--accent);
+  font: var(--t-label);
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.confirmText {
+  margin: 0 0 var(--sp-5);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+}

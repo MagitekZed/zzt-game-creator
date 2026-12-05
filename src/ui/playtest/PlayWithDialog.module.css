@@ -1,0 +1,180 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.legend {
+  margin-bottom: var(--sp-4);
+  padding: 0;
+  color: var(--text-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+}
+
+.count {
+  margin-left: var(--sp-3);
+  color: var(--text-2);
+  font: var(--t-mono);
+  text-transform: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.caption {
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+/* Toggle chips (keys, flags): aria-pressed carries the state; a check-like fill shows it. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--size-control);
+  padding: 0 var(--sp-5) 0 var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-input);
+  color: var(--text-2);
+  font: var(--t-label);
+  cursor: pointer;
+  transition:
+    background var(--dur-1) linear,
+    color var(--dur-1) linear,
+    border-color var(--dur-1) linear;
+}
+
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chip.on {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+  color: var(--text-1);
+}
+
+.mono {
+  font: var(--t-mono);
+  padding-left: var(--sp-5);
+}
+
+.flagEntry {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-4);
+}
+
+.flagEntry > :first-child {
+  flex: 1;
+}
+
+.inline {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+}
+
+.inline > :first-child {
+  flex: 1;
+}
+
+.delay {
+  width: 112px;
+  flex: none;
+}
+
+.volume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.volumeLabel {
+  flex: 1;
+}
+
+.volume input[type='range'] {
+  width: 160px;
+  accent-color: var(--accent);
+}
+
+.volume input[type='range']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.volumeValue {
+  width: 3.2em;
+  color: var(--text-2);
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Pre-flight sheet. */
+.blockers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.blocker {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.blockIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--block);
+}
+
+.blockerText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.blockerWhere {
+  color: var(--text-3);
+  font: var(--t-mono);
+}
+
+.blockers + .caption,
+.caption + .caption {
+  margin-top: var(--sp-5);
+}

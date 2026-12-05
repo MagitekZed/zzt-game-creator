@@ -1,0 +1,68 @@
+/* LeftDock (UI-SPEC §2.1): fills the AppShell's left column; tabs 32 h, brush pinned at the bottom. */
+.dock {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-panel);
+}
+
+.tabsRow {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  padding-right: var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tabs {
+  flex: 1 1 auto;
+  border-bottom: none;
+}
+
+.collapse {
+  align-self: center;
+  margin-left: var(--sp-2);
+}
+
+.panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.panel:focus-visible {
+  outline: none;
+}
+
+/* MiniToolbelt: 48 px strip under the rail. */
+.belt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  width: 48px;
+  padding: var(--sp-4) 0;
+}
+
+.chip {
+  display: inline-flex;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.chip:hover {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.chipWell {
+  width: 28px;
+  height: 32px;
+}

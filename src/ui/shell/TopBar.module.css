@@ -1,0 +1,73 @@
+/* §2.4: 44 h, left to right, 8 px gaps; BoardNav centred. */
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-4);
+  width: 100%;
+  height: var(--size-topbar);
+  padding: 0 var(--sp-4);
+  background: var(--bg-app);
+}
+
+.left,
+.right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.right {
+  justify-content: flex-end;
+}
+
+.center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: var(--ega-1);
+  overflow: hidden;
+  transition: box-shadow var(--dur-1) linear;
+}
+
+.mark:hover {
+  box-shadow: 0 0 0 2px var(--border-strong);
+}
+
+.wordmark {
+  font: var(--t-strong);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+
+.search {
+  color: var(--text-3);
+  min-width: 0;
+}
+
+.searchKey {
+  margin-left: var(--sp-4);
+  font: var(--t-kbd);
+  color: var(--text-3);
+}
+
+.merged {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--border-subtle);
+  padding-right: var(--sp-4);
+}

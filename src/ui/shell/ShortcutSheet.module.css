@@ -1,0 +1,92 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  padding: var(--sp-5) var(--sp-7);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.search {
+  width: 260px;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-7);
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-7);
+  min-width: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.groupTitle {
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  min-height: 24px;
+}
+
+.title {
+  font: var(--t-body);
+  color: var(--text-1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys {
+  flex: none;
+  margin: 0;
+}
+
+.empty {
+  padding: var(--sp-8);
+  color: var(--text-3);
+}
+
+.note {
+  font: var(--t-caption);
+  color: var(--text-3);
+}
+
+/* Segments size to their labels (the primitive's equal-width segments truncate inline labels). */
+.seg [role='radio'] {
+  flex: 0 0 auto;
+}

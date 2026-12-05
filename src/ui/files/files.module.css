@@ -1,0 +1,219 @@
+/* WP8 shared styles: thumbnails, editor banners, busy bar, drop overlay. Tokens only. */
+
+.thumb {
+  display: block;
+  flex: none;
+  background: var(--ega-0);
+  border-radius: var(--radius-none);
+  image-rendering: pixelated;
+}
+
+/* ---------------------------------------------------------------- banners */
+
+.notices {
+  position: fixed;
+  top: calc(var(--size-topbar) + var(--size-center-header) + var(--sp-4));
+  left: 50%;
+  z-index: var(--z-dock);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(720px, calc(100vw - 2 * var(--sp-6)));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-5);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-body);
+  pointer-events: auto;
+}
+
+.notice > svg {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+}
+
+.noticeText {
+  flex: 1;
+  min-width: 0;
+}
+
+.noticeActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.info {
+  background: linear-gradient(var(--info-bg), var(--info-bg)), var(--bg-raised);
+}
+.info > svg {
+  color: var(--info);
+}
+.warning {
+  background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--bg-raised);
+}
+.warning > svg {
+  color: var(--warn);
+}
+.block {
+  background: linear-gradient(var(--block-bg), var(--block-bg)), var(--bg-raised);
+}
+.block > svg {
+  color: var(--block);
+}
+
+/* -------------------------------------------------------------- busy bar */
+
+.busy {
+  position: fixed;
+  top: var(--size-topbar);
+  left: 0;
+  right: 0;
+  z-index: var(--z-toast);
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.busy::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  background: var(--accent);
+  animation: busy-slide 1100ms var(--ease-inout) infinite;
+}
+
+@keyframes busy-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+:global(html[data-motion='reduced']) .busy::after {
+  width: 100%;
+  animation: none;
+  opacity: 0.6;
+}
+
+/* ---------------------------------------------------------- drop overlay */
+
+.drop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drop);
+  display: grid;
+  place-items: center;
+  background: var(--drop-veil);
+  pointer-events: none;
+  animation: drop-in var(--dur-2) var(--ease-out);
+}
+
+.drop::before {
+  content: '';
+  position: absolute;
+  inset: var(--sp-6);
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.dropCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  width: 360px;
+  padding: var(--sp-8) var(--sp-7);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--e3);
+  color: var(--text-1);
+  font: var(--t-body-lg);
+  text-align: center;
+}
+
+.dropCard > svg {
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+}
+
+.dropCard.rejected > svg {
+  color: var(--block);
+}
+
+.dropName {
+  font: 600 13px/18px var(--font-mono);
+  color: var(--text-1);
+}
+
+/* --------------------------------------------------------------- prompts */
+
+.detail {
+  margin-top: var(--sp-5);
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.detail summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.detail p {
+  margin: var(--sp-3) 0 0;
+  font: var(--t-mono);
+  color: var(--text-1);
+}
+
+.prose {
+  margin: 0;
+  color: var(--text-2);
+  font: var(--t-body);
+}
+
+.prose + .prose {
+  margin-top: var(--sp-4);
+}
+
+.boardList {
+  margin: var(--sp-4) 0 0;
+  padding-left: var(--sp-7);
+  color: var(--text-1);
+  font: var(--t-body);
+}

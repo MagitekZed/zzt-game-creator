@@ -1,0 +1,478 @@
+/* Welcome sheet, coach card, spotlight, celebration, tips (UI-SPEC §18.3–18.5, §22). Tokens only. */
+
+/* ── Shared ─────────────────────────────────────────────────────────── */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: var(--t-body);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-60);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ── Coach card ─────────────────────────────────────────────────────── */
+.card {
+  position: fixed;
+  z-index: calc(var(--z-help-drawer) + 1);
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: var(--sp-5) var(--sp-6) 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--e3);
+  color: var(--text-1);
+}
+
+.enter {
+  animation: card-in 220ms var(--ease-out) 300ms both;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(12px * var(--motion)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.stalled {
+  animation: stall-pulse 1200ms var(--ease-inout) 1;
+}
+
+.stalledStatic {
+  box-shadow: var(--e3), 0 0 0 2px var(--accent-60);
+}
+
+@keyframes stall-pulse {
+  0%,
+  100% {
+    box-shadow: var(--e3), 0 0 0 2px var(--accent-60);
+  }
+  50% {
+    box-shadow: var(--e3), 0 0 0 2px var(--accent), 0 0 0 6px var(--spotlight-glow);
+  }
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) 0 0;
+}
+
+.caption {
+  color: var(--text-3);
+  font: var(--t-overline);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: var(--sp-2) 0 var(--sp-3);
+  font: var(--t-heading);
+}
+
+.check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-on-fill);
+}
+
+.checkOn {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--text-inverse);
+}
+
+.checkPop {
+  animation: check-pop 260ms var(--ease-spring) both;
+}
+
+@keyframes check-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.titleText {
+  position: relative;
+}
+
+.struck {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+
+.strikeAnim {
+  text-decoration: none;
+}
+
+.strikeAnim::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  background: currentColor;
+  transform-origin: left center;
+  animation: strike 200ms var(--ease-out) both;
+}
+
+@keyframes strike {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.body {
+  margin: 0 0 var(--sp-4);
+  color: var(--text-1);
+  font: var(--t-body-lg);
+}
+
+.instruction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin: 0 0 var(--sp-5);
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+
+.buttons {
+  display: flex;
+  gap: var(--sp-3);
+}
+
+.progress {
+  height: 4px;
+  margin: 0 calc(-1 * var(--sp-6));
+  background: var(--bg-input);
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-4) var(--ease-out);
+}
+
+.finish {
+  padding-bottom: 0;
+}
+
+.finishLinks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-5);
+  padding: 0;
+  list-style: none;
+}
+
+.pillWrap {
+  position: fixed;
+  z-index: calc(var(--z-help-drawer) + 1);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--size-control);
+  padding: 0 var(--sp-5);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-label);
+  cursor: pointer;
+}
+
+.pill:hover {
+  background: var(--bg-hover);
+}
+
+.pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ── Spotlight ring ─────────────────────────────────────────────────── */
+.ring {
+  position: fixed;
+  z-index: calc(var(--z-popover) - 1);
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 4px var(--spotlight-glow);
+  pointer-events: none;
+}
+
+.ringPulse {
+  animation: ring-pulse 1200ms var(--ease-inout) infinite;
+}
+
+@keyframes ring-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px var(--spotlight-glow);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-60);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(:root:not([data-motion='full'])) .ringPulse,
+  :global(:root:not([data-motion='full'])) .stalled {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion='reduced']) .ringPulse,
+:global(:root[data-motion='reduced']) .stalled,
+:global(:root[data-motion='reduced']) .enter,
+:global(:root[data-motion='reduced']) .checkPop {
+  animation: none;
+}
+
+/* ── Celebration ────────────────────────────────────────────────────── */
+.burst {
+  position: fixed;
+  z-index: var(--z-toast);
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.particle {
+  position: absolute;
+  left: -8px;
+  top: -14px;
+  display: block;
+  will-change: transform, opacity;
+}
+
+.badge {
+  position: fixed;
+  z-index: var(--z-toast);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-5);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-1);
+  font: var(--t-strong);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* ── Tip card ───────────────────────────────────────────────────────── */
+.tip {
+  animation: tip-in var(--dur-3) var(--ease-out) both;
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(6px * var(--motion)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tipBody {
+  margin: 0 0 var(--sp-5);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.tipActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+/* ── Welcome sheet ──────────────────────────────────────────────────── */
+.welcome {
+  margin: 0;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.choice,
+.preset {
+  position: relative;
+  display: flex;
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  cursor: pointer;
+  transition: border-color var(--dur-1) linear, background-color var(--dur-1) linear;
+}
+
+.choice:hover,
+.preset:hover {
+  border-color: var(--accent-60);
+}
+
+.choiceOn,
+.choiceOn:hover {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.choice:focus-within,
+.preset:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.choiceIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-start;
+  padding-top: var(--sp-1);
+  color: var(--accent);
+}
+
+.choiceText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.choiceTitle {
+  font: var(--t-heading);
+}
+
+.choiceDesc {
+  color: var(--text-2);
+  font: var(--t-body);
+}
+
+.veteran {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: 0 0 var(--sp-2) var(--sp-9);
+}
+
+.presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+
+.preset {
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.preset .choiceTitle {
+  font: var(--t-strong);
+}
+
+.diffs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font: var(--t-caption);
+}
+
+.diffs li + li {
+  margin-top: var(--sp-1);
+}
+
+.levelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+}
+
+.levelLabel {
+  color: var(--text-2);
+  font: var(--t-label);
+}
+
+.note,
+.footnote {
+  margin: 0;
+  color: var(--text-2);
+  font: var(--t-caption);
+}
+
+.footnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}

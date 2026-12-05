@@ -1,0 +1,225 @@
+/* Stats tab (UI-SPEC §10.5): 28 h rows. */
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.grid {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.grid:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--size-row);
+  padding: 0 var(--sp-3);
+  font: var(--t-label);
+  color: var(--text-1);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.rowActive,
+.rowActive:hover {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.grid:not(:focus-visible) .rowActive {
+  box-shadow: none;
+}
+
+.rowMuted {
+  color: var(--text-3);
+}
+
+.rowPinned {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.headRow,
+.headRow:hover {
+  background: var(--bg-raised);
+  cursor: default;
+  color: var(--text-3);
+  font: var(--t-micro);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colIndex {
+  flex: none;
+  width: 28px;
+  font: var(--t-mono);
+  color: var(--text-3);
+  text-align: right;
+}
+
+.headRow .colIndex {
+  font: inherit;
+}
+
+.colGlyph {
+  flex: none;
+  width: 18px;
+  display: flex;
+  justify-content: center;
+}
+
+.colName {
+  flex: 1;
+}
+
+.colPos {
+  flex: none;
+  width: 38px;
+  font: var(--t-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.colNum {
+  flex: none;
+  width: 38px;
+  font: var(--t-mono);
+  text-align: right;
+}
+
+.colParam {
+  flex: none;
+  width: 24px;
+  font: var(--t-mono);
+  text-align: right;
+  color: var(--text-2);
+}
+
+.colCode {
+  flex: none;
+  width: 30px;
+  font: var(--t-mono);
+  text-align: right;
+  color: var(--text-2);
+}
+
+.colFlags {
+  flex: none;
+  width: 42px;
+}
+
+.headRow .colPos,
+.headRow .colNum,
+.headRow .colParam,
+.headRow .colCode {
+  font: inherit;
+}
+
+.glyph {
+  display: inline-flex;
+  background: var(--ega-0);
+}
+
+.objName {
+  font-weight: 600;
+  color: var(--syn-name);
+}
+
+.muted {
+  color: var(--text-3);
+}
+
+.flags {
+  display: inline-flex;
+  gap: 2px;
+  color: var(--text-3);
+}
+
+.sev_blocker {
+  color: var(--block);
+}
+
+.sev_error {
+  color: var(--error);
+}
+
+.sev_warning {
+  color: var(--warn);
+}
+
+.sev_tidy {
+  color: var(--ok);
+}
+
+.sev_info {
+  color: var(--info);
+}
+
+.sev_style {
+  color: var(--style);
+}
+
+.sortButton {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.sortButton:hover {
+  color: var(--text-1);
+}
+
+.groupRow {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-row);
+  padding: 0 var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
+}
+
+.groupCell {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font: var(--t-overline);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+  color: var(--text-3);
+}
+
+.wideMeter.wideMeter {
+  width: 100%;
+  padding: 0;
+}

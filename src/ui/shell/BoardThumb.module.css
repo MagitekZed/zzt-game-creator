@@ -1,0 +1,7 @@
+.thumb {
+  flex: none;
+  image-rendering: pixelated;
+  border-radius: 0;
+  background: var(--ega-0);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}

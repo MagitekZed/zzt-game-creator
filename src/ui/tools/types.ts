@@ -33,7 +33,18 @@ export interface ToolPointerEvent {
   readonly meta: boolean
   readonly pointerType: 'mouse' | 'pen' | 'touch'
   readonly timeStamp: number
+  // --- Optional extensions (WP3; WP2 may fill them, tools work without them) ---
+  /** Pointer position in CSS px (viewport). Lets the Hand tool pan pixel-exactly; without it it pans in whole cells. */
+  readonly clientX?: number
+  readonly clientY?: number
+  /** DOM `detail` click count on pointerdown (2 = double-click). Tools also detect double-clicks from timeStamp. */
+  readonly clickCount?: number
+  /** Select tool: the selection handle under the pointer, when WP2 hit-tests its 8 resize handles (§7.6). */
+  readonly handle?: SelectionHandle
 }
+
+/** The 8 resize handles of a rectangular selection (UI-SPEC §7.6). */
+export type SelectionHandle = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
 
 /** A key event delivered to the active tool while the board has focus (before commands). */
 export interface ToolKeyEvent {
@@ -82,6 +93,13 @@ export interface ToolPreview {
   readonly refused?: readonly CellPos[]
   /** Small label near the pointer, e.g. "12×6" or "Fill: 340 cells". */
   readonly label?: string
+  /**
+   * The previewed operation would be refused as a whole (stat budget, §7.0.6):
+   * draw the ghost / outline in `--block` and the label as a refusal.
+   */
+  readonly blocked?: boolean
+  /** Where the label belongs (default: next to the pointer / keyboard cursor). */
+  readonly labelAt?: CellPos
 }
 
 /** A tool implementation. All handlers are synchronous and must never throw. */

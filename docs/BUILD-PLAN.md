@@ -83,7 +83,7 @@ What WP0a delivered and what later WPs import. Paths are under `src/`. All store
 - Each WP's `commands.ts` exports `registerCommands(registry: CommandRegistry): void` (type `RegisterCommands`); `app/registerAll.ts` calls them after `registerCoreCommands`. Registry: `register` (returns unregister; duplicate id replaces with a warning), `registerAll`, `get`, `has`, `all`, `run(id, { source?, scope?, preset?, event?, args? }) → boolean`, `isEnabled`, `isChecked`, `keysFor(id, preset)`, `setOverrides`, `match(ev, scope, preset, opts)`, `conflicts(preset)`, `subscribe`, `version`. App instance: `commandRegistry`; React: `CommandRegistryContext`, `useCommandRegistry()`.
 - Declare keys with `keys('Ctrl+K', 'Shift+1', 'O I', 'Numpad8')`; `keys.zzt`/`keys.kevedit` fall back to `keys.modern` when undefined (`[]` = unbound). **Letter case never implies Shift**: `keys('C')` is the plain C key; KevEdit's upper-case bindings are `keys('Shift+C')`. Digits match `event.code`, letters `event.key`, Alt chords `event.code`; Ctrl means Cmd on macOS for Cmd-native chords. Display with `formatKeySpec` / `formatKeys`; preset metadata `KEYMAP_PRESETS`.
 - Scope rules: a command fires when its scope is the active scope; 'global' fires everywhere except 'dialog'/'playtest', never with text-editing chords inside inputs/code, never with plain printable keys outside 'board'. Board/global commands never take Enter/Space/Tab from a focused button-like control, nor arrows/Home/End/PgUp/PgDn inside ARIA arrow-key widgets (tablist, radiogroup, toolbar, menu, slider…).
-- WP0a's commands (`app/coreCommands.ts`): `edit.undo`, `edit.redo`, `edit.historyJump` (args: index), `edit.history`, `view.commandPalette` (Ctrl+K, Ctrl+Shift+P), `app.escape` (Esc cascade, bubble phase), `view.cycleRegion`/`view.cycleRegionBack` (F6/Shift+F6), `cursor.move{Up,Down,Left,Right}`, `cursor.extend*`, `cursor.plotMove*` (ZZT), `cursor.rowStart/rowEnd/boardStart/boardEnd`, `board.followExit{North,South,West,East}` (Ctrl+arrows), `view.overlayLeader` (O) and `view.overlay.<key>` (O + letter; grid also Ctrl+'; id helper `overlayCommandId`). Everything else (Ctrl+P/Ctrl+G palette modes, PgUp/PgDn, tools, brush keys, file, play…) is registered by its owning WP — do not re-register WP0a ids.
+- WP0a's commands (`app/coreCommands.ts`): `edit.undo`, `edit.redo`, `edit.historyJump` (args: index), `edit.history`, `view.commandPalette` (Ctrl+K, Ctrl+Shift+P), `app.escape` (Esc cascade, bubble phase), `view.cycleRegion`/`view.cycleRegionBack` (F6/Shift+F6), `cursor.move{Up,Down,Left,Right}`, `cursor.extend*`, `cursor.plotMove*` (ZZT), `cursor.rowStart/rowEnd/boardStart/boardEnd`, `board.followExit{North,South,West,East}` (Ctrl+arrows), `view.overlayLeader` (O) and `view.overlay.<key>` (O + letter; Ctrl+' is WP2's `view.grid`; id helper `overlayCommandId`). Everything else (Ctrl+P/Ctrl+G palette modes, PgUp/PgDn, tools, brush keys, file, play…) is registered by its owning WP — do not re-register WP0a ids.
 
 ### 4.8 Input (`ui/input`)
 - `<InputDispatcher/>` is mounted once by `app/App.tsx`; do not add other window keydown listeners for commands.
@@ -95,7 +95,7 @@ What WP0a delivered and what later WPs import. Paths are under `src/`. All store
 
 ### 4.9 App and placeholders (`app/`)
 - `bootstrap({ registry?, store? })` registers all commands, syncs `prefs.keyOverrides` into the registry and loads `createWorld()`; `main.tsx` calls it, then renders `<App/>` and eagerly loads `ui/styles/index.ts` / `ui/styles/global.css` (WP0b) via `import.meta.glob`.
-- Every WP folder's `index.ts` exports the §24.3 component names as `makePlaceholder(...)` stubs (`app/Placeholder.tsx`), and `commands.ts` a no-op `registerCommands`. Replace them in place keeping the export names; once replaced, stop importing `app/Placeholder`. `ui/shell/AppShell.tsx` is a placeholder layout for WP1 to replace.
+- (Historical) Every WP folder's `index.ts` started as `makePlaceholder(...)` stubs; all were replaced and `app/Placeholder.tsx` was deleted during integration (§7).
 
 ## 4. Foundation contracts (wp0b-design)
 
@@ -160,3 +160,27 @@ WP1's `AppShell` composes the app from the components other WPs export (names al
 | Dialogs | WP1 `DialogHost` renders `view.dialogs` by kind | see below |
 
 **Dialogs.** Every dialog component takes `{ dialog: DialogState; onClose: () => void }` (`dialog.props` carries dialog-specific data; `onClose` calls `view.closeDialog(dialog.id)`), and is built on the WP0b `Dialog` primitive. Kind → component: `confirm` → WP0b `ConfirmDialog` (adapter in WP1); `settings`, `shortcutSheet` → WP1; `worldSettings`, `deleteBoard`, `clearBoard`, `transfer`, `brdImport` → WP7 (`WorldSettingsDialog`, `DeleteBoardDialog`, `ClearBoardDialog`, `TransferDialog`, `BrdImportDialog`); `newWorld`, `saveAs`, `sav`, `versionHistory` → WP8 (`NewWorldDialog`, `SaveAsDialog`, `SavDialog`, `VersionHistoryDialog`); `exportGate` → WP9 `ExportGateDialog`; `playWith` → WP10 `PlayWithDialog`; `welcome` → WP11 `WelcomeSheet`. Commands open dialogs with `view.openDialog({ kind, props })`. Other dialogs (e.g. WP6 `RenameDialog`) are rendered by their owner.
+
+## 7. Integration notes
+
+After all 11 UI packages landed. `npx tsc --noEmit` is clean, `npx vitest run` is green (146 files, 2534 tests) and `npx vite build` succeeds (one 1.9 MB JS chunk, so the bundle is not code-split yet).
+
+**Changed**
+- `app/Placeholder.tsx` and its CSS module were deleted; no placeholder is rendered anywhere. WP2's stand-in tools (`ui/board/fallbackTools.ts`), the extra pointer path that used them in `CanvasInputController` (WP3's `Stroke` joins cells now), and the F1/F2/F3 fallback registration in `ui/board/commands.ts` were removed as dead code.
+- `ui/shell/drawerTabs.ts` imports `ProblemsView`, `FindView` (WP9) and `ReferencesView` (WP6) directly instead of looking them up by name.
+- WP9's `PreflightSheet` is mounted in `AppShell` (editor only), and the Play split button carries `data-play-button` for it to anchor to. Before this, `guardPlaytest` always fell back to a toast.
+- Key conflicts are resolved, so `registry.conflicts()` is empty in all three presets:
+  - F8 / Shift+F8 belong to `problems.next` / `problems.prev` only. In the Code scope they delegate to WP6's `code.nextProblem` / `code.prevProblem`, which no longer have keys of their own.
+  - Ctrl+' moved from WP0a's `view.overlay.grid` (O G stays) to WP2's `view.grid`, as the §5 catalogue says, so View › Grid shows its shortcut.
+- Tests:
+  - `app/App.test.tsx` was rewritten for the real shell: every region renders, nothing has `[data-placeholder]`, drawer tabs and the map render, key routing works, and the Code panel takes the inspector's place.
+  - The jsdom app tests mark the first-run Welcome sheet as done, so its 900 ms timer can't take the keyboard during a slow run. This was the cause of the flaky `appShell.ui` test.
+  - New tests:
+    - `app/__tests__/commandCatalogue.test.ts`: every §5 ID is registered exactly once, and its catalogue is cross-checked against this file. It also checks that no preset has a key conflict and that every §2.4 menu item resolves to a registered command.
+    - `app/__tests__/authorFlow.test.ts`: new world → Pencil places a Normal wall and an Object → the program is set through the code slice and WP6's `CodeSession` → a board is added and linked both ways → no Blockers → Save downloads the file, which re-parses with core `parseWorld` → undo/redo restore every step. Also: `public/samples/DEMO.ZZT` opens and preserve-saves byte-identically.
+
+**Remaining**
+- The package reports' "Requests" sections were not available to the integrator in full; open items found by reading the code are fixed above. Each package's own report lists what it cut.
+- Needs real-browser checks (jsdom cannot cover them): in-game Ctrl+Enter returning from playtest and collecting saved games (WP10); File System Access save/open in Chromium; canvas pixel exactness at each DPR; the pre-flight sheet's position under the Play button.
+- Bundle size: consider lazy-loading CodeMirror / the help content / the playtest overlay.
+

@@ -1,13 +1,23 @@
 /**
- * WP9 Validation: public components (UI-SPEC §24.3).
+ * WP9 Validation: public components (UI-SPEC §14, §17.1, §24.3).
  *
- * INITIAL STUB by WP0a: placeholders with the final export names so the app
- * renders end-to-end. WP9 owns this file and replaces each placeholder
- * with the real component, keeping the export name.
+ * - `ProblemsView` — BottomDrawer › Problems.
+ * - `FindView` — BottomDrawer › Find (Find in world).
+ * - `ExportGateDialog` — dialog kind 'exportGate' ({ dialog, onClose }).
+ * - `PreflightSheet` — mount once next to the Play button; `guardPlaytest`
+ *   (src/state/validation) opens it.
+ *
+ * Services, selectors and the export-gate / pre-flight entry points live in
+ * src/state/validation.
  */
 
-import { makePlaceholder } from '../../app/Placeholder'
-
-export const ProblemsView = makePlaceholder('ProblemsView', { scope: 'list' })
-export const ExportGateDialog = makePlaceholder('ExportGateDialog', { hidden: true })
-export const PreflightSheet = makePlaceholder('PreflightSheet', { hidden: true })
+export { ProblemsView } from './ProblemsView'
+export type { ProblemsViewProps } from './ProblemsView'
+export { FindView, locateFindResult } from './FindView'
+export { ExportGateDialog } from './ExportGateDialog'
+export type { ExportGateDialogProps } from './ExportGateDialog'
+export { PreflightSheet } from './PreflightSheet'
+export type { PreflightSheetProps } from './PreflightSheet'
+export { LevelIcon } from './LevelIcon'
+export type { LevelIconProps } from './LevelIcon'
+export { requestPanelFocus } from './focusRequests'
