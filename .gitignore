@@ -13,3 +13,6 @@ reference/
 Thumbs.db
 .vscode/
 .idea/
+
+# local Claude Code settings
+.claude/settings.local.json
