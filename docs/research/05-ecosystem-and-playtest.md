@@ -429,7 +429,7 @@ Re-derived from `TWorldInfo` field order and sizes (integer = 2, boolean = 1, `s
 | `engine.memory_limit` (64–640 KB), `engine.extended_memory_limit` | Memory limits |
 | `render.blink_cycle_duration` | Default **0.534 s**. `0` disables blinking (low colours). `−1` disables blinking with high-intensity backgrounds. |
 | `render.style` | "1991", "1994", "1999" or "2002" rendering presets |
-| `audio.{bufferSize, sampleRate, noteDelay, volume}` | Audio settings. Volume defaults to 0.2. |
+| `audio.{bufferSize, sampleRate, noteDelay, volume}` | Audio settings. Zeta's own default volume is **0.05** (`volume \|\| .05` in zeta.min.js, so 0 also means the default; playtest.js calls `setVolume` explicitly for that reason). 0.2 is the Museum of ZZT's configured value, not Zeta's default. |
 
 Public methods: `getFile(name)`, `listFiles()`, `loadCharset()`, `loadPalette()`, `setBlinkCycleDuration()`, `setVolume()`. DOM event: `zetaResolutionChanged`. F11 opens an options menu (MOZ-SRC play-zeta.html).
 

@@ -95,7 +95,10 @@ Already written. Read it first. Key points: `ByteString` (one CP437 byte per UTF
 
 ### 3.7 `render/` (DOM)
 - `font.ts`: `EGA_8X14: Uint8Array(256*14)` (bit 7 = leftmost pixel) from `pcface`'s `oldschool-ega-8x14`.
-- `canvas.ts`: `blitCells(ctx, cells, cols, rows, font, cellH, blinkOn)` and a `BlinkClock` (0.534 s full cycle, matching Zeta).
+- `canvas.ts`: `blitCellsToBuffer(px, widthPx, cells, cols, rows, font, cellW, cellH, blinkOn, palette, opts)` draws into a 32-bit pixel buffer (VGA 9th-column rule for `cellW` 9). `blitCells(ctx, cells, cols, rows, font?, cellW?, cellH?, blinkOn?, palette?, opts?)` puts the result on a canvas. With `opts.image` and `opts.prev` only changed cells (and blinking cells on a phase flip) are redrawn, and the dirty rectangle is returned. `CellBlitter` keeps that state for one grid. `opts.highBackground` is the non-authentic bright-background preview.
+- `blink.ts`: `BlinkClock` (0.534 s full cycle, Zeta's default `blink_cycle_duration`), computed from elapsed time so late timers never drift. One `sharedBlinkClock()` drives every canvas.
+- `thumbnail.ts`: `renderBoardThumbnail(board)`, one pixel per cell in the cell's dominant colour, for board lists and the world map.
+- `support.ts`: `canUseCanvas()`, the single feature check every canvas user calls.
 
 ### 3.8 `core/ops/`
 Pure functions returning new objects; each mirrors the engine routine named in parentheses where one exists.
