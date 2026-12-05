@@ -129,14 +129,34 @@ Every menu item and shortcut in UI-SPEC §2.4 and §20 maps to exactly one comma
 
 | WP | Command IDs |
 |---|---|
-| WP1 Shell | `view.gotoAnything` (Ctrl+P), `view.gotoCell` (Ctrl+G), `app.settings` (Ctrl+,), `view.focusMode` (Ctrl+\), `view.shortcutSheet` (?), `view.rulers`, `view.hoverCard`, `view.drawer.problems`, `view.drawer.references`, `view.drawer.history`, `view.drawer.find`, `view.toggleDrawer`, `app.home` |
+| WP1 Shell | `board.switcher` (Shift+B / B / b), `view.gotoAnything` (Ctrl+P), `view.gotoCell` (Ctrl+G), `app.settings` (Ctrl+,), `view.focusMode` (Ctrl+\), `view.shortcutSheet` (?), `view.rulers`, `view.hoverCard`, `view.drawer.problems`, `view.drawer.references`, `view.drawer.history`, `view.drawer.find`, `view.toggleDrawer`, `app.home` |
 | WP2 Board canvas | `view.zoomIn` (Ctrl+=), `view.zoomOut` (Ctrl+−), `view.zoomFit` (Ctrl+0), `view.zoom1x` … `view.zoom4x`, `view.grid` (Ctrl+'), `view.boardOrMap` (Shift+M; toggles `view.centerMode`), `edit.findOnBoard` (Ctrl+F) |
 | WP3 Tools | `tool.select`, `tool.pencil`, `tool.eraser`, `tool.line`, `tool.rect`, `tool.fill`, `tool.eyedropper`, `tool.text`, `tool.hand` (V B E L R G I T H; Shift+1…9), `draw.toggleMode` (Tab), `draw.applyAtCursor` (Space), `draw.inspectAtCursor` (Enter), `draw.pickUp` (Insert), `draw.erase` (Del/Backspace), `draw.fill` (F / X / f), `draw.randomFill`, `menu.items` (F1), `menu.creatures` (F2), `menu.terrain` (F3), `draw.textMode` (F4), `edit.cut`, `edit.copy`, `edit.paste`, `edit.pasteInPlace`, `edit.duplicate`, `edit.delete`, `edit.selectAll`, `edit.selectSimilar`, `edit.selectFlood`, `edit.deselect`, `selection.move` (M), `selection.nudge{Up,Down,Left,Right}` (Alt+Arrows), `selection.outline`, `selection.fillWithBrush`, `selection.recolour`, `player.moveHere` |
 | WP4 Palette | `brush.nextFg` (C), `brush.nextBg` (Shift+C), `brush.swapColours` (X), `brush.toggleBlink` (K), `brush.colourMatrix` (Shift+K), `brush.toggleZztColours` (D), `brush.nextSlot` (P), `brush.prevSlot` (Shift+P), `brush.slot0` … `brush.slot9` (0–9), `brush.acquire` (A), `brush.lockSlots`, `palette.focusSearch` (/), `palette.toggleFavourite` |
 | WP5 Inspector | `inspector.tileTab`, `inspector.boardTab` (Shift+I / I / i), `inspector.statsTab` (Shift+S), `inspector.pin`, `board.settings` (opens Board tab) |
 | WP6 Code | `code.toggle` (Ctrl+E), `code.maximize` (Alt+M), `code.nextBuffer`, `code.prevBuffer`, `code.closeBuffer` (Alt+W), `code.playMusic` (Alt+P), `code.textPreview` (Alt+V), `code.findReferences` (Shift+F12), `code.rename` (F2), `code.labelPick` (Alt+L), `code.insertChar` (Alt+A) — code-scope keys may be implemented as CodeMirror keymaps instead, but the IDs must exist for the palette |
-| WP7 Boards & map | `board.prev` (PgUp), `board.next` (PgDn), `board.last` (`), `board.switcher` (Shift+B / B / b), `board.add`, `board.addLinked`, `board.duplicate`, `board.delete`, `board.clear` (Shift+Z / Z / z), `board.transfer` (Shift+T / T / t), `board.import`, `board.export`, `board.makeExitsTwoWay`, `world.settings` (Shift+W / — / w), `world.inventory`, `world.flags`, `view.map` (opens map; Shift+M is `view.boardOrMap`) |
+| WP7 Boards & map | `board.prev` (PgUp), `board.next` (PgDn), `board.last` (`), `board.add`, `board.addLinked`, `board.duplicate`, `board.delete`, `board.clear` (Shift+Z / Z / z), `board.transfer` (Shift+T / T / t), `board.import`, `board.export`, `board.makeExitsTwoWay`, `world.settings` (Shift+W / — / w), `world.inventory`, `world.flags`, `view.map` (opens map; Shift+M is `view.boardOrMap`) |
 | WP8 Files | `file.new` (Ctrl+Alt+N / N / n), `file.open` (Ctrl+O / L / l), `file.save` (Ctrl+S / S / s), `file.exportAs` (Ctrl+Shift+S), `file.exportClean`, `file.saveModePreserve`, `file.saveModeClean`, `file.importBrd`, `file.exportBrd`, `file.versionHistory`, `file.close` (menu / Q / —), `file.openRecent` (args: id) |
 | WP9 Validation | `world.validate`, `problems.open`, `problems.next` (F8), `problems.prev` (Shift+F8), `problems.fixAllTidy`, `edit.findInWorld` (Ctrl+Shift+F) |
 | WP10 Playtest | `playtest.board` (Ctrl+Enter, F5, Alt+T — toggles back when running), `playtest.world` (Ctrl+Shift+Enter), `playtest.cursor` (Alt+Enter), `playtest.with`, `playtest.restart`, `playtest.stop` |
 | WP11 Help | `help.open` (Shift+H / H / h), `help.context` (Shift+F1), `help.elements`, `help.oopTutorial`, `help.oopReference`, `help.shortcuts`, `help.restartTutorial`, `help.licences` |
+
+## 6. Composition contract (who mounts what)
+
+WP1's `AppShell` composes the app from the components other WPs export (names already exported by the placeholders; keep them):
+
+| Region | Mounted component (owner) | Notes |
+|---|---|---|
+| Home (when `view.screen === 'home'`) | `HomeScreen` (WP8) | replaces the editor layout |
+| TopBar | WP1's own components; `PlayButton` calls `playtest.*` commands | |
+| ToolRail | WP1 `ToolRail` (calls `tool.*` commands) | |
+| CenterHeader | WP1 (`ToolOptionsBar` reads `editor.toolOptions`; zoom buttons call `view.zoom*` commands) | |
+| Center | `BoardViewport` (WP2) when `view.centerMode === 'board'`, else `WorldMap` (WP7) | |
+| LeftDock | `LeftDock` (WP4) — hosts tabs Elements (`ElementPalette`, WP4) and Boards (`BoardsTab`, WP7, imported from `src/ui/boards`) plus the pinned `BrushPanel` | |
+| RightDock | `RightDock` (WP5) — tabs Tile/Board/Stats; renders `CodePanel` (WP6, imported from `src/ui/code`) in place of the tabs while `code.panelOpen` | |
+| BottomDrawer | WP1 `BottomDrawer` with tabs: Problems → `ProblemsView` (WP9), References → `ReferencesView` (WP6), History → WP1's own `HistoryView`, Find → `FindView` (WP9, add the export) | |
+| StatusBar | WP1 | meters from `validation.meters` |
+| Floating | `PlaytestController` (headless) + `PlaytestOverlay` (WP10) when `playtest.status !== 'idle'`; `HelpDrawer`, `TutorialEngine`, `CoachCard`, `SpotlightRing`, `Celebration` (WP11); `OpenController` + `DropOverlay` (WP8); command palette, shortcut sheet, which-key, toasts, HUD (WP1) | |
+| Dialogs | WP1 `DialogHost` renders `view.dialogs` by kind | see below |
+
+**Dialogs.** Every dialog component takes `{ dialog: DialogState; onClose: () => void }` (`dialog.props` carries dialog-specific data; `onClose` calls `view.closeDialog(dialog.id)`), and is built on the WP0b `Dialog` primitive. Kind → component: `confirm` → WP0b `ConfirmDialog` (adapter in WP1); `settings`, `shortcutSheet` → WP1; `worldSettings`, `deleteBoard`, `clearBoard`, `transfer`, `brdImport` → WP7 (`WorldSettingsDialog`, `DeleteBoardDialog`, `ClearBoardDialog`, `TransferDialog`, `BrdImportDialog`); `newWorld`, `saveAs`, `sav`, `versionHistory` → WP8 (`NewWorldDialog`, `SaveAsDialog`, `SavDialog`, `VersionHistoryDialog`); `exportGate` → WP9 `ExportGateDialog`; `playWith` → WP10 `PlayWithDialog`; `welcome` → WP11 `WelcomeSheet`. Commands open dialogs with `view.openDialog({ kind, props })`. Other dialogs (e.g. WP6 `RenameDialog`) are rendered by their owner.
