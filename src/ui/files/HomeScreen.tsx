@@ -23,6 +23,22 @@ import styles from './HomeScreen.module.css'
 
 const TUTORIAL_COMMAND = 'help.restartTutorial'
 const LICENCES_COMMAND = 'help.licences'
+/** The world the tutorial runs in (UI-SPEC §18.3; same name as the Welcome sheet's TUTORIAL_WORLD_NAME). */
+export const HOME_TUTORIAL_WORLD = 'MYFIRST'
+
+/**
+ * Home "Start the 5-minute tutorial" (§18.3/§18.4): a fresh MYFIRST world, then
+ * the tour (help.restartTutorial resets and starts it). Never the world that
+ * happens to be in memory (e.g. the one just closed): the tour draws, places
+ * and saves.
+ */
+export function startTutorialFromHome(run: (id: string) => unknown): void {
+  const s = getState()
+  s.files.newWorld({ name: HOME_TUTORIAL_WORLD })
+  const o = getState().prefs.onboarding
+  if (!o.welcomeDone) getState().prefs.set('onboarding', { ...o, welcomeDone: true })
+  run(TUTORIAL_COMMAND)
+}
 
 function displayName(e: { readonly name: string }): string {
   return e.name || 'Untitled'
@@ -185,7 +201,7 @@ export function HomeScreen() {
             <p className={styles.lead}>Build worlds for ZZT, the 1991 classic. Play them in the real ZZT engine, right here.</p>
             <div className={styles.actions}>
               {hasTutorial && (
-                <Button variant="primary" size="xl" fullWidth className={firstRun ? styles.ring : undefined} onClick={() => run(TUTORIAL_COMMAND)}>
+                <Button variant="primary" size="xl" fullWidth className={firstRun ? styles.ring : undefined} onClick={() => startTutorialFromHome(run)}>
                   Start the 5-minute tutorial
                 </Button>
               )}

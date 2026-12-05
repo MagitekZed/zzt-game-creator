@@ -1,3 +1,4 @@
+import { canUseCanvas } from '../../render/support'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { sharedBlinkClock } from '../../render/blink'
 import { EGA_8X14_CELL_H, EGA_8X14_CELL_W } from '../../render/font'
@@ -25,10 +26,6 @@ export interface GlyphProps {
   style?: CSSProperties
 }
 
-function canDraw(): boolean {
-  // jsdom has no canvas: skip drawing quietly instead of logging "not implemented".
-  return typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent)
-}
 
 /**
  * One CP437 cell drawn from the EGA 8×14 bitmap (UI-SPEC §3.4, C4): the
@@ -55,7 +52,7 @@ export function Glyph({ char, attr, scale = 1, blink = 'still', label, className
   const phase = blinks ? blinkOn : true
   useLayoutEffect(() => {
     const canvas = ref.current
-    if (!canvas || !canDraw()) return
+    if (!canvas || !canUseCanvas()) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     glyphAtlas.draw(ctx, char, attr, k, phase, 0, 0, mode === 'bright')

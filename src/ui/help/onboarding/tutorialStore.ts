@@ -115,6 +115,9 @@ export function markTipSeenState(o: OnboardingState, id: string): OnboardingStat
 // Store-bound helpers
 // ---------------------------------------------------------------------------
 
+/** World created for the tutorial (UI-SPEC §18.3). */
+export const TUTORIAL_WORLD_NAME = 'MYFIRST'
+
 export function updateOnboarding(store: AppStore, fn: (o: OnboardingState) => OnboardingState): void {
   const prefs = store.getState().prefs
   const next = fn(prefs.onboarding)

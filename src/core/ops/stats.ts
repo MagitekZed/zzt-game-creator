@@ -274,6 +274,121 @@ export function statTemplate(board: Board, index: number, opts: { readonly keepL
   }
 }
 
+export interface StatReorderReport {
+  /**
+   * Old stat index → new stat index (`indexMap[old] === new`), for the
+   * editor-side records keyed by stat index (selection, open code tabs).
+   */
+  readonly indexMap: readonly number[]
+  /** New indices of the stats whose Leader or Follower was renumbered. */
+  readonly linksRenumbered: readonly number[]
+  /** New indices of the stats whose bind index was renumbered or rewritten. */
+  readonly bindsRenumbered: readonly number[]
+  /**
+   * Bind groups whose code moved to another member because the owner is no
+   * longer the lowest index of its group: `from` is the old owner's index in
+   * the input board, `to` the new owner's index in the result.
+   */
+  readonly codeMoves: ReadonlyArray<{ readonly from: number; readonly to: number }>
+}
+
+export interface StatReorderResult {
+  /** The new board (the input board itself when `from === to`). */
+  readonly board: Board
+  readonly report: StatReorderReport
+}
+
+/**
+ * Moves stat `from` to index `to` (both >= 1: the player stays stat 0); the
+ * stats in between shift by one (UI-SPEC §10.1/§10.5, Expert "Move up/down
+ * in stat order": `reorderStat(b, i, i - 1)` / `(b, i, i + 1)`). ZZT's own
+ * editor cannot do this; nothing in the engine renumbers stats except
+ * RemoveStat.
+ *
+ * Stat order is gameplay: GamePlayLoop ticks stats in index order and a stat
+ * acts when `CurrentTick mod Cycle = i mod Cycle` (GAME.PAS L1572), so the
+ * index sets the tick phase, and GetStatIdAt finds the lowest index on a
+ * stacked tile (04 S-STACK). The validator reports what that changes.
+ *
+ * Every index reference follows its stat:
+ * - Leader/Follower values that name a stat (0..count-1) are renumbered on
+ *   every stat; -1 and out-of-range values are left as they are;
+ * - bind indices are renumbered. A bind is valid only towards a lower index
+ *   (04 S-CODE-2), so a group whose order the move breaks is normalized like
+ *   bindStats: its lowest member becomes the owner and holds the code, the
+ *   others bind to it directly (reported in `codeMoves`). Each stat keeps
+ *   running the same code and keeps its own DataPos. A bind that was already
+ *   invalid (self, forward or out of range; it loads stale memory in ZZT and
+ *   the validator blocks it) is renumbered when it names a stat, so it keeps
+ *   naming the same stat, and is otherwise left alone.
+ */
+export function reorderStat(board: Board, from: number, to: number): StatReorderResult {
+  assertEditable(board)
+  assertStatIndex(board, from, 1)
+  assertStatIndex(board, to, 1)
+  const n = board.stats.length
+  const indexMap = Array.from({ length: n }, (_, v) => {
+    if (v === from) return to
+    if (from < to && v > from && v <= to) return v - 1
+    if (from > to && v >= to && v < from) return v + 1
+    return v
+  })
+  if (from === to) return { board, report: { indexMap, linksRenumbered: [], bindsRenumbered: [], codeMoves: [] } }
+  const remap = (v: number): number => (v >= 0 && v < n ? (indexMap[v] as number) : v)
+
+  // Bind groups of the input board (owner -> members), to normalize the ones the move breaks.
+  const groups = new Map<number, number[]>()
+  for (let j = 1; j < n; j++) {
+    const owner = codeOwner(board.stats, j)
+    if (owner < 1) continue
+    const members = groups.get(owner)
+    if (members === undefined) groups.set(owner, [j])
+    else members.push(j)
+  }
+
+  const stats: Stat[] = new Array<Stat>(n)
+  const linksRenumbered: number[] = []
+  const bindsRenumbered = new Set<number>()
+  board.stats.forEach((s, old) => {
+    const at = indexMap[old] as number
+    const follower = remap(s.follower)
+    const leader = remap(s.leader)
+    const bindIndex = s.bindIndex > 0 ? remap(s.bindIndex) : s.bindIndex
+    if (follower !== s.follower || leader !== s.leader) linksRenumbered.push(at)
+    if (bindIndex !== s.bindIndex) bindsRenumbered.add(at)
+    stats[at] = follower === s.follower && leader === s.leader && bindIndex === s.bindIndex ? s : { ...s, follower, leader, bindIndex }
+  })
+
+  const codeMoves: Array<{ from: number; to: number }> = []
+  for (const [owner, members] of groups) {
+    if (members.length < 2) continue
+    const newOwner = indexMap[owner] as number
+    if (members.every((m) => codeOwner(stats, indexMap[m] as number) === newOwner)) continue
+    const placed = members.map((m) => indexMap[m] as number).sort((p, q) => p - q)
+    const lowest = placed[0] as number
+    const code = (board.stats[owner] as Stat).code
+    for (const m of placed) {
+      const s = stats[m] as Stat
+      const next = m === lowest ? { code, bindIndex: 0 } : { code: '', bindIndex: lowest }
+      if (s.code !== next.code || s.bindIndex !== next.bindIndex) {
+        stats[m] = { ...s, ...next }
+        bindsRenumbered.add(m)
+      }
+    }
+    if (lowest !== newOwner) codeMoves.push({ from: owner, to: lowest })
+  }
+
+  return {
+    board: { ...board, stats },
+    report: {
+      indexMap,
+      linksRenumbered: linksRenumbered.sort((p, q) => p - q),
+      bindsRenumbered: [...bindsRenumbered].sort((p, q) => p - q),
+      codeMoves,
+    },
+  }
+}
+
 /** How many more stats the board can take before AddStat refuses (151 including the player; 04 S-CNT). */
 export function freeStatSlots(board: Board): number {
   return Math.max(0, MAX_STATS_INCLUDING_PLAYER - board.stats.length)

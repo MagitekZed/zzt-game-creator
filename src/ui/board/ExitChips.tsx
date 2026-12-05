@@ -12,9 +12,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { World } from '../../core/model'
-import { createBoard } from '../../core/create'
-import { addBoard, makeReciprocalExit, setExit } from '../../core/ops'
+import { makeReciprocalExit, setExit } from '../../core/ops'
 import { appStore, useStore } from '../../state/store'
+import { addLinkedBoard as addLinkedBoardOp } from '../boards/boardOps'
 import { useCommandKeyLabel } from '../input'
 import { Menu, Tooltip } from '../primitives'
 import type { MenuEntry } from '../primitives'
@@ -22,7 +22,6 @@ import { ArrowRightIcon, PlusIcon, TwoWayIcon } from '../icons'
 import { boardUiStore } from './boardUiStore'
 import { EXIT_ARROWS, EXIT_DIRS, EXIT_NAMES, boardTitleText, exitChip, oppositeDir } from './exits'
 import type { ExitChipModel, ExitDir } from './exits'
-import { titleBytes } from './FrameLabel'
 import styles from './BoardViewport.module.css'
 
 /** Pointer distance from an edge that reveals the ghost "+ Exit" chip (§5.2). */
@@ -79,19 +78,20 @@ export function chooseExit(boardIndex: number, dir: ExitDir, target: number): vo
   applyExit(label, (world) => setExit(world, boardIndex, dir, target, { reciprocal }))
 }
 
-/** "+ New board here": a new board linked both ways through this edge. */
+/**
+ * "+ New board here" (§5.2, §10.3): the Boards package's addLinkedBoard, so
+ * every entry point makes the same board — a ZZT default board inserted
+ * after this one, linked both ways, with a doorway in both border walls when
+ * Settings › "Open doorway for new linked boards" is on, board-indexed
+ * metadata remapped, and the view following to the new board. Named
+ * "East of <this board>". The title screen can't be linked back to, so the
+ * Boards op refuses board 0 (HUD).
+ */
 export function addLinkedBoard(boardIndex: number, dir: ExitDir): void {
-  const s = appStore.getState()
-  const here = boardTitleText(s.doc.world, boardIndex) || `board ${boardIndex}`
-  const title = titleBytes(`${capital(EXIT_NAMES[dir])} of ${here}`)
-  let created = -1
-  applyExit(`Add board to the ${EXIT_NAMES[dir]}`, (world) => {
-    const added = addBoard(world, createBoard(title))
-    if (!added.ok) return added
-    created = added.index
-    return setExit(added.world, boardIndex, dir, added.index, { reciprocal: boardIndex !== 0 })
-  })
-  if (created > 0) appStore.getState().view.showHud({ text: `Board ${created} added to the ${EXIT_NAMES[dir]}`, kind: 'info' })
+  const get = appStore.getState
+  const here = boardTitleText(get().doc.world, boardIndex) || `board ${boardIndex}`
+  const out = addLinkedBoardOp(get, boardIndex, dir, { title: `${capital(EXIT_NAMES[dir])} of ${here}` })
+  if (out.ok) get().view.showHud({ text: `Board ${out.value} added to the ${EXIT_NAMES[dir]}`, kind: 'info' })
 }
 
 interface PickerState {
@@ -187,7 +187,8 @@ export function ExitChips() {
       })
     })
     items.push({ type: 'separator' })
-    items.push({ id: 'new', label: '+ New board here', icon: <PlusIcon />, disabled: world.boards.length >= 101, onSelect: () => addLinkedBoard(boardIndex, dir) })
+    // The title screen can't be linked both ways (no exit can lead back to board 0), so the Boards op refuses it.
+    items.push({ id: 'new', label: '+ New board here', icon: <PlusIcon />, disabled: world.boards.length >= 101 || boardIndex === 0, onSelect: () => addLinkedBoard(boardIndex, dir) })
     if (current !== 0) items.push({ id: 'none', label: 'No exit', danger: true, onSelect: () => chooseExit(boardIndex, dir, 0) })
     return items
   }

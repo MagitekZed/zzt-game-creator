@@ -3,6 +3,8 @@ import { E } from '../../core/elements'
 import { createWorld } from '../../core/create'
 import { storeWith, tileAt, withTile, worldWithBoards } from '../testUtils'
 import { COALESCE_MS } from './history'
+import { HUD_EDIT_LOCKED, isEditLocked } from './docLock'
+import { selectIsBoardReadOnly, selectIsEditLocked } from '../selectors'
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
@@ -230,5 +232,82 @@ describe('loadWorld', () => {
     const w = worldWithBoards(3)
     const store = storeWith({ ...w, info: { ...w.info, currentBoard: 2 } })
     expect(store.getState().editor.boardIndex).toBe(2)
+  })
+})
+
+describe('multi-tab read-only lock (UI-SPEC §15.3)', () => {
+  const lockAs = (store: ReturnType<typeof storeWith>, lock: 'owner' | 'readonly', currentKey: string | null = 'k') =>
+    store.setState((s) => ({ files: { ...s.files, lock, currentKey } }))
+
+  it('apply refuses with a HUD and changes nothing while another tab holds the lock', () => {
+    const store = storeWith()
+    lockAs(store, 'readonly')
+    const s0 = store.getState()
+    expect(isEditLocked(s0)).toBe(true)
+    expect(s0.doc.apply('Paint', (w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))).toBe(false)
+    const s1 = store.getState()
+    expect(s1.doc.world).toBe(s0.doc.world)
+    expect(s1.doc.rev).toBe(s0.doc.rev)
+    expect(s1.history.past).toHaveLength(0)
+    expect(s1.view.hud).toMatchObject({ text: HUD_EDIT_LOCKED, kind: 'refusal' })
+  })
+
+  it('begin refuses (returns false, no transaction); update without one is ignored quietly', () => {
+    const store = storeWith()
+    lockAs(store, 'readonly')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const w0 = store.getState().doc.world
+      expect(store.getState().doc.begin('Draw')).toBe(false)
+      expect(store.getState().doc.txn).toBeNull()
+      store.getState().doc.update((w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))
+      expect(store.getState().doc.world).toBe(w0)
+      expect(store.getState().history.past).toHaveLength(0)
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('a transaction opened before the lock was lost may finish (no half-done stroke or float)', () => {
+    const store = storeWith()
+    expect(store.getState().doc.begin('Draw')).toBe(true)
+    store.getState().doc.update((w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))
+    lockAs(store, 'readonly')
+    store.getState().doc.update((w) => withTile(w, 0, 6, 5, E.SOLID, 0x0e))
+    expect(store.getState().doc.commit()).toBe(true)
+    expect(tileAt(store.getState().doc.world, 0, 6, 5).element).toBe(E.SOLID)
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Draw'])
+  })
+
+  it('undo, redo and history jumps are refused too', () => {
+    const store = storeWith()
+    store.getState().doc.apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 1))
+    store.getState().doc.apply('B', (w) => withTile(w, 0, 3, 2, E.SOLID, 1))
+    store.getState().history.undo()
+    lockAs(store, 'readonly')
+    const w = store.getState().doc.world
+    expect(store.getState().history.undo()).toBe(false)
+    expect(store.getState().history.redo()).toBe(false)
+    expect(store.getState().history.jumpTo(0)).toBe(false)
+    expect(store.getState().doc.world).toBe(w)
+    expect(store.getState().history.past).toHaveLength(1)
+    expect(store.getState().history.future).toHaveLength(1)
+    expect(store.getState().view.hud?.text).toBe(HUD_EDIT_LOCKED)
+  })
+
+  it('the board read-only selector includes the lock; taking the lock (or no stored world) allows edits', () => {
+    const store = storeWith()
+    lockAs(store, 'readonly')
+    expect(selectIsEditLocked(store.getState())).toBe(true)
+    expect(selectIsBoardReadOnly(store.getState())).toBe(true)
+    // Home / an unstored document is never locked (a stale 'readonly' must not block the lazy adopt).
+    lockAs(store, 'readonly', null)
+    expect(selectIsEditLocked(store.getState())).toBe(false)
+    expect(selectIsBoardReadOnly(store.getState())).toBe(false)
+    expect(store.getState().doc.apply('Paint', (w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))).toBe(true)
+    lockAs(store, 'owner')
+    expect(store.getState().doc.apply('Paint 2', (w) => withTile(w, 0, 6, 5, E.SOLID, 0x0e))).toBe(true)
+    expect(store.getState().history.past).toHaveLength(2)
   })
 })

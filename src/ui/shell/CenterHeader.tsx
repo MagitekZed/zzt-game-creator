@@ -269,7 +269,8 @@ const TEXT_FGS = [9, 10, 11, 12, 13, 14, 15] as const
 const TEXT_NAMES = ['White on blue', 'White on green', 'White on cyan', 'White on red', 'White on purple', 'White on brown', 'White on black']
 
 function TextOptions() {
-  const element = useStore((s) => s.editor.brush.element)
+  // The colour typing uses (§6.5: from the choice fg), not the brush element.
+  const element = useStore((s) => textElementForFg(s.editor.choice.fg))
   return (
     <>
       <Labelled label="Text colour">

@@ -7,6 +7,13 @@
  *
  * localStorage (not sessionStorage) so a crashed tab is still visible from
  * a new tab; per-tab keys so tabs never overwrite each other.
+ *
+ * Browsers throttle hidden tabs (Chrome runs chained timers of a tab hidden
+ * for 5 minutes about once a minute) and may freeze them, so a live
+ * background tab's heartbeat can be minutes old. Records therefore say
+ * whether the tab was hidden; a hidden record gets a much longer staleness
+ * window, and the runtime also asks over the tab-lock channel whether a live
+ * tab still has the world open before reporting a crash (st-12).
  */
 
 export interface StorageLike {
@@ -21,13 +28,17 @@ export interface SessionRecord {
   readonly key: string | null
   readonly beat: number
   readonly clean: boolean
+  /** The tab was hidden (or frozen) at its last beat: its timers may be throttled. */
+  readonly hidden?: boolean
 }
 
 export const SESSION_PREFIX = 'zgc.session.'
 export const LAST_WORLD_KEY = 'zgc.lastWorld'
 export const HEARTBEAT_MS = 5000
-/** A heartbeat older than this belongs to a tab that is gone. */
-export const STALE_MS = 15000
+/** A visible tab's heartbeat older than this belongs to a tab that is gone (well above one missed beat or a long task). */
+export const STALE_MS = 30_000
+/** A hidden tab's heartbeat older than this: far beyond Chrome's once-a-minute throttling of background timers. */
+export const HIDDEN_STALE_MS = 10 * 60_000
 
 function read(storage: StorageLike, k: string): SessionRecord | null {
   try {
@@ -35,7 +46,7 @@ function read(storage: StorageLike, k: string): SessionRecord | null {
     if (!raw) return null
     const v = JSON.parse(raw) as Partial<SessionRecord>
     if (typeof v.beat !== 'number') return null
-    return { key: typeof v.key === 'string' ? v.key : null, beat: v.beat, clean: v.clean === true }
+    return { key: typeof v.key === 'string' ? v.key : null, beat: v.beat, clean: v.clean === true, hidden: v.hidden === true }
   } catch {
     return null
   }
@@ -51,10 +62,17 @@ function safeSet(storage: StorageLike, k: string, v: string): void {
 
 /**
  * Finds sessions that ended without a clean exit (heartbeat older than
- * `staleMs`) and returns their world keys, newest first. Stale records
- * (crashed or clean) are removed so each crash is reported once.
+ * `staleMs`, or `hiddenStaleMs` for a tab that was hidden) and returns their
+ * world keys, newest first. Stale records (crashed or clean) are removed so
+ * each crash is reported once (a live tab rewrites its record on its next
+ * beat). The caller still checks liveness over the tab-lock channel.
  */
-export function collectCrashedSessions(storage: StorageLike, now: number, staleMs: number = STALE_MS): { key: string; beat: number }[] {
+export function collectCrashedSessions(
+  storage: StorageLike,
+  now: number,
+  staleMs: number = STALE_MS,
+  hiddenStaleMs: number = HIDDEN_STALE_MS,
+): { key: string; beat: number }[] {
   const found: { key: string; beat: number }[] = []
   const keys: string[] = []
   for (let i = 0; i < storage.length; i++) {
@@ -67,7 +85,7 @@ export function collectCrashedSessions(storage: StorageLike, now: number, staleM
       storage.removeItem(k)
       continue
     }
-    if (now - rec.beat < staleMs) continue // another live tab
+    if (now - rec.beat < (rec.hidden ? Math.max(staleMs, hiddenStaleMs) : staleMs)) continue // another live tab (maybe throttled)
     if (!rec.clean && rec.key) found.push({ key: rec.key, beat: rec.beat })
     storage.removeItem(k)
   }
@@ -89,6 +107,7 @@ export class SessionTracker {
   private readonly now: () => number
   private worldKey: string | null = null
   private clean = false
+  private hidden = false
   private timer: ReturnType<typeof setInterval> | null = null
 
   constructor(storage: StorageLike, tabId: string, now: () => number = Date.now) {
@@ -102,7 +121,7 @@ export class SessionTracker {
   }
 
   beat(): void {
-    const rec: SessionRecord = { key: this.worldKey, beat: this.now(), clean: this.clean }
+    const rec: SessionRecord = { key: this.worldKey, beat: this.now(), clean: this.clean, ...(this.hidden ? { hidden: true } : {}) }
     safeSet(this.storage, this.recordKey, JSON.stringify(rec))
   }
 
@@ -125,6 +144,13 @@ export class SessionTracker {
   setWorld(key: string | null): void {
     this.worldKey = key
     if (key) safeSet(this.storage, LAST_WORLD_KEY, key)
+    this.beat()
+  }
+
+  /** visibilitychange / freeze / resume: a hidden or frozen tab's timers may be throttled, so its record says so. */
+  setHidden(hidden: boolean): void {
+    if (this.hidden === hidden) return
+    this.hidden = hidden
     this.beat()
   }
 

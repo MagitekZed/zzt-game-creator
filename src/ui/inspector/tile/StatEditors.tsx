@@ -5,13 +5,16 @@
  * updateStat calls (coalesced per field).
  */
 
+import { useEffect, useState } from 'react'
 import type { ComponentType } from 'react'
+import { useStore as useZustandStore } from 'zustand'
 import type { Stat } from '../../../core/model'
 import { E, getElement } from '../../../core/elements'
 import type { StatPatch } from '../../../core/ops'
 import { addBoard } from '../../../core/ops'
 import { appStore, useStore } from '../../../state/store'
 import type { CellRef } from '../../../state/types'
+import { inspectorRequestStore, takeInspectorFieldRequest } from '../../../state/validation/inspectorRequest'
 import { Button, NumberField, Segmented, Switch } from '../../primitives'
 import { ArrowRightIcon, CodeIcon, EyeIcon, LocateIcon, MapPinIcon, UnlinkIcon } from '../../icons'
 import { ParamSlider } from '../widgets/ParamSlider'
@@ -237,6 +240,13 @@ export function ObjectWalkField(p: StatEditorProps) {
 export function PassageEditor(p: StatEditorProps) {
   const count = useStore((s) => s.doc.world.boards.length)
   const dest = p.stat.p3
+  // P-PASS-2 "Choose destination…" (state/validation fixes): open the Leads to picker once per request.
+  const request = useZustandStore(inspectorRequestStore, (s) => s.request)
+  const [openRequest, setOpenRequest] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    if (!request || request.boardIndex !== p.boardIndex || request.statIndex !== p.statIndex || request.field !== 'p3') return
+    if (takeInspectorFieldRequest(p.boardIndex, p.statIndex, 'p3')) setOpenRequest(request.nonce)
+  }, [request, p.boardIndex, p.statIndex])
   const createBoard = (): number | null => {
     let index: number | null = null
     applyWorld('Add board', (w) => {
@@ -263,6 +273,7 @@ export function PassageEditor(p: StatEditorProps) {
             value={dest}
             disabled={p.disabled}
             onCreateBoard={createBoard}
+            openRequest={openRequest}
             onChange={(i) => p.onChange({ p3: i }, 'p3', `Passage leads to board ${i}`)}
           />
           {dest === 0 && <p className={`${shared.caption} ${shared.caption_warning}`}>Board 0 is the title screen, not “nowhere”.</p>}

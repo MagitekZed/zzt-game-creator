@@ -6,7 +6,8 @@
  * leader is armed.
  */
 
-import { getElement, isTextElement, textElementAttr } from '../../core/elements'
+import { getElement, textElementAttr } from '../../core/elements'
+import { textElementForFg } from '../../state/slices/editor'
 import type { RootState } from '../../state/store'
 import { useStoreShallow } from '../../state/store'
 import { PALETTE_RGB } from '../../core/elements'
@@ -38,7 +39,8 @@ export function modeChips(s: RootState): ModeChipInfo[] {
     out.push({ kind: 'anchor', label, spoken: `${label} anchor set` })
   }
   if (e.mode === 'text') {
-    const attr = isTextElement(e.brush.element) ? textElementAttr(e.brush.element) : 0x1f
+    // The colour typing actually uses: the text element for the choice fg (§6.5, tools' currentTextElement).
+    const attr = textElementAttr(textElementForFg(e.choice.fg))
     out.push({ kind: 'text', label: 'Text', spoken: 'Text mode on', attr })
   } else if (e.mode === 'draw') {
     out.push({ kind: 'draw', label: 'Draw', spoken: 'Draw mode on' })

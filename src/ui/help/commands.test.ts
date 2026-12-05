@@ -4,7 +4,9 @@ import { CommandRegistry } from '../../state/commands'
 import { formatKeys } from '../../state/keymaps'
 import { pointerStore } from '../../state/slices/pointer'
 import { storeWith, withTile, worldWithBoards } from '../../state/testUtils'
+import { bstrToUnicode } from '../../core/cp437'
 import { contextTopic, registerCommands } from './commands'
+import { TUTORIAL_WORLD_NAME } from './onboarding/tutorialStore'
 
 const IDS = ['help.open', 'help.context', 'help.elements', 'help.oopTutorial', 'help.oopReference', 'help.shortcuts', 'help.restartTutorial', 'help.licences']
 
@@ -87,5 +89,21 @@ describe('WP11 commands (BUILD-PLAN §5)', () => {
     store.getState().prefs.set('onboarding', { ...store.getState().prefs.onboarding, tourStep: null, completed: ['tour', 'tour:walls'], welcomeDone: true })
     registry.run('help.restartTutorial')
     expect(store.getState().prefs.onboarding).toMatchObject({ tourStep: 0, completed: [], welcomeDone: true })
+  })
+
+  it('from Home it creates the MYFIRST world and tours that, not the last world (UI-SPEC §18.3)', () => {
+    const { store, registry } = setup()
+    const last = store.getState().doc.world
+    store.getState().view.setScreen('home')
+    registry.run('help.restartTutorial')
+    const s = store.getState()
+    expect(s.view.screen).toBe('editor')
+    expect(s.doc.world).not.toBe(last)
+    expect(bstrToUnicode(s.doc.world.info.name)).toBe(TUTORIAL_WORLD_NAME)
+    expect(s.prefs.onboarding.tourStep).toBe(0)
+    // In the editor it restarts on the open world.
+    const open = s.doc.world
+    registry.run('help.restartTutorial')
+    expect(store.getState().doc.world).toBe(open)
   })
 })

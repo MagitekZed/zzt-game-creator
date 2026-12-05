@@ -30,5 +30,46 @@ export function bootstrap(opts: BootstrapOptions = {}): () => void {
   registerAll(registry)
   const stopSync = store.subscribe((s) => s.prefs.keyOverrides, (o) => registry.setOverrides(o), { fireImmediately: true })
   store.getState().doc.loadWorld(createWorld(), undefined, { fileName: null, mode: 'clean' })
-  return stopSync
+  const stopErrors = installGlobalErrorToasts(store)
+  return () => {
+    stopSync()
+    stopErrors()
+  }
+}
+
+/** Browser noise that is not an app failure (Chrome reports ResizeObserver loops as window errors). */
+const BENIGN_ERROR = /ResizeObserver loop/i
+/** At most one "Something went wrong" toast per this many ms. */
+const ERROR_TOAST_GAP_MS = 10_000
+
+/**
+ * Last-resort reporting for errors that escape React's error boundaries
+ * (event handlers, timers, promises): log them and tell the user once that
+ * the world is safe (it is autosaved). Render errors are handled by the
+ * shell's RegionBoundary components.
+ */
+export function installGlobalErrorToasts(store: AppStore, win: Window | undefined = typeof window === 'undefined' ? undefined : window): () => void {
+  if (!win || typeof win.addEventListener !== 'function') return () => {}
+  let lastToast = -Infinity
+  const report = (what: string, error: unknown): void => {
+    const text = error instanceof Error ? error.message : String(error ?? '')
+    if (BENIGN_ERROR.test(text)) return
+    console.error(`Unhandled ${what}`, error)
+    const now = Date.now()
+    if (now - lastToast < ERROR_TOAST_GAP_MS) return
+    lastToast = now
+    try {
+      store.getState().view.toast({ kind: 'error', message: 'Something went wrong — your world is autosaved.' })
+    } catch {
+      /* the store itself failed: the console has the details */
+    }
+  }
+  const onError = (e: ErrorEvent): void => report('error', e.error ?? e.message)
+  const onRejection = (e: PromiseRejectionEvent): void => report('promise rejection', e.reason)
+  win.addEventListener('error', onError)
+  win.addEventListener('unhandledrejection', onRejection)
+  return () => {
+    win.removeEventListener('error', onError)
+    win.removeEventListener('unhandledrejection', onRejection)
+  }
 }

@@ -33,6 +33,7 @@ import {
 import type { EditResult, Refusal, RefusalReason, StatTemplate as CoreStatTemplate } from '../../core/ops'
 import { tileGlyph } from '../../core/render'
 import type { RootState } from '../../state/store'
+import { HUD_EDIT_LOCKED, isEditLocked } from '../../state/slices/docLock'
 import type { Brush, CellPos, CellRef, ToolOptions } from '../../state/types'
 import type { PreviewCell, ToolPreview } from './types'
 import { toolPreviewStore } from './types'
@@ -48,9 +49,9 @@ export const HUD_STAT_LIMIT = 'Stat limit: 150 + player'
 export const HUD_READ_ONLY = "This board couldn't be read, so it is read-only."
 export const HUD_PLAYER_BRUSH = 'Each board has exactly one player — click with the Pencil to move it.'
 
-/** "Needs 23 stats · 9 free" (§7.0.6). */
+/** "Needs 23 stats · 9 free" (§7.0.6); large counts are grouped ("Needs 1,335 stats"). */
 export function statNeedMessage(need: number, free: number): string {
-  return `Needs ${need} stat${need === 1 ? '' : 's'} · ${free} free`
+  return `Needs ${need.toLocaleString('en-US')} stat${need === 1 ? '' : 's'} · ${free.toLocaleString('en-US')} free`
 }
 
 // ---------------------------------------------------------------------------
@@ -68,8 +69,17 @@ export function replaceBoard(world: World, i: number, board: Board): World {
   return { ...world, boards }
 }
 
-/** True (and a HUD explanation) when the current board is opaque / read-only (§19). */
+/**
+ * True (and a HUD explanation) when the current board can't be edited: the
+ * whole tab is read-only because another tab holds the world's lock (§15.3
+ * Multi-tab), or the board is opaque (§19). Tools check this before setting
+ * previews, carets or anchors, so nothing starts that doc.begin would refuse.
+ */
 export function refuseIfReadOnly(get: GetState): boolean {
+  if (isEditLocked(get())) {
+    get().view.showHud({ text: HUD_EDIT_LOCKED, kind: 'refusal' })
+    return true
+  }
   const board = currentBoard(get())
   if (board && board.parseError === undefined) return false
   get().view.showHud({ text: HUD_READ_ONLY, kind: 'refusal' })

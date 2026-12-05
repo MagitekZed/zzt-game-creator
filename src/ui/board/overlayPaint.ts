@@ -25,6 +25,7 @@ import { blockedEntries } from './exits'
 import type { CellLabel } from './overlayModel'
 import {
   blinkCellIndices,
+  blinkRayCells,
   HANDLE_CSS,
   colouredEmpties,
   invalidCells,
@@ -117,6 +118,8 @@ export interface OverlayInput {
   readonly reducedMotion: boolean
   /** Draw the 8 resize handles of a rectangular selection (Select tool, §7.6). */
   readonly showHandles?: boolean
+  /** The inspected cell on this board (editor.inspected), or null: a Blink wall previews its ray (§10.2). */
+  readonly inspected?: CellPos | null
 }
 
 export interface TimedEffect {
@@ -248,17 +251,21 @@ export function pillSize(ctx: Paint2D, text: string, dpr: number): { w: number; 
   return { w: Math.ceil(tw + 8 * dpr), h: Math.round((OVERLAY_TOKENS.labelSize + 4) * dpr) }
 }
 
-/** Draws an --ov-label pill with its top-left at (x, y); `warn` adds a dashed --warn border. */
-export function drawPill(ctx: Paint2D, text: string, x: number, y: number, dpr: number, warn = false): void {
+/** Border of a label pill: none, dashed --warn (passage without a match) or solid --block (refused preview, §7.0.6). */
+export type PillTone = 'plain' | 'warn' | 'block'
+
+/** Draws an --ov-label pill with its top-left at (x, y); `tone` (or `true` = 'warn') adds a border. */
+export function drawPill(ctx: Paint2D, text: string, x: number, y: number, dpr: number, tone: PillTone | boolean = false): void {
+  const t: PillTone = tone === true ? 'warn' : tone === false ? 'plain' : tone
   const { w, h } = pillSize(ctx, text, dpr)
   ctx.save()
   roundRectPath(ctx, x, y, w, h, OVERLAY_TOKENS.labelRadius * dpr)
   ctx.fillStyle = OVERLAY_TOKENS.labelBg
   ctx.fill()
-  if (warn) {
-    ctx.setLineDash([3 * dpr, 2 * dpr])
+  if (t !== 'plain') {
+    ctx.setLineDash(t === 'warn' ? [3 * dpr, 2 * dpr] : [])
     ctx.lineWidth = Math.max(1, Math.round(dpr))
-    ctx.strokeStyle = CHROME_COLORS.warn
+    ctx.strokeStyle = t === 'warn' ? CHROME_COLORS.warn : CHROME_COLORS.block
     ctx.stroke()
   }
   ctx.fillStyle = OVERLAY_TOKENS.labelFg
@@ -475,40 +482,89 @@ function drawRefusedX(ctx: Paint2D, g: Grid, x: number, y: number, alpha: number
   ctx.restore()
 }
 
+/** Opacity of the --block tint over a refused-as-a-whole preview (§7.0.6). */
+export const BLOCKED_TINT_ALPHA = 0.3
+
+function onBoard(c: CellPos): boolean {
+  return c.x >= 1 && c.x <= BOARD_WIDTH && c.y >= 1 && c.y <= BOARD_HEIGHT
+}
+
+/**
+ * Tool previews (WP3's toolPreviewStore). `blocked` (the operation would be
+ * refused as a whole, §7.0.6) draws the tint, the edges and the outline in
+ * --block instead of the accent / white ants.
+ */
 function drawPreview(ctx: Paint2D, input: OverlayInput, g: Grid, sprite: SpriteSource): void {
   const p = input.preview
   if (!p) return
+  const blocked = p.blocked === true
   if (p.ghost && p.ghost.length) {
-    const outlineOnly = p.ghost.filter((c) => c.char === undefined || c.attr === undefined)
+    const outlineOnly = p.ghost.filter((c) => (c.char === undefined || c.attr === undefined) && onBoard(c))
     if (outlineOnly.length) {
       const mask = new Uint8Array(BOARD_WIDTH * BOARD_HEIGHT)
-      ctx.fillStyle = OVERLAY_TOKENS.fillPreview
+      ctx.save()
+      if (blocked) ctx.globalAlpha = BLOCKED_TINT_ALPHA
+      ctx.fillStyle = blocked ? CHROME_COLORS.block : OVERLAY_TOKENS.fillPreview
       for (const c of outlineOnly) {
-        if (c.x < 1 || c.x > BOARD_WIDTH || c.y < 1 || c.y > BOARD_HEIGHT) continue
         mask[(c.y - 1) * BOARD_WIDTH + (c.x - 1)] = 1
         ctx.fillRect(cellX(g, c.x), cellY(g, c.y), g.cw, g.ch)
       }
-      drawSegments(ctx, maskOutline(mask, BOARD_WIDTH, BOARD_HEIGHT), g, OVERLAY_TOKENS.fillPreviewEdge, OVERLAY_TOKENS.fillPreviewEdge, 0, 1e6)
+      ctx.restore()
+      const edge = blocked ? CHROME_COLORS.block : OVERLAY_TOKENS.fillPreviewEdge
+      drawSegments(ctx, maskOutline(mask, BOARD_WIDTH, BOARD_HEIGHT), g, edge, edge, 0, 1e6)
     }
+    const glyphs = p.ghost.filter((c) => c.char !== undefined && c.attr !== undefined && onBoard(c))
     ctx.save()
     ctx.globalAlpha = OVERLAY_TOKENS.ghostOpacity
     ctx.imageSmoothingEnabled = false
-    for (const c of p.ghost) {
-      if (c.char === undefined || c.attr === undefined) continue
-      if (c.x < 1 || c.x > BOARD_WIDTH || c.y < 1 || c.y > BOARD_HEIGHT) continue
-      const img = sprite(c.char, c.attr)
+    for (const c of glyphs) {
+      const img = sprite(c.char as number, c.attr as number)
       if (img) ctx.drawImage(img, cellX(g, c.x), cellY(g, c.y), g.cw, g.ch)
     }
     ctx.restore()
+    if (blocked && glyphs.length) {
+      const mask = new Uint8Array(BOARD_WIDTH * BOARD_HEIGHT)
+      ctx.save()
+      ctx.globalAlpha = BLOCKED_TINT_ALPHA
+      ctx.fillStyle = CHROME_COLORS.block
+      for (const c of glyphs) {
+        mask[(c.y - 1) * BOARD_WIDTH + (c.x - 1)] = 1
+        ctx.fillRect(cellX(g, c.x), cellY(g, c.y), g.cw, g.ch)
+      }
+      ctx.restore()
+      drawSegments(ctx, maskOutline(mask, BOARD_WIDTH, BOARD_HEIGHT), g, CHROME_COLORS.block, CHROME_COLORS.block, 0, 1e6)
+    }
   }
   if (p.outline) {
     const r = p.outline
     const mask = new Uint8Array(BOARD_WIDTH * BOARD_HEIGHT)
     for (let y = Math.max(1, r.y); y < Math.min(BOARD_HEIGHT + 1, r.y + r.h); y++)
       for (let x = Math.max(1, r.x); x < Math.min(BOARD_WIDTH + 1, r.x + r.w); x++) mask[(y - 1) * BOARD_WIDTH + (x - 1)] = 1
-    drawSegments(ctx, maskOutline(mask, BOARD_WIDTH, BOARD_HEIGHT), g, OVERLAY_TOKENS.antsOn, OVERLAY_TOKENS.antsOff, 0, OVERLAY_TOKENS.antsDash)
+    drawSegments(ctx, maskOutline(mask, BOARD_WIDTH, BOARD_HEIGHT), g, blocked ? CHROME_COLORS.block : OVERLAY_TOKENS.antsOn, OVERLAY_TOKENS.antsOff, 0, OVERLAY_TOKENS.antsDash)
   }
   for (const c of p.refused ?? []) drawRefusedX(ctx, g, c.x, c.y, 1)
+}
+
+/** Blink wall ray preview while the wall is inspected (§10.2): dashed --accent cells, black outside. */
+function drawBlinkRay(ctx: Paint2D, input: OverlayInput, g: Grid): void {
+  const at = input.inspected
+  if (!at) return
+  const cells = blinkRayCells(input.board, at.x, at.y)
+  if (cells.length === 0) return
+  const d = Math.max(1, Math.round(input.dpr))
+  ctx.save()
+  ctx.lineWidth = 1
+  for (const c of cells) {
+    const x0 = cellX(g, c.x)
+    const y0 = cellY(g, c.y)
+    ctx.setLineDash([])
+    ctx.strokeStyle = OVERLAY_TOKENS.outline
+    ctx.strokeRect(x0 + 0.5, y0 + 0.5, g.cw - 1, g.ch - 1)
+    ctx.setLineDash([3 * d, 2 * d])
+    ctx.strokeStyle = CHROME_COLORS.accent
+    ctx.strokeRect(x0 + 1.5, y0 + 1.5, g.cw - 3, g.ch - 3)
+  }
+  ctx.restore()
 }
 
 function cursorShake(effects: OverlayEffects, now: number, reduced: boolean, dpr: number): number {
@@ -723,6 +779,7 @@ export function paintOverlay(ctx: Paint2D, input: OverlayInput, effects: Overlay
     if (!input.reducedMotion) want(0)
   }
 
+  drawBlinkRay(ctx, input, g)
   drawPreview(ctx, input, g, sprite)
   for (const r of effects.refused) {
     const p = Math.min(1, (now - r.start) / MOTION_MS.refusedCell)
@@ -738,14 +795,19 @@ export function paintOverlay(ctx: Paint2D, input: OverlayInput, effects: Overlay
   if (drawFlashes(ctx, input, g, effects, now)) want(0)
 
   const label = input.preview?.label
-  if (label) {
-    const anchor = hover ?? input.cursor
-    const x = cellX(g, anchor.x) + g.cw + Math.round(12 * input.dpr)
-    const y = cellY(g, anchor.y) + g.ch + Math.round(4 * input.dpr)
+  if (label && input.preview) {
+    const at = previewLabelAnchor(input.preview, hover, input.cursor)
+    const x = cellX(g, at.x) + g.cw + Math.round(12 * input.dpr)
+    const y = cellY(g, at.y) + g.ch + Math.round(4 * input.dpr)
     const { w, h } = pillSize(ctx, label, input.dpr)
     const maxX = size.width - w - 1
     const maxY = size.height - h - 1
-    drawPill(ctx, label, Math.max(0, Math.min(maxX, x)), Math.max(0, Math.min(maxY, y)), input.dpr)
+    drawPill(ctx, label, Math.max(0, Math.min(maxX, x)), Math.max(0, Math.min(maxY, y)), input.dpr, input.preview.blocked === true ? 'block' : 'plain')
   }
   return next
+}
+
+/** Where a tool preview's label pill goes: the tool's `labelAt`, else the hovered cell, else the keyboard cursor. */
+export function previewLabelAnchor(preview: ToolPreview, hover: CellPos | null, cursor: CellPos): CellPos {
+  return preview.labelAt ?? hover ?? cursor
 }

@@ -8,7 +8,8 @@
  *
  * When WP3 has installed `plotAtCursor` (EditorServices), placing at the
  * keyboard cursor goes through it instead, so placement prompts and tool
- * options apply exactly as for Space.
+ * options apply exactly as for Space. A palette-row drop goes through the
+ * palette's own drop placement after the Unsafe-element gate (§9.1).
  */
 
 import type { Board, World } from '../../core/model'
@@ -16,7 +17,10 @@ import { E, getElement } from '../../core/elements'
 import { eraseTile, movePlayer, placeElement } from '../../core/ops'
 import type { EditResult } from '../../core/ops'
 import type { RootState } from '../../state/store'
+import type { CellPos } from '../../state/types'
 import { getEditorServices } from '../../state/slices/editor'
+import { elementLabel, isUnsafeElement } from '../palette/catalog'
+import { dropElementAt } from '../palette/placement'
 
 type Get = () => RootState
 
@@ -115,4 +119,36 @@ export function plotBrushAtCursor(get: Get): void {
   }
   const c = get().editor.cursor
   placeBrushAt(get, c.x, c.y)
+}
+
+/** What a palette-row drop on the canvas did (§4.6, §9.1). */
+export type DropOutcome = 'placed' | 'refused' | 'confirm'
+
+/**
+ * A palette row dropped on `cell` follows the same rules as choosing the row
+ * (§9.1): an Unsafe element (Message timer, Monitor) is refused outside
+ * Expert mode, and in Expert it needs the "Place anyway?" confirmation first
+ * ('confirm': nothing changes yet — open the popover, then call
+ * placeDroppedElement on acceptance). Anything else is placed at once.
+ */
+export function dropElementOnCell(get: Get, element: number, cell: CellPos): DropOutcome {
+  if (isUnsafeElement(element)) {
+    if (get().prefs.experience !== 'expert') {
+      get().view.showHud({ text: `${elementLabel(element)} can only be placed in Expert mode.`, kind: 'refusal' })
+      return 'refused'
+    }
+    return 'confirm'
+  }
+  placeDroppedElement(get, element, cell)
+  return 'placed'
+}
+
+/**
+ * Place a dropped (and, for Unsafe elements, confirmed) palette row: the
+ * keyboard cursor moves to the cell and the palette's drop placement runs
+ * (brush source 'drop', placement prompts; the Player row moves the player).
+ */
+export function placeDroppedElement(get: Get, element: number, cell: CellPos): boolean {
+  get().editor.setCursor(cell.x, cell.y)
+  return dropElementAt(get, element, cell.x, cell.y)
 }

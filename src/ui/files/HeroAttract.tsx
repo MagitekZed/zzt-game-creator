@@ -6,9 +6,12 @@
  * same EGA 8 × 14 font, used for the empty Recent worlds state.
  */
 
+import { canUseCanvas } from '../../render/support'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Board } from '../../core/model'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
+import { E } from '../../core/elements'
+import { setTileRaw } from '../../core/ops'
 import { parseWorld } from '../../core/format'
 import { renderBoardCells } from '../../core/render'
 import { unicodeToBstr } from '../../core/cp437'
@@ -18,9 +21,6 @@ import { getPersistence } from '../../state/persistence/runtime'
 import { buildNewWorld } from '../../state/persistence/templates'
 import styles from './HomeScreen.module.css'
 
-function canDraw(): boolean {
-  return typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent)
-}
 
 let attract: Promise<Board | null> | null = null
 
@@ -38,6 +38,22 @@ function loadAttractBoard(): Promise<Board | null> {
   return attract
 }
 
+/**
+ * The board as ZZT's title screen shows it: GAME.PAS › GameTitleLoop sets
+ * GameStateElement := E_MONITOR, and GamePlayLoop stamps it with
+ * ElementDefs[E_MONITOR].Color ($07, character ' ') on stat 0's cell, so the
+ * player is not visible there (eng-4). Read-only boards are left as they are.
+ */
+export function asTitleScreen(board: Board): Board {
+  const p = board.stats[0]
+  if (!p || board.parseError !== undefined || p.x < 1 || p.x > BOARD_WIDTH || p.y < 1 || p.y > BOARD_HEIGHT) return board
+  try {
+    return setTileRaw(board, p.x, p.y, E.MONITOR, 0x07)
+  } catch {
+    return board
+  }
+}
+
 /** Shown until (or instead of) the demo title screen. */
 function fallbackBoard(): Board {
   return buildNewWorld({ name: 'ZZT', start: 'blank', writeNameOnTitle: true }).boards[0]
@@ -48,11 +64,11 @@ export function HeroAttract() {
 
   useEffect(() => {
     const canvas = ref.current
-    if (!canvas || !canDraw()) return
+    if (!canvas || !canUseCanvas()) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const blitter = new CellBlitter(BOARD_WIDTH, BOARD_HEIGHT)
-    let cells = renderBoardCells(fallbackBoard(), { mode: 'game' })
+    let cells = renderBoardCells(asTitleScreen(fallbackBoard()), { mode: 'game' })
     const still = prefersReducedMotion()
     const clock = sharedBlinkClock()
     const draw = (): void => {
@@ -64,7 +80,7 @@ export function HeroAttract() {
     void loadAttractBoard().then((b) => {
       if (!alive || !b) return
       try {
-        cells = renderBoardCells(b, { mode: 'game' })
+        cells = renderBoardCells(asTitleScreen(b), { mode: 'game' })
         draw()
       } catch {
         // Keep the fallback.
@@ -133,7 +149,7 @@ export function Cp437Box({ lines, cols = 64, attr = 0x1e, className }: Cp437BoxP
   const { cells, rows } = useMemo(() => boxCells(key.split('\n'), cols, attr), [key, cols, attr])
   useEffect(() => {
     const c = ref.current
-    if (!c || !canDraw()) return
+    if (!c || !canUseCanvas()) return
     const ctx = c.getContext('2d')
     if (!ctx) return
     new CellBlitter(cols, rows).draw(ctx, cells, true)

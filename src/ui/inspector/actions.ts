@@ -9,7 +9,7 @@ import type { Board, World } from '../../core/model'
 import { E, getElement } from '../../core/elements'
 import { applyFix } from '../../core/validate'
 import { statElement } from '../../core/validate/util'
-import { removeStat, updateStat } from '../../core/ops'
+import { removeStat, reorderStat, updateStat } from '../../core/ops'
 import type { StatPatch } from '../../core/ops'
 import { appStore } from '../../state/store'
 import type { RootState } from '../../state/store'
@@ -97,6 +97,35 @@ export function deleteStat(boardIndex: number, statIndex: number): boolean {
     }
   }
   return ok
+}
+
+/** True when Expert "Move up/down in stat order" can move stat `statIndex` by `dir` (never stat 0, never past the ends). */
+export function canMoveStat(board: Board | undefined, statIndex: number, dir: -1 | 1): boolean {
+  if (!board || board.parseError !== undefined) return false
+  const to = statIndex + dir
+  return statIndex >= 1 && to >= 1 && to < board.stats.length
+}
+
+/**
+ * Expert "Move up/down in stat order" (UI-SPEC §10.1 header ⋯, §10.5
+ * Alt+↑/↓): one undoable core reorderStat (links and binds follow their
+ * stats; the order sets the tick phase). The inspection follows the stat.
+ * Returns its new index, or -1 when nothing moved.
+ */
+export function moveStatInOrder(boardIndex: number, statIndex: number, dir: -1 | 1): number {
+  const board = get().doc.world.boards[boardIndex]
+  if (!canMoveStat(board, statIndex, dir)) return -1
+  let indexMap: readonly number[] = []
+  const ok = applyBoard(`Move stat #${statIndex} ${dir < 0 ? 'up' : 'down'}`, boardIndex, (b) => {
+    const r = reorderStat(b, statIndex, statIndex + dir)
+    indexMap = r.report.indexMap
+    return r.board
+  })
+  if (!ok) return -1
+  const at = indexMap[statIndex] ?? statIndex + dir
+  const s = get().doc.world.boards[boardIndex]?.stats[at]
+  if (s) get().editor.inspect({ boardIndex, x: s.x, y: s.y, statIndex: at })
+  return at
 }
 
 /** Apply one fix of a shown problem (feed fixes go through the validation slice, core ones through core applyFix). */

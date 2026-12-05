@@ -20,6 +20,7 @@ import {
   effectivePlaytestOptions,
   hasOverrides,
   installPlaytestDriver,
+  isDirectionKey,
 } from '../../state/slices/playtest'
 import type { PlaytestDriver, PreflightDialogProps } from '../../state/slices/playtest'
 import type { AppStore } from '../../state/store'
@@ -343,11 +344,45 @@ describe('session events', () => {
     expect(store.getState().playtest.gameKeyPressed).toBe(false)
     store.getState().playtest.engineReady(id, { canInjectKeys: true, canReadScreen: true })
     store.getState().playtest.engineStarted(id, true)
+    // ZZT starts paused and only a direction unpauses it: other keys leave "Type it" disabled (bb-4).
+    store.getState().playtest.markGameKey(id, 't')
+    store.getState().playtest.markGameKey(id, 'Enter')
+    expect(store.getState().playtest.gameKeyPressed).toBe(false)
     store.getState().playtest.markGameKey(id, 'ArrowUp')
     expect(store.getState().playtest.gameKeyPressed).toBe(true)
     store.getState().playtest.restart()
     expect(store.getState().playtest.focusLost).toBe(false)
     expect(store.getState().playtest.gameKeyPressed).toBe(false)
+  })
+
+  it('the screen-read paused state (zgc:paused) follows re-pauses that key events miss (bb-4)', () => {
+    const store = threeBoards()
+    store.getState().playtest.start('board')
+    const id = store.getState().playtest.run!.id
+    store.getState().playtest.engineReady(id, { canInjectKeys: true, canReadScreen: true })
+    store.getState().playtest.engineStarted(id, true)
+    expect(store.getState().playtest.gamePaused).toBeNull()
+    store.getState().playtest.setGamePaused(id, true)
+    expect(store.getState().playtest.gamePaused).toBe(true)
+    // Unpausing (a direction, typed or injected) also counts as the first game key.
+    store.getState().playtest.setGamePaused(id, false)
+    expect(store.getState().playtest.gamePaused).toBe(false)
+    expect(store.getState().playtest.gameKeyPressed).toBe(true)
+    // P during play, a passage or a zap pause again.
+    store.getState().playtest.setGamePaused(id, true)
+    expect(store.getState().playtest.gamePaused).toBe(true)
+    // Other runs' events are ignored; a restart forgets the state.
+    store.getState().playtest.setGamePaused(id + 1000, false)
+    expect(store.getState().playtest.gamePaused).toBe(true)
+    store.getState().playtest.restart()
+    expect(store.getState().playtest.gamePaused).toBeNull()
+  })
+})
+
+describe('isDirectionKey', () => {
+  it('matches the keys ZZT reads as a direction (INPUT.PAS: arrows and 8 4 6 2)', () => {
+    for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '8', '4', '6', '2']) expect(isDirectionKey(k)).toBe(true)
+    for (const k of ['t', 'T', 'p', ' ', 'Enter', '5', undefined]) expect(isDirectionKey(k)).toBe(false)
   })
 })
 

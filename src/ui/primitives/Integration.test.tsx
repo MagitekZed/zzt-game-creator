@@ -5,7 +5,7 @@
  * aria-keyshortcuts spelling, and meter semantics.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useRef, useState } from 'react'
+import { StrictMode, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { describeTarget, resolveScope } from '../input/scope'
 import { Dialog } from './Dialog'
@@ -194,5 +194,66 @@ describe('Drawer root attributes', () => {
     const region = screen.getByRole('region', { name: 'Problems' })
     expect(region.getAttribute('data-region')).toBe('bottomDrawer')
     expect(region.getAttribute('data-scope')).toBe('list')
+  })
+})
+
+describe('menus opened inside a popover (review ba-1)', () => {
+  it("a MenuButton in a Popover opens its menu; the popover does not take the focus move as 'focus-out'", () => {
+    const onClose = vi.fn()
+    const onSelect = vi.fn()
+    function Find() {
+      const anchor = useRef<HTMLButtonElement | null>(null)
+      return (
+        <>
+          <button ref={anchor} type="button">
+            Find
+          </button>
+          <Popover open anchor={anchor} onClose={onClose} title="Find on board">
+            <MenuButton label="Any element" items={[{ id: 'lion', label: 'Lion' }]} onSelect={onSelect} />
+          </Popover>
+        </>
+      )
+    }
+    render(<Find />)
+    const trigger = screen.getByRole('button', { name: 'Any element' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const item = screen.getByRole('menuitem', { name: 'Lion' })
+    expect(document.activeElement).toBe(item)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(item)
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Find on board' })).toBeTruthy()
+  })
+})
+
+describe('focus management under StrictMode (review bb-5)', () => {
+  it("a popover opened from the keyboard stays open through StrictMode's effect re-run, and returns focus when it unmounts", async () => {
+    const onClose = vi.fn()
+    render(
+      <>
+        <button type="button">Board</button>
+        <button type="button" data-testid="play">
+          Play
+        </button>
+      </>,
+    )
+    const board = screen.getByRole('button', { name: 'Board' })
+    board.focus()
+    const anchor = screen.getByTestId('play')
+    const sheet = render(
+      <StrictMode>
+        <Popover open anchor={anchor} onClose={onClose} title="ZZT may crash during this test">
+          <button type="button">Fix first</button>
+        </Popover>
+      </StrictMode>,
+    )
+    await Promise.resolve()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fix first' }))
+    sheet.unmount()
+    await Promise.resolve()
+    expect(document.activeElement).toBe(board)
   })
 })

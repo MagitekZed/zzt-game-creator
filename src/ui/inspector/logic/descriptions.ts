@@ -3,12 +3,13 @@
  * tiles, header tooltips). Accurate to ZZT 3.2's behaviour; never "fixed".
  */
 
-import { E, getElement, isDefinedElement, isTextElement } from '../../../core/elements'
+import { E, E_UNDEFINED_46, getElement, isDefinedElement, isTextElement } from '../../../core/elements'
 
 const DESCRIPTIONS: Readonly<Record<number, string>> = {
   [E.EMPTY]: 'Floor. Its colour is hidden in play (the editor can show it with Coloured empties).',
   [E.BOARD_EDGE]: 'The invisible edge around every board. Walking into it uses the board exits.',
-  [E.MESSAGE_TIMER]: 'Engine-only: times the message at the bottom of the screen.',
+  [E.MESSAGE_TIMER]:
+    "Engine-only: ZZT's own timer at (0,0) shows the message at the bottom of the screen. In the playfield it is an inert invisible wall.",
   [E.MONITOR]: 'Engine-only: reads the title-screen keys. Never place it on a playable board.',
   [E.PLAYER]: 'The player. Only stat 0 is the real player; extra Player tiles are clones, a trick with side effects.',
   [E.AMMO]: 'Gives 5 ammo when picked up.',
@@ -56,6 +57,8 @@ const DESCRIPTIONS: Readonly<Record<number, string>> = {
 
 export function elementDescription(element: number): string {
   if (isTextElement(element)) return 'Text: one CP437 character on a fixed background colour. Bullets and the player stop at it.'
+  // Element 46 keeps InitElementDefs' defaults (blank glyph, not walkable, default tick/touch/draw): safe, just nameless.
+  if (element === E_UNDEFINED_46) return 'An invisible solid tile with no name (element 46): ZZT draws a blank in its colour, nothing passes it, and ZZT-OOP cannot refer to it.'
   if (!isDefinedElement(element)) return `Element ${element} is not part of ZZT 3.2; ZZT may crash when it is drawn or touched.`
   return DESCRIPTIONS[element] ?? getElement(element).displayName
 }

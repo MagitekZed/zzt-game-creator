@@ -18,5 +18,6 @@ export {
 export type { BlitCellsOptions, BlitContext, BlitOptions, CellBlitterOptions, DirtyRect } from './canvas'
 export { BLINK_CYCLE_MS, BLINK_CYCLE_SECONDS, BlinkClock, sharedBlinkClock } from './blink'
 export type { BlinkClockOptions, BlinkListener } from './blink'
+export { canUseCanvas } from './support'
 export { dominantColorIndex, glyphCoverage, renderBoardThumbnail, thumbnailFromCells } from './thumbnail'
 export type { ThumbnailImage, ThumbnailOptions } from './thumbnail'

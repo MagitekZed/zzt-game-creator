@@ -10,12 +10,60 @@
 import type { Command, CommandContext, CommandRegistry } from '../../state/commands'
 import { keys } from '../../state/keymaps'
 import { programRefAt } from '../../state/slices/code'
+import { boardPrograms } from '../../core/oop/context'
 import { focusBoard } from '../input/focus'
 import { getActiveCodeEditor } from './editorBridge'
 import type { CodeEditorApi } from './editorBridge'
 
 function editorReady(ctx: CommandContext): boolean {
   return ctx.get().code.panelOpen && getActiveCodeEditor() !== null
+}
+
+/** `{ boardIndex, statIndex, name? }` args (board context menu, Inspector): the object to find references to. */
+export interface StatRefArgs {
+  readonly boardIndex: number
+  readonly statIndex: number
+  /** Display name from the caller; the stat's own @name (engine word) wins. */
+  readonly name?: string
+}
+
+/** Reads StatRefArgs from a command context; null when the args aren't a stat on an existing board. */
+export function statRefArgs(ctx: CommandContext): StatRefArgs | null {
+  const a = ctx.args
+  if (!a || typeof a !== 'object') return null
+  const { boardIndex, statIndex, name } = a as Record<string, unknown>
+  if (typeof boardIndex !== 'number' || typeof statIndex !== 'number' || !Number.isInteger(boardIndex) || !Number.isInteger(statIndex)) return null
+  const board = ctx.get().doc.world.boards[boardIndex]
+  if (!board || statIndex < 1 || !board.stats[statIndex]) return null
+  return { boardIndex, statIndex, ...(typeof name === 'string' ? { name } : {}) }
+}
+
+/**
+ * The @name ZZT looks the stat up by (OopIterateStat: the word after '@' at
+ * byte 0 of its effective code, upper-case); null when the object has none.
+ * The caller's name is used only when the board's stats can't be analysed.
+ */
+export function statRefName(ctx: CommandContext, a: StatRefArgs): string | null {
+  const board = ctx.get().doc.world.boards[a.boardIndex]
+  if (!board) return null
+  if (board.parseError === undefined) return boardPrograms(board)[a.statIndex]?.name || null
+  const fallback = a.name?.trim().split(/\s+/)[0] ?? ''
+  return fallback ? fallback.toUpperCase() : null
+}
+
+/**
+ * "Find references to @name" for an object outside the editor (UI-SPEC §4.7,
+ * §10.1): shows its @name in BottomDrawer › References. No editor needed.
+ */
+function findStatReferences(ctx: CommandContext, a: StatRefArgs): boolean {
+  const s = ctx.get()
+  const word = statRefName(ctx, a)
+  if (!word) {
+    s.view.showHud({ text: 'This object has no @name, so nothing can send to it by name', kind: 'info' })
+    return false
+  }
+  s.code.showReferences({ kind: 'name', word, boardIndex: a.boardIndex, scope: 'board' }, null)
+  return true
 }
 
 /** A Code-scope command acting on the mounted editor. */
@@ -87,7 +135,17 @@ export function codeCommands(): Command[] {
     codeCommand('code.textPreview', 'Text window preview', 'Alt+V', (_a, ctx) => ctx.get().code.toggle('previewOpen'), {
       checked: (ctx) => ctx.get().code.previewOpen,
     }),
-    codeCommand('code.findReferences', 'Find all references', 'Shift+F12', (a) => a.findReferences()),
+    // With { boardIndex, statIndex[, name] } args (board context menu, Inspector) it works in every scope, editor or not.
+    codeCommand('code.findReferences', 'Find all references', 'Shift+F12', (a) => a.findReferences(), {
+      enabled: (ctx) => (ctx.args !== undefined && statRefArgs(ctx) !== null) || editorReady(ctx),
+      run: (ctx) => {
+        const target = statRefArgs(ctx)
+        if (target) return findStatReferences(ctx, target)
+        const api = getActiveCodeEditor()
+        if (!api || !ctx.get().code.panelOpen) return false
+        return api.findReferences()
+      },
+    }),
     codeCommand('code.rename', 'Rename label or @name', 'F2', (a) => a.rename()),
     codeCommand('code.labelPick', 'Go to label…', 'Alt+L', (a) => a.labelPick()),
     codeCommand('code.insertChar', 'Insert a CP437 character…', 'Alt+A', (a) => a.insertChar(), { keywords: ['symbol', 'glyph', 'cp437', 'character'] }),

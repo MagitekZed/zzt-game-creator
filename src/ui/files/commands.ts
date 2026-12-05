@@ -15,6 +15,16 @@ function onEditor(ctx: CommandContext): boolean {
   return ctx.get().view.screen === 'editor'
 }
 
+/**
+ * Writing commands need the tab lock: a read-only tab (the world is edited in
+ * another tab) must not overwrite the file with its stale copy (§15.3).
+ * file.save stays enabled so Ctrl+S explains why (the slice refuses with a
+ * toast offering "Edit here instead").
+ */
+function canWrite(ctx: CommandContext): boolean {
+  return onEditor(ctx) && ctx.get().files.lock === 'owner'
+}
+
 function hasStoredWorld(ctx: CommandContext): boolean {
   return onEditor(ctx) && ctx.get().files.currentKey !== null
 }
@@ -88,7 +98,7 @@ export function fileCommands(): Command[] {
       keys: { modern: keys('Ctrl+Shift+S') },
       keywords: ['save as', 'rename', 'download'],
       description: 'Save under another name or location.',
-      enabled: onEditor,
+      enabled: canWrite,
       run: (ctx) => ctx.get().files.saveAs(),
     },
     {
@@ -99,7 +109,7 @@ export function fileCommands(): Command[] {
       keys: {},
       keywords: ['canonical', 'tidy', 'normalise'],
       description: 'Write a separate canonical .ZZT with every tidy-up applied.',
-      enabled: onEditor,
+      enabled: canWrite,
       run: (ctx) => ctx.get().files.exportClean(),
     },
     saveMode('preserve', 'Save mode: Preserve', 'Untouched bytes stay identical to the file you opened.'),

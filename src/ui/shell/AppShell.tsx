@@ -8,13 +8,16 @@
  *   StatusBar 28 ──────────────────────────────────────────────────────
  *
  * Plus the floating layers: command palette, which-key, dialogs, toasts,
- * HUD lifetime, screen-reader announcer, WP8's open/drop controllers, WP11's
- * tutorial layers and the playtest overlay (while playtest.status ≠ idle).
- * Home (view.screen === 'home') replaces the editor body.
+ * HUD lifetime, screen-reader announcer, WP5's passage destination popover,
+ * WP8's open/drop controllers, WP11's tutorial layers and the playtest
+ * overlay (while playtest.status ≠ idle). Home (view.screen === 'home')
+ * replaces the editor body; the Help drawer overlays either.
  *
- * Breakpoints (§2.2), Focus mode (Ctrl+\, §2.3), the Code panel squeeze and
- * dock resize handles (sizes persist in prefs.layout) live here; the maths
- * is in layout.ts.
+ * Breakpoints (§2.2), Focus mode (Ctrl+\, §2.3; focusExit.ts ends it when a
+ * hidden panel is asked for), the Code panel squeeze and dock resize handles
+ * (sizes persist in prefs.layout) live here; the maths is in layout.ts.
+ * Every region and floating group sits in a RegionBoundary, inside one
+ * last-resort boundary for the whole editor.
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -24,19 +27,26 @@ import { DEFAULT_LAYOUT } from '../../state/slices/view'
 import { toToastItem, Toasts, ResizeHandle, Drawer, IconButton } from '../primitives'
 import { regionProps } from '../input/focus'
 import { BoardViewport } from '../board'
-import { WorldMap } from '../boards'
-import { CodePanel } from '../code'
+// Heavy panels are separate chunks (q-2): leaf modules only, never the package barrels.
+import { LazyWorldMap } from '../boards/map/LazyWorldMap'
+import { LazyCodePanel, preloadCodePanel } from '../code/LazyCodePanel'
 import { DropOverlay, HomeScreen, OpenController } from '../files'
-import { Celebration, CoachCard, HelpDrawer, SpotlightRing, TutorialEngine } from '../help'
-import { RightDock } from '../inspector'
+import { LazyHelpDrawer } from '../help/LazyHelpDrawer'
+import { Celebration } from '../help/onboarding/Celebration'
+import { CoachCard } from '../help/onboarding/CoachCard'
+import { SpotlightRing } from '../help/onboarding/SpotlightRing'
+import { TutorialEngine } from '../help/onboarding/TutorialEngine'
+import { PassageDestinationPopover, RightDock } from '../inspector'
 import { LeftDock } from '../palette'
-import { PlaytestController, PlaytestOverlay } from '../playtest'
+import { PlaytestController } from '../playtest/PlaytestController'
+import { LazyPlaytestOverlay } from '../playtest/LazyPlaytestOverlay'
 import { PreflightSheet } from '../validation'
 import { Announcer } from './Announcer'
 import { BottomDrawer } from './BottomDrawer'
-import { CenterHeader } from './CenterHeader'
+import { CenterHeader, ToolOptionsBar } from './CenterHeader'
 import { CommandPalette } from './CommandPalette'
 import { DialogHost } from './DialogHost'
+import { installFocusModeExit } from './focusExit'
 import { useWindowSize, usePresence } from './hooks'
 import { CloseIcon, PanelRightIcon } from './icons'
 import { computeShellLayout, LIMITS } from './layout'
@@ -111,7 +121,20 @@ function Flyout({ side, width, children }: { side: 'left' | 'right'; width: numb
   )
 }
 
+/**
+ * The editor, inside a last-resort boundary: a render error that escapes
+ * every region boundary shows the retry panel instead of blanking the page
+ * (React unmounts the whole root on an uncaught error).
+ */
 export function AppShell() {
+  return (
+    <RegionBoundary name="The editor">
+      <ShellContent />
+    </RegionBoundary>
+  )
+}
+
+function ShellContent() {
   const { width, height } = useWindowSize()
   const screen = useStore((s) => s.view.screen)
   const layout = useStore((s) => s.view.layout)
@@ -145,6 +168,16 @@ export function AppShell() {
     if (!shell.flyouts && !shell.squeezed && flyout !== null) shellStore.getState().setFlyout(null)
   }, [shell.flyouts, shell.squeezed, flyout])
 
+  // Code panel, inspector tabs and prompts asked for while in Focus mode show their panel (§2.3).
+  useEffect(() => installFocusModeExit(appStore), [])
+
+  // Warm the Code panel chunk once the editor is up and the browser is idle, so Ctrl+E opens without a wait (q-2).
+  useEffect(() => {
+    if (screen !== 'editor' || typeof window === 'undefined' || typeof window.requestIdleCallback !== 'function') return
+    const id = window.requestIdleCallback(() => void preloadCodePanel().catch(() => undefined), { timeout: 5000 })
+    return () => window.cancelIdleCallback(id)
+  }, [screen])
+
   const setLayout = (patch: Parameters<ReturnType<typeof appStore.getState>['view']['setLayout']>[0]) => appStore.getState().view.setLayout(patch)
   const rightShown = shell.right === 'dock' || shell.right === 'code' || shell.right === 'collapsed'
   const rail = useLeaving(shell.showRail)
@@ -156,28 +189,45 @@ export function AppShell() {
   const rightKind = rightShown ? shell.right : lastRight.current.kind
   const cls = (base: string, phase: 'shown' | 'leaving' | 'gone', leaving: string): string => (phase === 'leaving' ? `${base} ${leaving}` : base)
   const merged = editing && shell.short
+  // §2.2: on short windows the CenterHeader joins the TopBar; there is room for the
+  // tool options there only at XL, so below XL they keep a slim row of their own.
+  const mergedOptions = shell.bp === 'xl'
+
+  const help = layout.helpOpen && (
+    <aside className={styles.help} aria-label="Help" {...regionProps('help')}>
+      <RegionBoundary name="Help">
+        <LazyHelpDrawer />
+      </RegionBoundary>
+    </aside>
+  )
 
   return (
     <div className={styles.shell} data-testid="AppShell" data-bp={shell.bp} data-focus={layout.focusMode || undefined} data-returning={returning || undefined}>
       {!playing && (
         <header className={styles.top} {...regionProps('topBar')}>
           <RegionBoundary name="The top bar" compact>
-            <TopBar bp={shell.bp} width={width} merged={merged ? <CenterHeader merged toolOptions={shell.bp === 'xl'} /> : undefined} />
+            <TopBar bp={shell.bp} width={width} merged={merged ? <CenterHeader merged toolOptions={mergedOptions} /> : undefined} />
           </RegionBoundary>
         </header>
       )}
       {shell.flyouts && !bannerDismissed && <NarrowBanner />}
       {!editing ? (
-        <main className={styles.home}>
-          <RegionBoundary name="The home screen">
-            <HomeScreen />
-          </RegionBoundary>
-        </main>
+        // Home: the Help drawer works here too (Licences link, Help button and menu).
+        <div className={styles.homeBody}>
+          <main className={styles.home}>
+            <RegionBoundary name="The home screen">
+              <HomeScreen />
+            </RegionBoundary>
+          </main>
+          {help}
+        </div>
       ) : (
         <div className={styles.body} style={{ gridTemplateColumns: shell.columns }}>
           {rail !== 'gone' && (
             <nav className={cls(styles.rail, rail, styles.leavingLeft)} aria-label="Tool rail" {...regionProps('toolRail')}>
-              <ToolRail showBrushChip={shell.squeezed || layout.leftCollapsed || shell.flyouts} flyouts={shell.flyouts} />
+              <RegionBoundary name="The tool rail" compact>
+                <ToolRail showBrushChip={shell.squeezed || layout.leftCollapsed || shell.flyouts} flyouts={shell.flyouts} />
+              </RegionBoundary>
             </nav>
           )}
           {left !== 'gone' && (
@@ -200,20 +250,35 @@ export function AppShell() {
                 </RegionBoundary>
               </div>
             )}
+            {shell.short && !mergedOptions && (
+              <div className={styles.optionsRow} data-testid="ToolOptionsRow" {...regionProps('centerHeader')}>
+                <RegionBoundary name="The tool options" compact>
+                  <ToolOptionsBar />
+                </RegionBoundary>
+              </div>
+            )}
             <div className={styles.well} {...(codeOpen && codeMaximized ? regionProps('code') : regionProps('board'))}>
               <RegionBoundary name={codeOpen && codeMaximized ? 'The code panel' : centerMode === 'map' ? 'The world map' : 'The board'}>
-                {codeOpen && codeMaximized ? <CodePanel /> : centerMode === 'map' ? <WorldMap /> : <BoardViewport />}
+                {codeOpen && codeMaximized ? <LazyCodePanel /> : centerMode === 'map' ? <LazyWorldMap /> : <BoardViewport />}
               </RegionBoundary>
-              <WhichKey />
-              <BottomDrawer />
+              <RegionBoundary name="The key hints" compact>
+                <WhichKey />
+              </RegionBoundary>
+              <RegionBoundary name="The bottom drawer">
+                <BottomDrawer />
+              </RegionBoundary>
               {leftFlyout && (
                 <Flyout side="left" width={shell.leftWidth}>
-                  <LeftDock />
+                  <RegionBoundary name="The left dock">
+                    <LeftDock />
+                  </RegionBoundary>
                 </Flyout>
               )}
               {rightFlyout && (
                 <Flyout side="right" width={codeOpen ? Math.min(shell.codeWidth, Math.max(320, width - 96)) : shell.rightWidth}>
-                  <RightDock />
+                  <RegionBoundary name={codeOpen ? 'The code panel' : 'The inspector'}>
+                    <RightDock />
+                  </RegionBoundary>
                 </Flyout>
               )}
             </div>
@@ -270,13 +335,7 @@ export function AppShell() {
               </button>
             </aside>
           )}
-          {layout.helpOpen && (
-            <aside className={styles.help} aria-label="Help" {...regionProps('help')}>
-              <RegionBoundary name="Help">
-                <HelpDrawer />
-              </RegionBoundary>
-            </aside>
-          )}
+          {help}
         </div>
       )}
       <footer className={styles.status} {...regionProps('statusBar')}>
@@ -285,24 +344,45 @@ export function AppShell() {
         </RegionBoundary>
       </footer>
 
-      <CommandPalette />
-      <DialogHost />
-      <ToastHost />
-      <HudController />
-      <Announcer />
+      {/* Floating layers, each group in its own boundary so one failing overlay keeps the rest. */}
+      <RegionBoundary name="The command palette" compact>
+        <CommandPalette />
+      </RegionBoundary>
+      <RegionBoundary name="The dialogs" compact>
+        <DialogHost />
+      </RegionBoundary>
+      <RegionBoundary name="Notifications" compact>
+        <ToastHost />
+        <HudController />
+        <Announcer />
+      </RegionBoundary>
+      {/* WP5's "Where does this passage lead?" popover, in every layout (Focus mode, flyouts, code maximised); a singleton. */}
+      {editing && (
+        <RegionBoundary name="The passage popover" compact>
+          <PassageDestinationPopover />
+        </RegionBoundary>
+      )}
       {/* WP9's playtest pre-flight sheet, anchored under the Play button ([data-play-button]). */}
-      {editing && !playing && <PreflightSheet />}
-      <OpenController />
-      <DropOverlay />
-      <TutorialEngine />
-      <CoachCard />
-      <SpotlightRing />
-      <Celebration />
+      {editing && !playing && (
+        <RegionBoundary name="The playtest check" compact>
+          <PreflightSheet />
+        </RegionBoundary>
+      )}
+      <RegionBoundary name="Opening files" compact>
+        <OpenController />
+        <DropOverlay />
+      </RegionBoundary>
+      <RegionBoundary name="The tutorial" compact>
+        <TutorialEngine />
+        <CoachCard />
+        <SpotlightRing />
+        <Celebration />
+      </RegionBoundary>
       {playing && (
         <div className={styles.playtest}>
           <RegionBoundary name="Playtest">
             <PlaytestController />
-            <PlaytestOverlay />
+            <LazyPlaytestOverlay />
           </RegionBoundary>
         </div>
       )}

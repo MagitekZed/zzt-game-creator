@@ -2,7 +2,8 @@
  * Playtest pre-flight (UI-SPEC §17.1): a 480 w sheet under the Play button
  * when the world has Blockers — "ZZT may crash during this test: Board 3 is
  * over 20,000 bytes." [Fix first] (default) [Play anyway]. Warnings never
- * interrupt. Playtest is a soft gate: the emulator is sandboxed and the test
+ * interrupt. Blockers the test can't run with at all (W-BC-1; W-HDR-2 for the
+ * world) get "ZZT can't start this test", what ZZT would do, and only [Fix first]. Playtest is a soft gate: the emulator is sandboxed and the test
  * runs on a copy.
  *
  * Two ways to use it:
@@ -34,15 +35,36 @@ export interface PreflightSheetProps {
   readonly open?: boolean
   readonly blockers?: readonly UiDiagnostic[]
   readonly kind?: PreflightKind
+  /** False hides "Play anyway" (ZZT can't start this test with these blockers). Default true. */
+  readonly canPlayAnyway?: boolean
   readonly onPlayAnyway?: () => void
   readonly onClose?: () => void
 }
 
-const KIND_LABEL: Readonly<Record<PreflightKind, string>> = {
-  board: 'this board',
-  world: 'the world',
-  cursor: 'from the cursor',
-  with: 'with your settings',
+const TEST_LABEL: Readonly<Record<PreflightKind, string>> = {
+  board: 'The test of this board',
+  world: 'The test of the world',
+  cursor: 'The test from the cursor',
+  with: 'The test with your settings',
+}
+
+/**
+ * Why a test can't start, as the engine has it (rg-6). ZZT itself loads such a
+ * world: WorldLoad (GAME.PAS) checks neither the board count nor the start
+ * board. It is the editor that won't build the test copy, because of what ZZT
+ * would then do.
+ */
+const CANT_START: Readonly<Record<string, string>> = {
+  'W-HDR-2': "ZZT would open a starting board that doesn't exist and run garbage or crash",
+  'W-BC-1': 'ZZT loads boards without checking the count, so the boards past its limit would overwrite its memory',
+}
+
+/** The sheet's note when "Play anyway" can't start the test. */
+export function cantStartNote(blockers: readonly UiDiagnostic[], kind: PreflightKind): string {
+  const one = blockers.length === 1
+  const reason = blockers.find((d) => CANT_START[d.rule] !== undefined)
+  const why = reason ? `: ${CANT_START[reason.rule]}` : ''
+  return `${TEST_LABEL[kind]} can't run with ${one ? 'this problem' : 'these problems'}${why}. Fix ${one ? 'it' : 'them'} first.`
 }
 
 function defaultAnchor(): AnchorProp {
@@ -69,6 +91,7 @@ export function PreflightSheet(props: PreflightSheetProps) {
   const open = controlled ? props.open === true : request !== null
   const blockers = (controlled ? props.blockers : request?.blockers) ?? []
   const kind = (controlled ? props.kind : request?.kind) ?? 'board'
+  const canPlayAnyway = (controlled ? props.canPlayAnyway : request?.canPlayAnyway) ?? true
 
   const close = (): void => {
     if (controlled) props.onClose?.()
@@ -99,7 +122,7 @@ export function PreflightSheet(props: PreflightSheetProps) {
       anchor={props.anchor ?? defaultAnchor()}
       placement="bottom-end"
       width={480}
-      title="ZZT may crash during this test"
+      title={canPlayAnyway ? 'ZZT may crash during this test' : "ZZT can't start this test"}
       initialFocus={fixRef}
       className={styles.sheet}
     >
@@ -121,12 +144,16 @@ export function PreflightSheet(props: PreflightSheetProps) {
         </ul>
       )}
       <p className={styles.note}>
-        Only saving the .ZZT file is blocked. The test of {KIND_LABEL[kind]} runs on a copy; your world isn't changed.
+        {canPlayAnyway
+          ? `Only saving the .ZZT file is blocked. ${TEST_LABEL[kind]} runs on a copy; your world isn't changed.`
+          : cantStartNote(blockers, kind)}
       </p>
       <div className={styles.footer}>
-        <Button icon={<PlayIcon aria-hidden />} onClick={playAnyway}>
-          Play anyway
-        </Button>
+        {canPlayAnyway && (
+          <Button icon={<PlayIcon aria-hidden />} onClick={playAnyway}>
+            Play anyway
+          </Button>
+        )}
         <Button ref={fixRef} variant="primary" onClick={fixFirst}>
           Fix first
         </Button>

@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import { KEY_NAMES, MAX_FLAG } from '../../core/model'
 import { estimateMemory, MEMORY_PROFILES } from '../../core/validate'
 import { commandRegistry } from '../../state/commands'
@@ -67,6 +67,22 @@ function isSection(v: unknown): v is WorldSettingsSection {
   return v === 'general' || v === 'inventory' || v === 'flags' || v === 'advanced'
 }
 
+/** A field to focus on open (`dialog.props.focus`, from Find in world / Locate / fixes). */
+export type WorldSettingsFocus = 'name' | 'startBoard' | 'inventory' | 'flags' | 'general'
+
+/**
+ * The section to open: `props.section` when given, else the one `props.focus`
+ * names (flags → Flags, inventory → Starting inventory, name / startBoard /
+ * general → General).
+ */
+export function sectionFor(props: Readonly<Record<string, unknown>> | undefined): WorldSettingsSection {
+  if (isSection(props?.section)) return props.section
+  const focus = props?.focus
+  if (focus === 'flags') return 'flags'
+  if (focus === 'inventory') return 'inventory'
+  return 'general'
+}
+
 export function WorldSettingsDialog({ dialog, onClose }: WorldSettingsDialogProps) {
   const world = useStore((s) => s.doc.world)
   const expert = useStore(selectIsExpert)
@@ -75,11 +91,24 @@ export function WorldSettingsDialog({ dialog, onClose }: WorldSettingsDialogProp
   const initial = useMemo(() => draftFromWorld(getState().doc.world), [])
   const [draft, setDraft] = useState<WorldDraft>(initial)
   const [mode, setMode] = useState(saveMode)
-  const requested = dialog.props?.section
   const [section, setSection] = useState<WorldSettingsSection>(() => {
-    const s = isSection(requested) ? requested : 'general'
+    const s = sectionFor(dialog.props)
     return s === 'advanced' && getState().prefs.experience !== 'expert' ? 'general' : s
   })
+  // props.focus 'name' / 'startBoard': that field gets the initial focus (else the Dialog's default).
+  const focusField = dialog.props?.focus
+  const nameRef = useRef<HTMLInputElement | null>(null)
+  const startRef = useRef<HTMLDivElement | null>(null)
+  const initialFocus = useMemo<RefObject<HTMLElement | null>>(
+    () => ({
+      get current(): HTMLElement | null {
+        if (focusField === 'name') return nameRef.current
+        if (focusField === 'startBoard') return startRef.current?.querySelector<HTMLElement>('button') ?? null
+        return null
+      },
+    }),
+    [focusField],
+  )
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const navId = useId()
@@ -135,6 +164,7 @@ export function WorldSettingsDialog({ dialog, onClose }: WorldSettingsDialogProp
         height={560}
         padded={false}
         onClose={requestClose}
+        initialFocus={initialFocus}
         bodyClassName={styles.body}
         footerStart={saveError ? <span className={styles.footerError} role="alert">{saveError}</span> : undefined}
         footer={
@@ -184,6 +214,8 @@ export function WorldSettingsDialog({ dialog, onClose }: WorldSettingsDialogProp
                 showSaveMode={showSaveMode}
                 mode={mode}
                 onMode={setMode}
+                nameRef={nameRef}
+                startRef={startRef}
               />
             )}
             {section === 'inventory' && <InventorySection draft={draft} patch={patch} warnings={check.inventoryWarnings} />}
@@ -262,6 +294,8 @@ function GeneralSection({
   showSaveMode,
   mode,
   onMode,
+  nameRef,
+  startRef,
 }: SectionProps & {
   nameError?: string
   nameWarning?: string
@@ -270,6 +304,8 @@ function GeneralSection({
   showSaveMode: boolean
   mode: 'preserve' | 'clean'
   onMode: (m: 'preserve' | 'clean') => void
+  nameRef?: RefObject<HTMLInputElement | null>
+  startRef?: RefObject<HTMLDivElement | null>
 }) {
   const [flash, setFlash] = useFlash()
   const startId = useId()
@@ -279,12 +315,13 @@ function GeneralSection({
         size="lg"
         mono
         className={styles.nameInput}
+        ref={nameRef}
         label="World name / file name"
         value={draft.name}
         placeholder="e.g. CASTLE"
         autoComplete="off"
         spellCheck={false}
-        maxLength={8}
+        // No DOM maxLength: it would cut pasted text before the filter drops spaces and punctuation (the filter keeps 8).
         onChange={(e) => {
           const r = filterWorldName(e.target.value)
           if (r.rejected) setFlash(/^[A-Z0-9-]*$/.test(e.target.value.toUpperCase()) ? 'At most 8 characters' : 'Letters, digits and – only')
@@ -303,7 +340,7 @@ function GeneralSection({
         ZZT can't find it, or plays an older file with that name.
       </p>
 
-      <div className={styles.field}>
+      <div className={styles.field} ref={startRef}>
         <span className={styles.label} id={startId}>
           Starting board
         </span>
@@ -431,7 +468,7 @@ function FlagsSection({
               placeholder="—"
               autoComplete="off"
               spellCheck={false}
-              maxLength={20}
+              // No DOM maxLength: it would count characters the filter strips (spaces, '!'); filterFlag keeps 20 and flashes.
               onChange={(e) => {
                 const r = filterFlag(e.target.value)
                 if (r.rejected) {

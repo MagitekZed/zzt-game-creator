@@ -9,7 +9,10 @@
  *   (Inspector, code editor, brush).
  * - Drag-and-drop: palette rows carry `ELEMENT_DRAG_TYPE`
  *   ('application/x-zgc-element', value = element ID); the canvas drop target
- *   reads it with `readElementDrag` and places with `dropElementAt`.
+ *   reads it with `readElementDrag` and places with `dropElementAt` (Unsafe
+ *   refusal outside Expert, Player row moves the player).
+ * - Placement (`placeBrushAt`, `movePlayerAt`, `dropElementAt`) goes through
+ *   WP3's `placeSingle(get, at, 'palette')`: one rule set with the F-menus.
  */
 
 export { LeftDock, MiniToolbelt, setLeftDockCollapsed } from './LeftDock'
@@ -24,6 +27,7 @@ export {
   cancelMovePlayer,
   dropElementAt,
   isMovePlayerArmed,
+  movePlayerAt,
   placeBrushAt,
   readElementDrag,
 } from './placement'

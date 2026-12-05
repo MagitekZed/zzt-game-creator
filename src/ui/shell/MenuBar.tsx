@@ -14,7 +14,7 @@ import { useRegistryVersion, useRunCommand } from '../input/useCommand'
 import { Menu, MenuButton } from '../primitives'
 import type { MenuEntry } from '../primitives'
 import { MenuIcon } from './icons'
-import { MENUS, buildMenu, buildMenus } from './menus'
+import { MENUS, buildMenu, buildMenus, menusOnScreen } from './menus'
 import type { BuildMenuEnv } from './menus'
 import styles from './MenuBar.module.css'
 
@@ -24,16 +24,20 @@ function useMenuEnv(): (state: ReturnType<typeof appStore.getState>) => BuildMen
   return (state) => ({ registry, state, preset: state.prefs.keymap, run: (id, args) => run(id, args, 'menu') })
 }
 
-/** Which top-level menus have at least one registered command (registration changes rarely). */
+/**
+ * Which top-level menus have at least one registered command (registration
+ * changes rarely); on Home only File and Help (§15.1: no world is open).
+ */
 function useVisibleMenus(): readonly (typeof MENUS)[number][] {
   const registry = useCommandRegistry()
   const version = useRegistryVersion()
+  const screen = useStore((s) => s.view.screen)
   return useMemo(() => {
     const hasAny = (nodes: (typeof MENUS)[number]['items']): boolean =>
       nodes.some((n) => ('cmd' in n ? registry.has(n.cmd) : 'submenu' in n ? hasAny(n.items) : 'dynamic' in n ? n.dynamic === 'overlays' || registry.has('file.openRecent') : false))
-    return MENUS.filter((m) => hasAny(m.items))
+    return menusOnScreen(screen, MENUS).filter((m) => hasAny(m.items))
     // version: re-evaluate when commands are (un)registered.
-  }, [registry, version])
+  }, [registry, version, screen])
 }
 
 export interface MenuBarProps {

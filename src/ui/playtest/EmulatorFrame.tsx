@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react'
 import { appStore, useStore, useStoreShallow } from '../../state/store'
 import { BlockerIcon, CloseIcon, DownloadIcon, RestartIcon } from '../icons'
 import { Button, IconButton } from '../primitives'
-import { downloadBytes } from './download'
+import { downloadBytes } from '../../state/persistence/fileAccess'
 import { FocusVeil } from './FocusVeil'
 import { usePlaytestHost } from './hostContext'
 import styles from './EmulatorFrame.module.css'
@@ -42,7 +42,7 @@ function ErrorPanel() {
           Retry
         </Button>
         {run !== null && (
-          <Button icon={<DownloadIcon />} onClick={() => downloadBytes(`${run.payload.stem}.ZZT`, run.payload.worldBytes)}>
+          <Button icon={<DownloadIcon />} onClick={() => downloadBytes(run.payload.worldBytes, `${run.payload.stem}.ZZT`)}>
             Download test copy (.ZZT)
           </Button>
         )}

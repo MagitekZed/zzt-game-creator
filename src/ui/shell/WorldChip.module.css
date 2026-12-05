@@ -126,3 +126,23 @@
   justify-content: flex-end;
   gap: var(--sp-4);
 }
+
+/* §15.5: browser storage full (autosave paused) — the save status pulses until the world is saved to a file. */
+.chip[data-pulse] {
+  border-color: var(--block);
+  animation: storagePulse 1600ms var(--ease-out) infinite;
+}
+
+.chip[data-pulse] .dot {
+  background: var(--block);
+}
+
+@keyframes storagePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 0 calc(4px * var(--motion)) color-mix(in srgb, var(--block) 35%, transparent);
+  }
+}

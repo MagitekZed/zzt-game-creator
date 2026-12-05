@@ -16,7 +16,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore as useVanillaStore } from 'zustand'
-import { E } from '../../core/elements'
+import { CATEGORY_CREATURE, CATEGORY_ITEM, CATEGORY_TERRAIN, E } from '../../core/elements'
 import type { KeyEventLike } from '../../state/commands'
 import { useCommandRegistry } from '../../state/commands'
 import { defaultStatTemplate, deriveBrushColour } from '../../state/slices/editor'
@@ -25,6 +25,8 @@ import { useKeyLayer } from '../input'
 import type { KeyLayer } from '../input'
 import { Glyph, Kbd, Popover } from '../primitives'
 import type { AnchorProp, VirtualAnchor } from '../primitives'
+import type { PaletteCategory } from '../palette/catalog'
+import { paletteStore } from '../palette/paletteStore'
 import { boardUiStore } from './boardUiStore'
 import { MENU_INFO, categoryForFunctionKey, elementMenuEntries, entryForKey, previewGlyph } from './elementMenu'
 import type { ElementMenuEntry, MenuCategory } from './elementMenu'
@@ -41,6 +43,29 @@ export function chooseMenuElement(entry: ElementMenuEntry, place: boolean): void
   }
   get().editor.setElement(entry.element, 'menu')
   if (place) plotBrushAtCursor(get)
+}
+
+/** The palette tab holding each F-menu's elements, including the non-standard ones (§9.2 "More…"). */
+export const PALETTE_CATEGORY_FOR_MENU: Readonly<Record<MenuCategory, PaletteCategory>> = Object.freeze({
+  [CATEGORY_ITEM]: 'items',
+  [CATEGORY_CREATURE]: 'creatures',
+  [CATEGORY_TERRAIN]: 'terrain',
+})
+
+/**
+ * F-menu footer "More…": open the Elements tab of the left dock on the
+ * menu's own category (clearing a search that would hide it) and move focus
+ * to the element list once it has rendered.
+ */
+export function openPaletteCategory(category: MenuCategory): void {
+  const ps = paletteStore.getState()
+  ps.setQuery('')
+  ps.setCategory(PALETTE_CATEGORY_FOR_MENU[category])
+  appStore.getState().view.setLayout({ leftTab: 'elements', leftCollapsed: false })
+  if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return
+  requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>('[data-region="leftDock"] [role="listbox"]')?.focus()
+  })
 }
 
 function isEditableTarget(ev: KeyEventLike): boolean {
@@ -213,7 +238,7 @@ export function ElementMenuPopover() {
         className={styles.fmenuFooter}
         onClick={() => {
           close()
-          appStore.getState().view.setLayout({ leftTab: 'elements', leftCollapsed: false })
+          if (category) openPaletteCategory(category)
         }}
       >
         More… (opens the palette tab)

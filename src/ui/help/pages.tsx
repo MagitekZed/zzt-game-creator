@@ -12,7 +12,8 @@ import { appStore, useStore } from '../../state/store'
 import type { KeymapPreset } from '../../state/types'
 import { useRegistryVersion } from '../input'
 import { SearchIcon } from '../icons'
-import { Badge, Glyph, Input, Kbd, Segmented, cx } from '../primitives'
+import { Badge, Glyph, Input, Segmented, cx } from '../primitives'
+import { CommandKeys, SpecKbd } from './CommandKeys'
 import type { BadgeTone } from '../primitives'
 import { ElementFactsCard } from './ElementFactsCard'
 import { HlpRenderer } from './HlpRenderer'
@@ -50,38 +51,8 @@ function TopicLink({ topic, children, onNavigate }: { topic: string; children: R
   )
 }
 
-/** Keycaps of a spec (leader specs show two caps: O, then the key). */
-export function SpecKbd({ spec, platform }: { spec: KeySpec; platform: 'mac' | 'other' }): ReactElement {
-  const label = formatKeySpec(spec, platform)
-  if (spec.leader) {
-    const rest = label.slice(spec.leader.length + 1)
-    return (
-      <span className={styles.kbdSeq}>
-        <Kbd>{spec.leader}</Kbd>
-        <span aria-hidden="true">then</span>
-        <Kbd combo={rest} />
-      </span>
-    )
-  }
-  return platform === 'mac' ? <Kbd>{label}</Kbd> : <Kbd combo={label} />
-}
-
-/** Keys of a command for a preset ('' when the command is not registered or unbound). */
-export function CommandKeys({ id, preset, max = 2 }: { id: string; preset?: KeymapPreset; max?: number }): ReactElement | null {
-  const registry = useCommandRegistry()
-  useRegistryVersion()
-  const active = useStore((s) => s.prefs.keymap)
-  if (!registry.has(id)) return null
-  const specs = registry.keysFor(id, preset ?? active).slice(0, max)
-  if (specs.length === 0) return null
-  return (
-    <span className={styles.keys}>
-      {specs.map((s, i) => (
-        <SpecKbd key={i} spec={s} platform={registry.platform} />
-      ))}
-    </span>
-  )
-}
+// SpecKbd / CommandKeys live in ./CommandKeys (the CoachCard uses them without the pages).
+export { CommandKeys, SpecKbd }
 
 function PageTitle({ children, lead, hidden }: { children: ReactNode; lead?: ReactNode; hidden?: boolean }): ReactElement {
   if (hidden) return <h2 className="zgc-sr-only">{children}</h2>

@@ -74,6 +74,8 @@ export function FindOnBoardPopover() {
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
     if (e.key === 'Enter') {
+      // Enter on a button (the 'Any element' / 'Any colour' menus, Prev/Next) activates that button.
+      if (e.target instanceof Element && e.target.closest('button')) return
       e.preventDefault()
       go(e.shiftKey ? -1 : 1)
     }

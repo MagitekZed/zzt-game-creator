@@ -140,6 +140,19 @@ export interface ZgcStartedMessage {
   readonly confirmed: boolean
 }
 
+/**
+ * ZZT's paused state changed (bb-4): the page watches GAME.PAS ›
+ * GamePlayLoop's "Pausing..." sidebar text at (64, 5), written on every pass
+ * while GamePaused is set and cleared when a direction unpauses play. Sent
+ * only when the screen can be read, on each change, and (auto play) never
+ * before `zgc:started`. Catches pauses key events cannot see: P during play,
+ * a passage, the zap restart.
+ */
+export interface ZgcPausedMessage {
+  readonly type: 'zgc:paused'
+  readonly paused: boolean
+}
+
 export interface ZgcErrorMessage {
   readonly type: 'zgc:error'
   readonly message: string
@@ -191,6 +204,7 @@ export type ZgcPageToHostMessage =
   | ZgcHelloMessage
   | ZgcReadyMessage
   | ZgcStartedMessage
+  | ZgcPausedMessage
   | ZgcErrorMessage
   | ZgcFileMessage
   | ZgcFileListMessage
@@ -317,6 +331,8 @@ export function isPageToHostMessage(value: unknown): value is ZgcPageToHostMessa
       return value.action === 'return' || value.action === 'restart'
     case 'zgc:started':
       return typeof value.confirmed === 'boolean'
+    case 'zgc:paused':
+      return typeof value.paused === 'boolean'
     case 'zgc:error':
       return typeof value.message === 'string'
     case 'zgc:file':

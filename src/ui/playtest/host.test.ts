@@ -132,6 +132,61 @@ describe('PlaytestHost', () => {
     expect(r.downloads).toEqual([{ name: 'SAVED.SAV', bytes: new Uint8Array([1, 2, 3]) }])
   })
 
+  it('several saved games: the toast names them all and its action downloads every one (bb-3)', async () => {
+    const r = rig()
+    attach(r)
+    r.store.getState().playtest.start('board')
+    const s = r.session()
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.files = { 'A.SAV': new Uint8Array([1]), 'B.SAV': new Uint8Array([2]), 'C.SAV': new Uint8Array([3]), 'D.SAV': new Uint8Array([4]), 'E.SAV': new Uint8Array([5]) }
+    r.store.getState().playtest.stop()
+    await vi.advanceTimersByTimeAsync(0)
+    const toast = r.store.getState().view.toasts.at(-1)
+    expect(toast?.message).toBe('Your test saved 5 games (A.SAV, B.SAV, C.SAV, D.SAV, E.SAV). They are not kept after this playtest.')
+    expect(toast?.actions).toHaveLength(1)
+    expect(toast?.actions?.[0].label).toBe('Download all (5)')
+    toast?.actions?.[0].run?.()
+    expect(r.downloads.map((d) => d.name)).toEqual(['A.SAV', 'B.SAV', 'C.SAV', 'D.SAV', 'E.SAV'])
+  })
+
+  it('restart collects the games saved in the old run before the iframe is replaced (bb-2)', async () => {
+    const r = rig()
+    attach(r)
+    r.store.getState().playtest.start('board')
+    const s = r.session()
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.emit('started', { confirmed: true })
+    s.files = { 'ZZT.EXE': new Uint8Array(4), 'SAVED.SAV': new Uint8Array([7, 8]) }
+    r.store.getState().playtest.restart()
+    // The old run's events no longer reach the new run while the saves are read.
+    s.emit('started', { confirmed: true })
+    expect(r.store.getState().playtest.step).toBe('start')
+    expect(s.starts).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(s.starts).toHaveLength(2)
+    const toast = r.store.getState().view.toasts.at(-1)
+    expect(toast?.message).toContain('SAVED.SAV')
+    toast?.actions?.[0].run?.()
+    expect(r.downloads).toEqual([{ name: 'SAVED.SAV', bytes: new Uint8Array([7, 8]) }])
+    // The new run's events count again.
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    expect(r.store.getState().playtest.step).toBe('pressP')
+  })
+
+  it('a restart whose saves cannot be read still starts the new run after the timeout', async () => {
+    const r = rig()
+    attach(r)
+    r.store.getState().playtest.start('board')
+    const s = r.session()
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.hangFiles = true
+    r.store.getState().playtest.restart()
+    expect(s.starts).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(s.starts).toHaveLength(2)
+    expect(r.store.getState().view.toasts).toHaveLength(0)
+  })
+
   it('a page that does not answer cannot delay the return beyond the timeout', async () => {
     const r = rig()
     attach(r)

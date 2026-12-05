@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { World } from '../../core/model'
 import { E } from '../../core/elements'
-import { addBoard, deleteBoard, eraseTile, moveStat, placeElement, removeStat, setStatCode } from '../../core/ops'
+import { addBoard, deleteBoard, eraseTile, moveStat, placeElement, removeStat, reorderStat, setStatCode } from '../../core/ops'
 import { storeWith, withStat, withTile, worldWithBoards } from '../testUtils'
 import { MAX_CODE_BUFFERS, programRefAt, remapBufferRef } from './code'
 
@@ -128,6 +128,30 @@ describe('code slice: buffers follow document changes', () => {
     // Undo brings the object back at its old index; the closed buffer stays closed.
     store.getState().history.undo()
     expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 2 }])
+  })
+
+  it('follows its stat through an Expert stat reorder, and back on undo, also when the reorder rewrote both stats (xp-23)', () => {
+    let w = worldWithObjects()
+    // Link stats 1 and 2 so reorderStat renumbers (and so rewrites) both of them.
+    w = mapBoard(w, 1, (b) => ({ ...b, stats: b.stats.map((st, i) => (i === 1 ? { ...st, follower: 2 } : i === 2 ? { ...st, leader: 1 } : st)) }))
+    const store = storeWith(w)
+    const c = () => store.getState().code
+    c().openCode({ boardIndex: 1, statIndex: 1 })
+    c().openCode({ boardIndex: 1, statIndex: 3 })
+    c().openCode({ boardIndex: 1, statIndex: 2 })
+    store.getState().doc.apply('Move stat #2 up', (wd) => mapBoard(wd, 1, (b) => reorderStat(b, 2, 1).board))
+    const board = () => store.getState().doc.world.boards[1]
+    expect(board().stats[1].x).toBe(12)
+    expect(board().stats[2].x).toBe(10)
+    // Each buffer still shows the same object (obj10, obj14, obj12); the active one is obj12.
+    expect(c().buffers.map((r) => board().stats[r.statIndex].x)).toEqual([10, 14, 12])
+    expect(c().buffers[c().active]).toEqual({ boardIndex: 1, statIndex: 1 })
+    store.getState().history.undo()
+    expect(c().buffers).toEqual([
+      { boardIndex: 1, statIndex: 1 },
+      { boardIndex: 1, statIndex: 3 },
+      { boardIndex: 1, statIndex: 2 },
+    ])
   })
 
   it('keeps a buffer through code edits and moves', () => {

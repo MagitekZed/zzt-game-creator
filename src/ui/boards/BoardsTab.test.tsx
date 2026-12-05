@@ -6,6 +6,7 @@ import type { World } from '../../core/model'
 import { setExit } from '../../core/ops'
 import { appStore } from '../../state/store'
 import { worldWithBoards } from '../../state/testUtils'
+import type { UiDiagnostic } from '../../state/types'
 import { BoardsTab, matchesFilter, dropTarget } from './BoardsTab'
 import { boardTitleText } from './names'
 
@@ -118,6 +119,56 @@ describe('BoardsTab', () => {
     expect(screen.getByRole('menu')).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitem', { name: /Set as starting board/ }))
     expect(get().doc.world.info.currentBoard).toBe(1)
+  })
+})
+
+describe('BoardsTab problems and gestures', () => {
+  const diag = (id: string, level: UiDiagnostic['level'], board: number): UiDiagnostic => ({
+    id,
+    rule: level === 'error' ? 'L30' : 'P-EXIT-2',
+    severity: level === 'error' ? 'block' : 'warn',
+    message: 'x',
+    explanation: 'x',
+    location: { board, stat: 1, x: 5, y: 5 },
+    level,
+    title: 'x',
+    fixes: [],
+  })
+
+  it('the row dot counts code lint too: a board with a code error shows the error (xp-19)', () => {
+    const prev = get().validation
+    act(() =>
+      appStore.setState((s) => ({
+        validation: { ...s.validation, byBoard: { 1: [diag('v|P-EXIT-2|warn|1|-|-,-', 'warning', 1)] }, oop: { '1:1': [diag('o|L30|1|1|5,5|a', 'error', 1)] } },
+      })),
+    )
+    render(<BoardsTab />)
+    const row = within(grid()).getAllByRole('row')[1]
+    expect(within(row).getByTitle('2 problems (worst: error)')).toBeTruthy()
+    act(() => appStore.setState({ validation: prev }))
+  })
+
+  it('a row drag the browser cancels (pointercancel) moves nothing, even on a later release (q-7)', () => {
+    render(<BoardsTab />)
+    const rows = within(grid()).getAllByRole('row')
+    fireEvent.pointerDown(rows[1], { button: 0, clientY: 10 })
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientY: 200 }))
+      window.dispatchEvent(new Event('pointercancel'))
+      window.dispatchEvent(new MouseEvent('pointerup', { clientY: 200 }))
+    })
+    expect(boardTitleText(get().doc.world.boards[1])).toBe('Board 1')
+  })
+
+  it("board 0's menu has 'Use another board as title screen…'; other boards' menus don't (ux-12)", () => {
+    render(<BoardsTab />)
+    act(() => grid().focus())
+    key('F10', { shiftKey: true })
+    expect(screen.getByRole('menuitem', { name: /Use another board as title screen/ })).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    key('ArrowDown')
+    key('F10', { shiftKey: true })
+    expect(screen.queryByRole('menuitem', { name: /Use another board as title screen/ })).toBeNull()
   })
 })
 

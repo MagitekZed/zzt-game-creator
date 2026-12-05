@@ -214,12 +214,23 @@ export interface BoardPickerProps {
   defaultOpen?: boolean
   /** Narrow trigger (compass sides): no chevron, tighter padding; the full name is in the tooltip. */
   compact?: boolean
+  /** Opens the list (and focuses the trigger) whenever this number changes after mount, e.g. a fix's "Choose destination…" request. */
+  openRequest?: number
 }
 
 /** Board combobox (UI-SPEC §10.2): h28 trigger, 360 w popover with BoardList. Esc cancels and never clears. */
-export function BoardPicker({ value, onChange, mode, label, onCreateBoard, disabled, className, leading, defaultOpen, compact }: BoardPickerProps) {
+export function BoardPicker({ value, onChange, mode, label, onCreateBoard, disabled, className, leading, defaultOpen, compact, openRequest }: BoardPickerProps) {
   const [open, setOpen] = useState(!!defaultOpen && !disabled)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const seenRequest = useRef(openRequest)
+  useEffect(() => {
+    if (openRequest === undefined || openRequest === seenRequest.current) return
+    seenRequest.current = openRequest
+    if (disabled) return
+    // Focus the trigger first so the popover returns focus there when it closes.
+    triggerRef.current?.focus({ preventScroll: false })
+    setOpen(true)
+  }, [openRequest, disabled])
   const title = useStore((s) => (value < s.doc.world.boards.length ? boardTitle(s.doc.world.boards[value]) : null))
   const text =
     mode === 'exit' && value === 0 ? (

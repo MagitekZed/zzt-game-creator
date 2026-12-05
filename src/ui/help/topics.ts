@@ -203,7 +203,7 @@ export function parseTopic(topic: string | null | undefined): HelpRoute {
     if (isHlpFileName(name)) return pageRoute(HLP_PAGE[name], anchor?.toLowerCase())
     return pageRoute('start')
   }
-  if (lower.startsWith('rule:')) return pageRoute('rules', base.slice(5).trim().toUpperCase())
+  if (lower.startsWith('rule:')) return pageRoute('rules', ruleAnchor(base.slice(5)))
   if (lower.startsWith('glossary:')) {
     const entry = glossaryEntry(base.slice(9))
     return pageRoute('glossary', entry?.key)
@@ -211,9 +211,23 @@ export function parseTopic(topic: string | null | undefined): HelpRoute {
   const aliased = ALIASES[lower]
   if (aliased !== undefined) return pageRoute(aliased as PageId, anchor)
   const page = PAGE_IDS_LOWER.get(lower)
+  if (page === 'rules' && anchor !== undefined && anchor !== '') return pageRoute('rules', ruleAnchor(anchor))
   if (page !== undefined) return pageRoute(page, anchor)
-  if (isRuleId(base) && findRule(base)) return pageRoute('rules', base)
+  if (isRuleId(base)) {
+    const rule = findRule(base)
+    if (rule) return pageRoute('rules', rule.id)
+  }
   return { kind: 'search', query: base }
+}
+
+/**
+ * The Engine rules anchor for a rule ID: the catalogue entry that explains
+ * it ('S-CENT-2' → 'S-CENT-1/2/3', 'S-PARAM-DUP' → 'S-PARAM'), so the page
+ * scrolls to and flashes it; the ID itself when there is none.
+ */
+function ruleAnchor(id: string): string {
+  const raw = id.trim().toUpperCase()
+  return findRule(raw)?.id ?? raw
 }
 
 /** The canonical topic string of a route (what the drawer stores in view.layout.helpTopic). */

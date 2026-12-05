@@ -14,12 +14,13 @@
 import type { Board, World } from '../../core/model'
 import { inBoard, tileIndex } from '../../core/model'
 import { E, EDITOR_STAT_DEFAULTS } from '../../core/elements'
-import { placeElement, statAt } from '../../core/ops'
+import { placeElement, statAt, updateStat } from '../../core/ops'
 import { applyFix as coreApplyFix } from '../../core/validate'
 import type { Diagnostic, FixId } from '../../core/validate'
 import type { RootState } from '../store'
 import type { CoreDiagnostic, FixRef, UiDiagnostic } from '../types'
 import { validateOptionsFor } from './options'
+import { requestInspectorField } from './inspectorRequest'
 
 /** Button labels of every core fix (exhaustive over core's FixId). */
 export const CORE_FIX_LABELS: Readonly<Record<FixId, string>> = Object.freeze({
@@ -179,6 +180,46 @@ export function addMatchingPassage(world: World, d: CoreDiagnostic): { world: Wo
   return { world: { ...world, boards }, at: { boardIndex: p.target, x: cell.x, y: cell.y } }
 }
 
+// ---------------------------------------------------------------------------
+// P-PASS-2: "The passage leads to board 50, which does not exist." (§8.4)
+// ---------------------------------------------------------------------------
+
+interface StrandedPassage {
+  readonly boardIndex: number
+  readonly statIndex: number
+  readonly x: number
+  readonly y: number
+}
+
+/** The passage a P-PASS-2 finding is about, while its destination is still past the last board and its board is editable. */
+export function strandedPassage(world: World, d: CoreDiagnostic): StrandedPassage | null {
+  const bi = d.location.board
+  const si = d.location.stat
+  if (bi === undefined || si === undefined) return null
+  const board = world.boards[bi]
+  const stat = board?.stats[si]
+  if (!board || !stat || si < 1 || board.parseError !== undefined) return null
+  if (stat.p3 < world.boards.length) return null
+  return { boardIndex: bi, statIndex: si, x: stat.x, y: stat.y }
+}
+
+/**
+ * Points a stranded passage at its own board. Same gameplay as now: ZZT's
+ * BoardOpen re-opens the current board for a destination past the last board
+ * (GAME.PAS L222-223), so the player still arrives at this board's matching
+ * passage; but adding boards later no longer changes where it leads.
+ */
+export function passageToThisBoard(world: World, d: CoreDiagnostic): World {
+  const p = strandedPassage(world, d)
+  if (!p) return world
+  const board = world.boards[p.boardIndex] as Board
+  const next = updateStat(board, p.statIndex, { p3: p.boardIndex })
+  if (next === board) return world
+  const boards = world.boards.slice()
+  boards[p.boardIndex] = next
+  return { ...world, boards }
+}
+
 export const UI_FIXES: readonly UiFix[] = Object.freeze([
   {
     id: 'ui.addMatchingPassage',
@@ -207,6 +248,33 @@ export const UI_FIXES: readonly UiFix[] = Object.freeze([
         get().view.toast({ kind: 'warning', message: 'There is no free cell for a passage on that board.' })
       }
       return ok
+    },
+  },
+  {
+    id: 'ui.choosePassageDestination',
+    label: 'Choose destination…',
+    applies: (d, world) => d.rule === 'P-PASS-2' && strandedPassage(world, d) !== null,
+    run({ get }, d) {
+      const p = strandedPassage(get().doc.world, d)
+      if (!p) return false
+      const s = get()
+      // The Inspector shares the RightDock with the Code panel: show the passage's Tile tab.
+      if (s.code.panelOpen) s.code.closePanel()
+      s.view.setLayout({ rightTab: 'tile', rightCollapsed: false })
+      s.view.locate({ boardIndex: p.boardIndex, x: p.x, y: p.y, statIndex: p.statIndex })
+      // The passage editor's "Leads to" board picker opens on this request.
+      requestInspectorField(p.boardIndex, p.statIndex, 'p3')
+      return true
+    },
+  },
+  {
+    id: 'ui.passageToThisBoard',
+    label: 'Lead to this board',
+    applies: (d, world) => d.rule === 'P-PASS-2' && strandedPassage(world, d) !== null,
+    run({ get }, d) {
+      const p = strandedPassage(get().doc.world, d)
+      if (!p) return false
+      return get().doc.apply(`Passage leads to board ${p.boardIndex}`, (w) => passageToThisBoard(w, d), { boardIndex: p.boardIndex })
     },
   },
   {
@@ -246,7 +314,7 @@ export function fixesFor(d: CoreDiagnostic, world: World): FixRef[] {
 
 /** Whether the fix changes the world by itself (no dialog): used by "Fix automatically". */
 export function isDirectFix(id: string): boolean {
-  return isCoreFixId(id) || id === 'ui.addMatchingPassage'
+  return isCoreFixId(id) || id === 'ui.addMatchingPassage' || id === 'ui.passageToThisBoard'
 }
 
 /** The world after a core fix (pure). */
@@ -300,6 +368,8 @@ export function applyDirectFixes(ctx: FixContext, diags: readonly UiDiagnostic[]
         if (d.fixId === f.id) world = applyCoreFix(world, d, f.id, ctx.get())
       } else if (f.id === 'ui.addMatchingPassage') {
         world = addMatchingPassage(world, d)?.world ?? world
+      } else if (f.id === 'ui.passageToThisBoard') {
+        world = passageToThisBoard(world, d)
       }
     }
     return world

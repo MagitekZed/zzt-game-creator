@@ -61,6 +61,19 @@
   gap: var(--sp-2);
 }
 
+/* Expert "Export anyway" (rg-7): its own row under the list, the checkbox beside the button it unlocks. */
+.override {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3) var(--sp-4);
+  margin-top: var(--sp-5);
+  padding: var(--sp-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
 .understand {
   display: inline-flex;
   align-items: center;

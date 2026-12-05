@@ -3,7 +3,9 @@
  * Owned by WP1.
  *
  * Persistence: `installPrefsPersistence(store)` hydrates the slice from
- * localStorage (`zgc.prefs`) and writes it back (debounced) on every change.
+ * localStorage (`zgc.prefs`) and writes it back (debounced) on every change,
+ * merging with other tabs (their changes arrive by the `storage` event and
+ * are never written back over).
  * The app installs it once for `appStore` (src/ui/shell/persistence.ts);
  * stores made by tests stay in memory. Stored values are sanitised field by
  * field against DEFAULT_PREFS, so a corrupt or older entry never breaks
@@ -176,8 +178,9 @@ export const createPrefsSlice: SliceCreator<PrefsSlice> = (set) => {
       setPrefs((p) => {
         if (p[k] === v) return {}
         const patch: Partial<PrefsState> = { [k]: v }
-        // Choosing the ZZT 3.2 preset sets placement prompts to Always (changeable), §1.1.
-        if (k === 'keymap' && v === 'zzt') return { ...patch, placementPrompts: 'always' }
+        // Choosing the ZZT 3.2 preset sets placement prompts to Always (§1.1) and turns on
+        // "Open code after placing an object or scroll" (§10.4, §21), like ZZT's F2 O; both changeable.
+        if (k === 'keymap' && v === 'zzt') return { ...patch, placementPrompts: 'always', openCodeAfterPlacing: true }
         return patch
       })
     },
@@ -477,16 +480,32 @@ export function savePrefs(storage: PrefsStorage | null, p: PrefsState): boolean 
   }
 }
 
+/** Where `storage` events come from (window; tests pass an EventTarget). */
+export type PrefsEventSource = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+
 export interface PrefsPersistenceOptions {
   readonly storage?: PrefsStorage | null
   /** Write delay after the last change (resizing writes many times). Default 250 ms. */
   readonly debounceMs?: number
+  /** Source of cross-tab `storage` events (default: window). */
+  readonly events?: PrefsEventSource | null
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
 
 /**
  * Hydrate `store.prefs` from storage, then write every change back
  * (debounced; flushed on `pagehide`). Returns an uninstall function that
  * flushes a pending write.
+ *
+ * Several tabs share the stored prefs, so a tab never writes back values it
+ * did not change: settings changed in another tab arrive through the
+ * `storage` event (applied without a write-back), and each write first
+ * merges what is stored now, keeping only this tab's own changes on top.
+ * So a long-lived tab resizing a dock cannot revert Expert mode chosen in
+ * another tab.
  */
 export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceOptions = {}): () => void {
   const storage = opts.storage === undefined ? defaultPrefsStorage() : opts.storage
@@ -494,17 +513,46 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
   const loaded = loadPrefs(storage)
   if (Object.keys(loaded).length > 0) store.setState((s) => ({ prefs: { ...s.prefs, ...loaded } }))
 
+  // The prefs as last synced with storage: a key whose value differs from it was changed in this tab.
+  let base: PrefsState = prefsSnapshot(store.getState().prefs)
+  const changedHere = (p: PrefsState, k: PrefKey): boolean => !sameValue(p[k], base[k])
+  let applyingRemote = false
+
+  /** Take stored values for every key this tab has not changed (no write-back), and remember them as synced. */
+  const adopt = (stored: Partial<PrefsState>): void => {
+    const p = store.getState().prefs
+    const patch: Record<string, unknown> = {}
+    const nextBase: Record<string, unknown> = { ...base }
+    for (const k of Object.keys(stored) as PrefKey[]) {
+      const v = stored[k]
+      if (!changedHere(p, k) && !sameValue(v, p[k])) patch[k] = v
+      nextBase[k] = v
+    }
+    base = nextBase as unknown as PrefsState
+    if (Object.keys(patch).length === 0) return
+    applyingRemote = true
+    try {
+      store.setState((s) => ({ prefs: { ...s.prefs, ...(patch as Partial<PrefsState>) } }))
+    } finally {
+      applyingRemote = false
+    }
+  }
+
   let timer: ReturnType<typeof setTimeout> | null = null
   const flush = (): void => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
-    savePrefs(storage, store.getState().prefs)
+    // Merge another tab's writes first (also covers a missed storage event), then write.
+    adopt(loadPrefs(storage))
+    const p = store.getState().prefs
+    if (savePrefs(storage, p)) base = prefsSnapshot(p)
   }
   const stop = store.subscribe(
     (s) => s.prefs,
     () => {
+      if (applyingRemote) return
       if (timer !== null) clearTimeout(timer)
       timer = setTimeout(flush, delay)
     },
@@ -512,11 +560,25 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
   const onHide = (): void => {
     if (timer !== null) flush()
   }
+  const onStorage = (e: Event): void => {
+    const { key, newValue } = e as StorageEvent
+    if (key !== PREFS_STORAGE_KEY || !newValue) return
+    try {
+      const parsed: unknown = JSON.parse(newValue)
+      if (!isRecord(parsed)) return
+      adopt(sanitizePrefs(isRecord(parsed.prefs) ? parsed.prefs : parsed))
+    } catch {
+      // A garbled write from another tab: keep ours.
+    }
+  }
   const win = typeof window !== 'undefined' ? window : null
+  const events = opts.events === undefined ? win : opts.events
   win?.addEventListener('pagehide', onHide)
+  events?.addEventListener('storage', onStorage)
   return () => {
     stop()
     win?.removeEventListener('pagehide', onHide)
+    events?.removeEventListener('storage', onStorage)
     if (timer !== null) flush()
   }
 }

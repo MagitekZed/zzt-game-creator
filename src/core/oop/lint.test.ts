@@ -206,6 +206,13 @@ describe('commands (L30-L56)', () => {
     expect(expectRule(prog('#if aligned end'), 'L46').message).toMatch(/alligned/)
     expectRule(prog('#if contacts end'), 'L46')
     expectRule(prog('#if not energised end'), 'L46')
+    // The built-in label is :energize, but the condition is ENERGIZED (OopCheckCondition).
+    expect(expectRule(prog('@obj', '#if energize #die'), 'L46').message).toBe(
+      'energize is not a condition, so this tests a flag named ENERGIZE. Did you mean energized?',
+    )
+    expectRule(prog('#if energise end'), 'L46')
+    expectNo(prog('#if energized end'), 'L46')
+    expectNo(prog('#set energize', '#if energize end'), 'L46')
     expectNo(prog('#if alligned end'), 'L46')
     expectNo(prog('#set aligned', '#if aligned end'), 'L46')
   })

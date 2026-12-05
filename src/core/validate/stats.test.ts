@@ -187,6 +187,21 @@ describe('S-STEP steps (04 §5.9)', () => {
     const lion = on1((b) => withStat(b, 5, 5, E.LION, 0x0c, { stepX: 5, stepY: -3 }))
     expectFixed(lion, expectRule(lion, 'S-STEP-1', 'autofix'))
   })
+  it('S-STEP-1 only warns for a transporter: its step is compared with the mover\'s ±1 delta, never used to index the board', () => {
+    const w = on1((b) => withStat(b, 5, 5, E.TRANSPORTER, 0x0f, { cycle: 2, stepX: 0, stepY: 2 }))
+    const d = expectRule(w, 'S-STEP-1', 'warn')
+    expect(d.message).toMatch(/never transports/)
+    expect(d.fixId).toBe('stat-step-clamp')
+    const fixed = expectFixed(w, d)
+    expect([fixed.boards[1]?.stats[1]?.stepX, fixed.boards[1]?.stats[1]?.stepY]).toEqual([0, 1])
+    expect(validateWorld(w).filter((x) => x.rule === 'S-STEP-1' && x.severity === 'block')).toEqual([])
+    const far = on1((b) => withStat(b, 5, 5, E.TRANSPORTER, 0x0f, { cycle: 2, stepX: -32768, stepY: 0 }))
+    expectRule(far, 'S-STEP-1', 'warn')
+    // The elements that do index Tiles[X + StepX] stay BLOCK.
+    for (const e of [E.BULLET, E.DUPLICATOR, E.PUSHER, E.BLINK_WALL, E.OBJECT, E.RUFFIAN, E.CENTIPEDE_HEAD, E.CENTIPEDE_SEGMENT]) {
+      expectRule(on1((b) => withStat(b, 5, 5, e, 0x0f, { cycle: 2, stepX: 0, stepY: -2 })), 'S-STEP-1', 'block')
+    }
+  })
   it('S-STEP-2 warns on diagonal steps', () => {
     expectRule(on1((b) => withStat(b, 5, 5, E.PUSHER, 0x0e, { stepX: 1, stepY: 1 })), 'S-STEP-2', 'warn')
   })

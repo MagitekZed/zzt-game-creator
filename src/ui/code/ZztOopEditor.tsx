@@ -44,7 +44,7 @@ export function ZztOopEditor({ bufferRef, code, readOnly = false, label, font = 
     const c = new CodeEditorController(parent, {
       getState: appStore.getState,
       subscribe: (l) => appStore.subscribe(l),
-      session: new CodeSession(appStore.getState),
+      session: new CodeSession(appStore.getState, { subscribe: (l) => appStore.subscribe(l) }),
       onCaret: (i) => hooksRef.current.onCaret(i),
       onProblems: (p) => hooksRef.current.onProblems(p),
       onNotice: (t, k) => hooksRef.current.onNotice(t, k),

@@ -23,9 +23,10 @@ import { openSearchPanel, search, searchKeymap, selectNextOccurrence } from '@co
 import { acceptCompletion, completionStatus } from '@codemirror/autocomplete'
 import { forceLinting, lintKeymap, nextDiagnostic, previousDiagnostic } from '@codemirror/lint'
 import type { ByteString, World } from '../../core/model'
-import type { OopLintOptions } from '../../core/oop/lint'
+import type { OopLintOptions, OopSuppression } from '../../core/oop/lint'
 import { codeOwner } from '../../core/oop/context'
-import { zztOopHighlighting, zztOopTheme } from '../../editor/zztOop'
+import { toByteString, zztOopHighlighting, zztOopTheme } from '../../editor/zztOop'
+import { ignoredIdsOnLine, ignoredLintSuppressions } from '../../state/validation/suppressions'
 import type { RootState } from '../../state/store'
 import type { CodeBufferRef, CodeReveal } from '../../state/slices/code'
 import { bufferKey, remapBufferRef, sameRef } from '../../state/slices/code'
@@ -42,6 +43,7 @@ import {
   lineLengthMarks,
   markerGutter,
   musicField,
+  relintEffect,
   setMusicEffect,
   setSuppressedEffect,
   suppressedField,
@@ -115,7 +117,8 @@ function caretInfo(state: EditorState): CaretInfo {
   const text = line.text
   const first = text[0] ?? ''
   let measured = text.length
-  let limit: number | null = null
+  // An empty line is a blank line in the text window: a text line too.
+  let limit: number | null = text === '' ? 42 : null
   if (text !== '') {
     if (first === '!') {
       const semi = text.indexOf(';')
@@ -218,6 +221,13 @@ export class CodeEditorController {
       EditorView.updateListener.of((u) => this.onUpdate(u)),
       EditorView.domEventHandlers({
         mousedown: (event, view) => this.ctrlClick(event, view),
+        // Push pending typing the moment focus leaves (synchronously, inside the board's pointerdown
+        // focusBoard()), so the program edit is its own history entry before a stroke begins. CodeMirror
+        // reports the blur itself only from a timer, after the stroke's transaction is already open.
+        blur: () => {
+          this.flush()
+          return false
+        },
       }),
     ]
     this.view = new EditorView({ parent, state: this.makeState('') })
@@ -227,7 +237,8 @@ export class CodeEditorController {
           this.followRemap(prev.doc.world, s.doc.world)
           this.scheduleRelint()
         }
-        if (s.doc.meta.suppressions !== prev.doc.meta.suppressions) {
+        // Hidden here ("Ignore on this line") or in Problems ("Ignore"): both hide the finding everywhere.
+        if (s.doc.meta.suppressions !== prev.doc.meta.suppressions || s.doc.meta.ignoredDiagnostics !== prev.doc.meta.ignoredDiagnostics) {
           this.refreshSuppressed()
           this.scheduleRelint(0)
         }
@@ -441,7 +452,13 @@ export class CodeEditorController {
     const lineText = this.view.state.doc.line(Math.min(line + 1, this.view.state.doc.lines)).text
     const prefix = `oop:${ref.boardIndex}:${owner}:`
     const suffix = `:${lineHash(lineText)}`
-    s.doc.setMeta((m) => ({ ...m, suppressions: m.suppressions.filter((k) => !(k.startsWith(prefix) && k.endsWith(suffix))) }))
+    // Findings of this line ignored in Problems come back too.
+    const ids = new Set(ignoredIdsOnLine(s.doc.meta.ignoredDiagnostics, ref.boardIndex, owner, toByteString(lineText).code))
+    s.doc.setMeta((m) => ({
+      ...m,
+      suppressions: m.suppressions.filter((k) => !(k.startsWith(prefix) && k.endsWith(suffix))),
+      ...(ids.size > 0 ? { ignoredDiagnostics: m.ignoredDiagnostics.filter((id) => !ids.has(id)) } : {}),
+    }))
   }
 
   /** Go to the definition at the caret (Alt+G) or at a position. Returns false when there is none. */
@@ -563,7 +580,17 @@ export class CodeEditorController {
     const board = ctx.world.boards[ctx.boardIndex]
     const owner = board ? codeOwner(board, ctx.statIndex) : ctx.statIndex
     const keys = this.hooks.getState().doc.meta.suppressions
-    return { ...ctx, suppressions: suppressionsFor(text, keys, ctx.boardIndex, owner) }
+    return { ...ctx, suppressions: [...suppressionsFor(text, keys, ctx.boardIndex, owner), ...this.ignoredInProblems(text, ctx.boardIndex, owner)] }
+  }
+
+  /** Lint findings of this program the author ignored in Problems (doc.meta.ignoredDiagnostics), as line suppressions. */
+  private ignoredInProblems(text: string, boardIndex: number, owner: number): OopSuppression[] {
+    const s = this.hooks.getState()
+    const ignored = s.doc.meta.ignoredDiagnostics
+    if (ignored.length === 0) return []
+    const stat = s.doc.world.boards[boardIndex]?.stats[owner]
+    if (!stat) return []
+    return ignoredLintSuppressions(textToCode(text).code, ignored, boardIndex, owner, stat.x, stat.y)
   }
 
   private readOnlyValue = false
@@ -588,7 +615,12 @@ export class CodeEditorController {
     const ref = this.ref
     const s = this.hooks.getState()
     const board = ref ? s.doc.world.boards[ref.boardIndex] : undefined
-    const lines = ref && board?.stats[ref.statIndex] ? suppressedLines(this.text(), s.doc.meta.suppressions, ref.boardIndex, codeOwner(board, ref.statIndex)) : new Set<number>()
+    let lines = new Set<number>()
+    if (ref && board?.stats[ref.statIndex]) {
+      const owner = codeOwner(board, ref.statIndex)
+      const text = this.text()
+      lines = suppressedLines(text, s.doc.meta.suppressions, ref.boardIndex, owner, this.ignoredInProblems(text, ref.boardIndex, owner))
+    }
     const cur = this.view.state.field(suppressedField)
     if (cur.size === lines.size && [...lines].every((l) => cur.has(l))) return
     this.view.dispatch({ effects: setSuppressedEffect.of(lines) })
@@ -598,7 +630,10 @@ export class CodeEditorController {
     if (this.relintTimer) clearTimeout(this.relintTimer)
     this.relintTimer = setTimeout(() => {
       this.relintTimer = null
-      if (!this.destroyed) forceLinting(this.view)
+      if (this.destroyed) return
+      // Mark the lint dirty first: forceLinting only runs a lint that is already pending.
+      this.view.dispatch({ effects: relintEffect.of(null) })
+      forceLinting(this.view)
     }, ms)
   }
 

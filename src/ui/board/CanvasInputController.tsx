@@ -26,12 +26,13 @@ import { focusBoard as focusBoardRegion } from '../input'
 import { boardUiStore } from './boardUiStore'
 import { cellAtPoint } from './geometry'
 import { codeStatAt, handleAtPoint, isRectangularSelection } from './overlayModel'
-import { plotBrushAtCursor } from './placement'
+import { dropElementOnCell } from './placement'
+import { ELEMENT_DRAG_TYPE, readElementDrag } from '../palette/placement'
 import { nextZoomStep } from './geometry'
 import styles from './BoardViewport.module.css'
 
-/** MIME type a palette row puts on dataTransfer when dragged (value: the element ID as decimal text). */
-export const ELEMENT_DRAG_MIME = 'application/x-zgc-element'
+/** MIME type a palette row puts on dataTransfer when dragged (value: the element ID as decimal text): the palette's one constant. */
+export const ELEMENT_DRAG_MIME = ELEMENT_DRAG_TYPE
 
 /** Wheel zoom: accumulate |deltaY| ≥ 60 per step, 150 ms cooldown (§4.6). */
 export const WHEEL_ZOOM_THRESHOLD = 60
@@ -148,6 +149,8 @@ export function CanvasInputController({
   const gesture = useRef<Gesture | null>(null)
   const travel = useRef<{ x: number; y: number } | null>(null)
   const lastHoverCell = useRef<CellPos | null>(null)
+  /** The last hover event delivered to the tool (inside the board, no gesture), re-sent when the board under it changes. */
+  const lastHover = useRef<ToolPointerEvent | null>(null)
   const wheel = useRef({ acc: 0, last: 0 })
   const cbs = useRef({ getGeometry, panBy, zoomAt, focusBoard })
   cbs.current = { getGeometry, panBy, zoomAt, focusBoard }
@@ -218,6 +221,26 @@ export function CanvasInputController({
       (s) => s.spaceHeld,
       () => setCursorStyle(),
     )
+    // Hover previews describe the board shown (§7.0.6, rg-8): when the board under a resting pointer changes
+    // (board switch, undo, a keyboard edit) or the brush does, the tool gets the hover again and recomputes
+    // its preview (Fill's region and count) instead of keeping the previous board's.
+    let rehovering = false
+    const rehover = (): void => {
+      const ev = lastHover.current
+      if (!ev || gesture.current || rehovering) return
+      const s = appStore.getState()
+      if (s.editor.modality !== 'mouse') return
+      const mod = activeToolModule(s.editor.tool)
+      if (!mod) return
+      rehovering = true
+      try {
+        mod.onPointerMove({ ...ev, buttons: 0 }, ctx)
+      } finally {
+        rehovering = false
+      }
+    }
+    const unsubBoard = appStore.subscribe((s) => s.doc.world.boards[s.editor.boardIndex], rehover)
+    const unsubBrush = appStore.subscribe((s) => s.editor.brush, rehover)
     // Space+drag pans in mouse modality (§4.6). Tracking only: never consumes the key.
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== ' ' && e.code !== 'Space') return
@@ -241,6 +264,8 @@ export function CanvasInputController({
       unsubPreview()
       unsubApp()
       unsubUi()
+      unsubBoard()
+      unsubBrush()
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       window.removeEventListener('blur', onBlur)
@@ -320,6 +345,8 @@ export function CanvasInputController({
     if (e.button !== 0 && e.button !== 2) return
     if (!hit.inside && !s.editor.float) return
     gesture.current = { kind: 'tool', mod, pointerId: e.pointerId, button: e.button, last: hit.cell, lastInside: hit.inside }
+    // The hover before the gesture is stale once it ends (the next pointer move sets it again).
+    lastHover.current = null
     capture()
     pointerStore.getState().setDragging(true)
     mod.onPointerDown(makeToolEvent(e, hit, e.button, { clickCount: e.detail, handle: handleAt(e.clientX, e.clientY) }), ctx)
@@ -349,7 +376,9 @@ export function CanvasInputController({
     if (prev && prev.x === hit.cell.x && prev.y === hit.cell.y && hit.inside && tool !== 'select' && tool !== 'hand') return
     lastHoverCell.current = hit.inside ? hit.cell : null
     const mod = activeToolModule(appStore.getState().editor.tool)
-    mod?.onPointerMove(makeToolEvent(e.nativeEvent, hit, -1, { handle: handleAt(e.clientX, e.clientY) }), ctx)
+    const ev = makeToolEvent(e.nativeEvent, hit, -1, { handle: handleAt(e.clientX, e.clientY) })
+    lastHover.current = hit.inside ? ev : null
+    mod?.onPointerMove(ev, ctx)
   }
 
   const finish = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean): void => {
@@ -379,6 +408,7 @@ export function CanvasInputController({
     if (gesture.current) return
     pointerStore.getState().setHover(null)
     lastHoverCell.current = null
+    lastHover.current = null
     travel.current = null
     // Clear the tool's hover ghost (only hover previews exist in mouse modality; keyboard shape previews stay).
     if (appStore.getState().editor.modality === 'mouse') activeToolModule(appStore.getState().editor.tool)?.onCancel(ctx)
@@ -431,15 +461,15 @@ export function CanvasInputController({
   const onDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
     if (!isElementDrag(e)) return
     e.preventDefault()
-    const id = Number.parseInt(e.dataTransfer.getData(ELEMENT_DRAG_MIME), 10)
+    const id = readElementDrag(e.dataTransfer)
     const hit = hitAt(e.clientX, e.clientY)
-    if (!Number.isInteger(id) || id < 0 || id > 255 || !hit || !hit.inside) return
-    const s = appStore.getState()
+    if (id === null || !hit || !hit.inside) return
     cbs.current.focusBoard()
-    // Drop places the element at the drop cell and sets the brush (§4.6, §9.1).
-    s.editor.setCursor(hit.cell.x, hit.cell.y)
-    s.editor.setElement(id, 'drop')
-    plotBrushAtCursor(appStore.getState)
+    // Drop places the element at the drop cell and sets the brush (§4.6), with the palette's rules (§9.1):
+    // an Unsafe element is refused outside Expert and needs the "Place anyway?" popover in Expert.
+    if (dropElementOnCell(appStore.getState, id, hit.cell) === 'confirm') {
+      boardUiStore.getState().openDropConfirm({ element: id, cell: hit.cell, clientX: e.clientX, clientY: e.clientY })
+    }
   }
 
   return (

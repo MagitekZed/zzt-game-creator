@@ -23,6 +23,8 @@ export type { DrawerProps, DrawerResize, DrawerSide } from './Drawer'
 
 export { EmptyState } from './EmptyState'
 export type { EmptyStateProps } from './EmptyState'
+export { PanelLoading } from './PanelLoading'
+export type { PanelLoadingProps } from './PanelLoading'
 
 export { Glyph } from './Glyph'
 export type { GlyphProps } from './Glyph'

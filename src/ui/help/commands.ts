@@ -20,7 +20,7 @@ import { lastMoved, pointerStore } from '../../state/slices/pointer'
 import type { RootState } from '../../state/store'
 import type { CellPos } from '../../state/types'
 import { focusBoard } from '../input'
-import { startTourState, tutorialStore } from './onboarding/tutorialStore'
+import { TUTORIAL_WORLD_NAME, startTourState, tutorialStore } from './onboarding/tutorialStore'
 
 /**
  * The cell context help explains (UI-SPEC §18.1 "Shift+F1 on the canvas
@@ -128,10 +128,13 @@ export function registerCommands(registry: CommandRegistry): void {
       keywords: ['tour', 'onboarding', 'learn'],
       keys: {},
       run: (ctx) => {
+        // From Home there is no open world: create MYFIRST and tour that (UI-SPEC §18.3,
+        // as the Welcome sheet does), never the detached last world, which the tour would edit.
+        if (ctx.get().view.screen !== 'editor') ctx.get().files.newWorld({ name: TUTORIAL_WORLD_NAME })
         const s = ctx.get()
         tutorialStore.getState().reset()
         s.prefs.set('onboarding', startTourState(s.prefs.onboarding))
-        if (s.view.screen !== 'editor') s.view.setScreen('editor')
+        if (ctx.get().view.screen !== 'editor') ctx.get().view.setScreen('editor')
       },
     },
     {

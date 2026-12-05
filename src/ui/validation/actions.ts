@@ -8,9 +8,9 @@ import type { RootState } from '../../state/store'
 import type { UiDiagnostic } from '../../state/types'
 import { DEFAULT_PROBLEMS_FILTER, isIgnorableLevel, locateDiagnostic } from '../../state/validation'
 
-/** Help › Engine rules › <rule> (WP11 resolves the topic). */
+/** Help › Engine rules › <rule> (WP11 topic grammar: 'rule:<ID>'). */
 export function ruleHelpTopic(rule: string): string {
-  return `rules/${rule}`
+  return `rule:${rule}`
 }
 
 /** Applies a fix and confirms it in a toast with Undo. */

@@ -22,7 +22,7 @@ import {
   EXIT_WEST,
   MAX_BOARDS,
 } from '../../core/model'
-import type { Board, World } from '../../core/model'
+import type { Board, Stat, World } from '../../core/model'
 import { E } from '../../core/elements'
 import { createBoard } from '../../core/create'
 import {
@@ -36,6 +36,7 @@ import {
   makeReciprocalExit,
   moveBoard,
   oppositeExit,
+  passageStats,
   setExit,
   setStartBoard,
 } from '../../core/ops'
@@ -45,7 +46,7 @@ import type { SaveMode } from '../../core/format'
 import type { RootState } from '../../state/store'
 import type { ApplyOptions } from '../../state/slices/doc'
 import type { CellPos } from '../../state/types'
-import { deleteMap, insertMap, moveMap, remapMeta } from './indexMap'
+import { deleteMap, insertMap, moveMap, remapMeta, toTitleMap } from './indexMap'
 import type { IndexMap } from './indexMap'
 import { boardLabel, nextUntitledTitle, titleToBstr } from './names'
 
@@ -103,7 +104,12 @@ function refused<T>(get: Get, outcome: OpOutcome<T>): OpOutcome<T> {
   return outcome
 }
 
-/** After a board operation: keep showing the board the user was on (it may have a new number), or switch to `target`. */
+/**
+ * After a board operation: keep showing the board the user was on (it may
+ * have a new number), or switch to `target`. doc.apply's `boardMap` already
+ * renumbered the editor's board references (current, last, inspected), so
+ * this only switches when the board shown must change.
+ */
 function follow(get: Get, map: IndexMap, before: number, target?: number): void {
   const s = get()
   const next = target ?? map(before)
@@ -162,7 +168,7 @@ export function addNewBoard(get: Get, opts: AddBoardOptions = {}): OpOutcome {
       if (!r.ok) throw new Refusal(r.error)
       return { world: r.world, value: r.index }
     },
-    { boardIndex: before, meta: (m) => remapMeta(m, insertMap(at)) },
+    { boardIndex: before, meta: (m) => remapMeta(m, insertMap(at)), boardMap: insertMap(at) },
   )
   if (out.ok) follow(get, insertMap(at), before, out.value)
   return refused(get, out)
@@ -257,6 +263,7 @@ export function addLinkedBoard(get: Get, from: number, dir: number, opts: Linked
     },
     {
       boardIndex: before,
+      boardMap: insertMap(at),
       meta: (m) => {
         const remapped = remapMeta(m, insertMap(at))
         return pos ? { ...remapped, atlasPositions: { ...remapped.atlasPositions, [at]: pos } } : remapped
@@ -292,7 +299,7 @@ export function duplicateBoardAt(get: Get, index: number): OpOutcome {
       const titled = copy.parseError === undefined ? { ...copy, title: titleToBstr(`${label} (copy)`) } : copy
       return { world: replaceBoard(r.world, at, titled), value: r.index }
     },
-    { boardIndex: before, meta: (m) => remapMeta(m, insertMap(at)) },
+    { boardIndex: before, meta: (m) => remapMeta(m, insertMap(at)), boardMap: insertMap(at) },
   )
   if (!out.ok) return refused(get, out)
   follow(get, insertMap(at), before, out.value)
@@ -346,7 +353,7 @@ export function deleteBoardAt(get: Get, index: number, redirectPassagesTo = 0): 
       if (!r.ok) throw new Refusal(r.error)
       return { world: r.world, value: r.report }
     },
-    { boardIndex: before, meta: (m) => remapMeta(m, deleteMap(index)) },
+    { boardIndex: before, meta: (m) => remapMeta(m, deleteMap(index)), boardMap: deleteMap(index) },
   )
   if (!out.ok) return refused(get, out)
   follow(get, deleteMap(index), before)
@@ -395,7 +402,7 @@ export function moveBoardTo(get: Get, from: number, to: number): OpOutcome<Board
       if (!r.ok) throw new Refusal(r.error)
       return { world: r.world, value: r.report }
     },
-    { boardIndex: before, meta: (m) => remapMeta(m, moveMap(from, to)) },
+    { boardIndex: before, meta: (m) => remapMeta(m, moveMap(from, to)), boardMap: moveMap(from, to) },
   )
   if (!out.ok) return refused(get, out)
   follow(get, moveMap(from, to), before)
@@ -404,6 +411,124 @@ export function moveBoardTo(get: Get, from: number, to: number): OpOutcome<Board
   get().view.toast({
     kind: 'info',
     message: `Moved ${name} to ${to}${parts.length ? ` · updated ${parts.join(', ')}` : ''}`,
+    actions: [{ label: 'Undo', commandId: 'edit.undo' }],
+  })
+  return out
+}
+
+/** What making board `index` the title screen does to the links (TitleScreenDialog shows it before asking). */
+export interface TitleSwapPlan {
+  /** Exits that lead to the chosen board: board 0 can't be an exit destination (0 = no exit), so they become 'no exit'. */
+  readonly exitsCleared: readonly BoardRef[]
+  /** The world would start on the new title screen (ZZT shows the title screen, then starts there: W-HDR-2). */
+  readonly startsOnTitle: boolean
+  /** Links on read-only boards that would need renumbering (the operation is refused). */
+  readonly readOnly: readonly BoardRef[]
+}
+
+/**
+ * Pure part of "Use another board as title screen…" (§13.1): board `index`
+ * moves to position 0, boards 0..index-1 move down by one, and every
+ * reference follows its board: passages (P3 0 = the title screen is a real
+ * destination, GAME.PAS BoardPassageTeleport), exits (0 = no exit, so exits
+ * to the chosen board are cleared; ELEMENTS.PAS ElementBoardEdgeTouch) and
+ * the starting board (World.Info.CurrentBoard).
+ */
+export function moveBoardToTitle(world: World, index: number): { world: World; report: BoardOpReport; plan: TitleSwapPlan } {
+  if (!Number.isInteger(index) || index < 1 || index >= world.boards.length) throw new RangeError(`board index ${index} out of range`)
+  const map = toTitleMap(index)
+  const changed: BoardRef[] = []
+  const cleared: BoardRef[] = []
+  const unfixable: BoardRef[] = []
+  const order = [world.boards[index], ...world.boards.slice(0, index), ...world.boards.slice(index + 1)]
+  const boards = order.map((board, bi) => {
+    const opaque = board.parseError !== undefined
+    let exits: number[] | undefined
+    let stats: Stat[] | undefined
+    board.info.exits.forEach((v, dir) => {
+      if (v === 0 || v >= world.boards.length) return // no exit / out of range stays as it is
+      const to = map(v) ?? 0
+      if (to === v) return
+      const ref: BoardRef = { kind: 'exit', board: bi, dir, from: v, to }
+      if (opaque) {
+        unfixable.push({ ...ref, to: v })
+        return
+      }
+      changed.push(ref)
+      if (to === 0) cleared.push(ref)
+      exits ??= board.info.exits.slice()
+      exits[dir] = to
+    })
+    for (const si of passageStats(board)) {
+      const st = board.stats[si] as Stat
+      if (st.p3 >= world.boards.length) continue
+      const to = map(st.p3) ?? st.p3
+      if (to === st.p3) continue
+      const ref: BoardRef = { kind: 'passage', board: bi, stat: si, x: st.x, y: st.y, from: st.p3, to }
+      if (opaque) {
+        unfixable.push({ ...ref, to: st.p3 })
+        continue
+      }
+      changed.push(ref)
+      stats ??= board.stats.slice()
+      stats[si] = { ...st, p3: to }
+    }
+    if (exits === undefined && stats === undefined) return board
+    return { ...board, info: exits === undefined ? board.info : { ...board.info, exits }, stats: stats ?? board.stats }
+  })
+  let info = world.info
+  const cur = world.info.currentBoard
+  if (cur < world.boards.length) {
+    const to = map(cur) ?? cur
+    if (to !== cur) {
+      changed.push({ kind: 'startBoard', board: -1, from: cur, to })
+      info = { ...info, currentBoard: to }
+    }
+  }
+  return {
+    world: { ...world, info, boards },
+    report: { changed, cleared, unfixable },
+    plan: { exitsCleared: cleared, startsOnTitle: info.currentBoard === 0, readOnly: unfixable },
+  }
+}
+
+/**
+ * Board 0's menu › "Use another board as title screen…" (after the
+ * TitleScreenDialog): board `index` becomes board 0 and the old title screen
+ * becomes board 1; passages, exits and the starting board follow their
+ * boards (exits that led to the chosen board become 'no exit'). One undoable
+ * change. Refused when a read-only board holds a link that would need
+ * renumbering.
+ */
+export function useAsTitleScreen(get: Get, index: number): OpOutcome<BoardOpReport> {
+  const s = get()
+  const world = s.doc.world
+  if (index === 0) return { ok: false, error: 'Nothing to change.' }
+  if (!world.boards[index]) return refused(get, { ok: false, error: 'That board does not exist.' })
+  const before = s.editor.boardIndex
+  const name = quote(world, index)
+  const out = applyOp(
+    get,
+    `Use board ${name} as the title screen`,
+    (w) => {
+      const r = moveBoardToTitle(w, index)
+      if (r.report.unfixable.length > 0) {
+        const b = r.report.unfixable[0].board
+        throw new Refusal(`Board ${b} could not be read and is read-only, so its links can't follow the boards. Nothing was changed.`)
+      }
+      return { world: r.world, value: r.report }
+    },
+    { boardIndex: before, meta: (m) => remapMeta(m, toTitleMap(index)), boardMap: toTitleMap(index) },
+  )
+  if (!out.ok) return refused(get, out)
+  follow(get, toTitleMap(index), before, 0)
+  const exits = out.value.cleared.length
+  const parts: string[] = []
+  if (exits) parts.push(`${plural(exits, 'exit')} that led to it now ${exits === 1 ? 'leads' : 'lead'} nowhere`)
+  if (get().doc.world.info.currentBoard === 0) parts.push('the world now starts on the title screen')
+  get().view.toast({
+    kind: exits || parts.length ? 'warning' : 'info',
+    message: `${name} is now the title screen (board 0); the old title screen is board 1${parts.length ? ` · ${parts.join(', ')}` : ''}.`,
     actions: [{ label: 'Undo', commandId: 'edit.undo' }],
   })
   return out
@@ -611,46 +736,5 @@ export function exportBrdBytes(world: World, index: number, mode: SaveMode): Uin
   return serializeBrd(world.boards[index], mode)
 }
 
-/** Saves bytes as a download through a temporary Blob link (no-op without a DOM). */
-export function downloadBytes(bytes: Uint8Array, fileName: string): boolean {
-  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false
-  const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: 'application/octet-stream' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = fileName
-  a.rel = 'noopener'
-  a.style.display = 'none'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-  return true
-}
-
-/** Opens the browser's file picker for one file (resolves null when cancelled or without a DOM). */
-export function pickFile(accept: string): Promise<File | null> {
-  if (typeof document === 'undefined') return Promise.resolve(null)
-  return new Promise((resolve) => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = accept
-    input.style.display = 'none'
-    let settled = false
-    const done = (f: File | null) => {
-      if (settled) return
-      settled = true
-      input.remove()
-      resolve(f)
-    }
-    input.addEventListener('change', () => done(input.files?.[0] ?? null))
-    input.addEventListener('cancel', () => done(null))
-    document.body.appendChild(input)
-    input.click()
-  })
-}
-
-/** Reads a File (or Blob) into bytes. */
-export async function readFileBytes(file: Blob): Promise<Uint8Array> {
-  return new Uint8Array(await file.arrayBuffer())
-}
+// One download / picker / read helper for the whole app (state/persistence/fileAccess).
+export { downloadBytes, pickWithInput as pickFile, readFileBytes } from '../../state/persistence/fileAccess'

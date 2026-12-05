@@ -7,6 +7,15 @@ import { CommandRegistry } from '../../../state/commands'
 import { appStore } from '../../../state/store'
 import { withTile } from '../../../state/testUtils'
 import { E } from '../../../core/elements'
+import { placeSingle } from '../../tools'
+
+function resize(width: number, height: number) {
+  act(() => {
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+  })
+}
 
 afterEach(() => cleanup())
 
@@ -71,6 +80,51 @@ describe('AppShell (full app)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Home/ }))
     expect(appStore.getState().view.screen).toBe('home')
     expect(screen.queryByTestId('ToolRail')).toBeNull()
+    stop()
+  })
+
+  it('short windows keep the tool options: a slim row below XL, the merged TopBar at XL (review ux-1)', () => {
+    const { stop } = mountApp()
+    resize(1366, 700)
+    expect(screen.queryByTestId('CenterHeader')).not.toBeNull() // the merged view controls
+    const row = screen.getByTestId('ToolOptionsRow')
+    expect(within(row).getByRole('group', { name: 'Tool options' })).toBeTruthy()
+    resize(1920, 700)
+    expect(screen.queryByTestId('ToolOptionsRow')).toBeNull()
+    expect(within(screen.getByTestId('TopBar')).getByRole('group', { name: 'Tool options' })).toBeTruthy()
+    resize(1920, 960)
+    expect(screen.queryByTestId('ToolOptionsRow')).toBeNull()
+    stop()
+  })
+
+  it('the Help drawer opens on Home too (review xp-25)', async () => {
+    const { stop } = mountApp()
+    act(() => appStore.getState().view.setScreen('home'))
+    expect(document.querySelector('[data-region="help"]')).toBeNull()
+    act(() => appStore.getState().view.openHelp('about'))
+    await waitFor(() => expect(document.querySelector('[data-region="help"]')).not.toBeNull())
+    act(() => appStore.getState().view.closeHelp())
+    stop()
+  })
+
+  it('in Focus mode an Essentials passage still gets its destination popover (review xp-7)', async () => {
+    const { stop } = mountApp()
+    resize(1920, 960)
+    act(() => {
+      appStore.getState().prefs.set('placementPrompts', 'essentials')
+      appStore.getState().editor.switchBoard(1, { via: 'api' })
+      appStore.getState().view.setLayout({ focusMode: true })
+    })
+    await waitFor(() => expect(screen.queryByTestId('ToolRail')).toBeNull())
+    act(() => {
+      placeSingle(appStore.getState, { x: 20, y: 5 }, 'palette', { ...appStore.getState().editor.brush, element: E.PASSAGE })
+    })
+    expect(appStore.getState().editor.placementPrompt?.element).toBe(E.PASSAGE)
+    expect(await screen.findByRole('dialog', { name: 'Where does this passage lead?' })).toBeTruthy()
+    // Focus mode stays on: the popover floats over the board.
+    expect(appStore.getState().view.layout.focusMode).toBe(true)
+    act(() => appStore.getState().editor.acceptPrompt())
+    act(() => appStore.getState().view.setLayout({ focusMode: false }))
     stop()
   })
 })

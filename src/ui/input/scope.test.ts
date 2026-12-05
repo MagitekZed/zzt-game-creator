@@ -38,6 +38,13 @@ describe('resolveScope (§4.1 priority)', () => {
     expect(resolveScope({ ...base, domScopes: ['global'] })).toBe('global')
     expect(resolveScope({ ...base, domScopes: ['sidebar'] })).toBe('board')
   })
+
+  it('with no board on screen (Home) a would-be board scope is global; other scopes stay', () => {
+    expect(resolveScope({ ...base, noBoard: true })).toBe('global')
+    expect(resolveScope({ ...base, domScopes: ['board'], noBoard: true })).toBe('global')
+    expect(resolveScope({ ...base, editable: true, noBoard: true })).toBe('text')
+    expect(resolveScope({ ...base, modalOpen: true, noBoard: true })).toBe('dialog')
+  })
 })
 
 describe('isModalityKey (§4.2)', () => {

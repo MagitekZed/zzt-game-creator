@@ -135,7 +135,8 @@ describe('command palette (§16.2)', () => {
     const r = commandItems(env, 'focus')
     expect(r[0]).toMatchObject({ title: 'Focus mode', checked: false })
     expect(commandItems(env, 'expert')[0].title).toBe('Expert mode')
-    expect(paletteItems(env, '?keyboard', 'commands').items.every((i) => i.detail === 'Help')).toBe(true)
+    // '?' lists Help commands and help topics (xp-27); topic items open the Help drawer.
+    expect(paletteItems(env, '?keyboard', 'commands').items.every((i) => i.detail === 'Help' || i.action.type === 'help')).toBe(true)
   })
 
   it('elements hide unsafe ones in Basic', () => {

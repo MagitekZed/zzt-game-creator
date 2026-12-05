@@ -10,7 +10,7 @@ import { setExit } from '../../core/ops'
 import { appStore } from '../../state/store'
 import { withStat, withTile, worldWithBoards } from '../../state/testUtils'
 import type { DialogState } from '../../state/types'
-import { BrdImportDialog, ClearBoardDialog, DeleteBoardDialog, TransferDialog } from './BoardDialogs'
+import { BrdImportDialog, ClearBoardDialog, DeleteBoardDialog, TransferDialog, leadsHereText } from './BoardDialogs'
 import { boardTitleText } from './names'
 
 function load(world: World): void {
@@ -125,5 +125,15 @@ describe('.BRD transfer', () => {
     expect(screen.getByText(/Replace board 2 'Board 2'/)).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Export' }))
     expect(screen.getByRole('textbox', { name: 'File name' })).toBeTruthy()
+  })
+})
+
+describe('leadsHereText (ba-14)', () => {
+  it('agrees the verb with the total', () => {
+    expect(leadsHereText(0, 1)).toBe('1 exit leads here.')
+    expect(leadsHereText(1, 0)).toBe('1 passage leads here.')
+    expect(leadsHereText(1, 1)).toBe('1 passage and 1 exit lead here.')
+    expect(leadsHereText(0, 2)).toBe('2 exits lead here.')
+    expect(leadsHereText(0, 0)).toBe('No exits or passages lead here.')
   })
 })

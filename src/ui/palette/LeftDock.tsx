@@ -14,7 +14,8 @@ import type { LeftTab } from '../../state/types'
 import { IconButton, Popover, ResizeHandle, TabPanel, Tabs, Tooltip } from '../primitives'
 import { LayersIcon, PanelLeftIcon } from '../icons'
 import { regionProps } from '../input'
-import { BoardsTab } from '../boards'
+import { BoardsTab } from '../boards/BoardsTab'
+import { revealLeftDock } from '../shell/dockAccess'
 import { BrushPanel, BrushWell } from './BrushPanel'
 import { ColourPair } from './ColourPicker'
 import { MatrixHost } from './ColourMatrix'
@@ -37,6 +38,16 @@ function persistLayout(patch: { leftWidth?: number; leftCollapsed?: boolean }): 
 export function setLeftDockCollapsed(collapsed: boolean): void {
   appStore.getState().view.setLayout({ leftCollapsed: collapsed, ...(collapsed ? {} : { focusMode: false }) })
   persistLayout({ leftCollapsed: collapsed })
+}
+
+/**
+ * The MiniToolbelt brush chip (ux-3): show the dock again when the user
+ * collapsed it; when the dock can't be laid out (the Code panel squeezes it,
+ * or below 1280 px) toggle it as the shell's left overlay flyout.
+ */
+function showLeftDockFromChip(): void {
+  if (appStore.getState().view.layout.leftCollapsed) setLeftDockCollapsed(false)
+  revealLeftDock(appStore.getState, { toggle: true })
 }
 
 export function LeftDock() {
@@ -97,7 +108,7 @@ export function MiniToolbelt() {
   return (
     <div className={styles.belt} ref={(el) => void (self.current = el)} data-scope="global" data-testid="MiniToolbelt" aria-label="Brush" role="group">
       <Tooltip content={`Brush: ${elementLabel(brush.element)} ${hexByte(brush.colour)} · show the left dock`} side="right" describe={false}>
-        <button type="button" className={styles.chip} aria-label={`Brush ${elementLabel(brush.element)}. Show the left dock`} onClick={() => setLeftDockCollapsed(false)}>
+        <button type="button" className={styles.chip} aria-label={`Brush ${elementLabel(brush.element)}. Show the left dock`} onClick={showLeftDockFromChip}>
           <BrushWell scale={2} className={styles.chipWell} />
         </button>
       </Tooltip>

@@ -1,17 +1,18 @@
 /**
- * Settings dialog (UI-SPEC §21; Ctrl+, · 720×560, left nav): General ·
- * Keyboard (preset + KeymapEditor) · Editing · View · Code · Validation ·
- * Playtest · Storage. Every control writes prefs immediately (prefs persist
+ * Settings dialog (UI-SPEC §21; Ctrl+, · 720×560, left nav): General (incl.
+ * UI scale) · Keyboard (preset + KeymapEditor) · Editing · View · Code ·
+ * Validation · Playtest · Storage (incl. the stored worlds, with sizes and
+ * Delete). Every control writes prefs immediately (prefs persist
  * in localStorage). Dialog kind 'settings'; `dialog.props.section` opens a
  * section directly (StatusBar preset chip → Keyboard).
  */
 
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useCommandRegistry } from '../../state/commands'
 import { KEYMAP_PRESETS } from '../../state/keymaps'
 import type { PrefsState } from '../../state/slices/prefs'
 import { DEFAULT_PREFS } from '../../state/slices/prefs'
-import { appStore, useStore } from '../../state/store'
+import { appStore, useStore, useStoreShallow } from '../../state/store'
 import type { DialogState, OverlayFlags } from '../../state/types'
 import { DEFAULT_OVERLAYS } from '../../state/slices/view'
 import { useRegistryVersion, useRunCommand } from '../input/useCommand'
@@ -104,6 +105,7 @@ function General() {
           { value: 'off', label: 'Off' },
         ]}
       />
+      <UiScale />
       <Toggle k="showTips" label="Show tips" description="One-time hints the first time you meet something new." />
       <Toggle k="announceCursor" label="Announce the cursor tile" description="Screen readers read the tile under the keyboard cursor." />
       {registry.has('help.restartTutorial') && (
@@ -117,13 +119,38 @@ function General() {
   )
 }
 
+/** §21 General: UI scale 100 / 112.5 / 125 % (text scaling; board zoom is independent). */
+export const UI_SCALE_OPTIONS: readonly { readonly value: number; readonly label: string }[] = [
+  { value: 1, label: '100%' },
+  { value: 1.125, label: '112.5%' },
+  { value: 1.25, label: '125%' },
+]
+
+function UiScale() {
+  const scale = usePref('uiScale')
+  return (
+    <Row label="UI scale" description="Text size of the editor's panels. Board zoom is separate.">
+      <Segmented
+        className={styles.seg}
+        aria-label="UI scale"
+        size="sm"
+        value={String(scale)}
+        options={UI_SCALE_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
+        onChange={(v) => setPref('uiScale', Number(v))}
+      />
+    </Row>
+  )
+}
+
 function Keyboard() {
+  // Subscribed, so the description follows the chosen preset.
+  const keymap = usePref('keymap')
   return (
     <>
       <Choice
         k="keymap"
         label="Preset"
-        description={KEYMAP_PRESETS.find((p) => p.id === appStore.getState().prefs.keymap)?.description}
+        description={KEYMAP_PRESETS.find((p) => p.id === keymap)?.description}
         options={KEYMAP_PRESETS.map((p) => ({ value: p.id, label: p.label, tooltip: p.description }))}
       />
       <Toggle k="zztCursor" label="ZZT cursor (┼)" description="Draw the keyboard cursor like ZZT's editor, blinking." />
@@ -186,6 +213,7 @@ function Editing() {
 
 function View() {
   const defaults = usePref('defaultOverlays')
+  const expert = useStore((s) => s.prefs.experience === 'expert')
   const setDefault = (k: Exclude<keyof OverlayFlags, 'blink'>, on: boolean) => setPref('defaultOverlays', { ...defaults, [k]: on })
   return (
     <>
@@ -213,7 +241,8 @@ function View() {
       <p className={styles.note}>Which overlays are on when the editor starts.</p>
       {OVERLAY_INFO.filter((o) => o.key !== 'rulers').map((o) => {
         const k = o.key as Exclude<keyof OverlayFlags, 'blink'>
-        const on = defaults[k] ?? DEFAULT_OVERLAYS[k]
+        // Stats under tiles defaults to on in Expert mode (§5.3).
+        const on = defaults[k] ?? (k === 'statsUnder' ? expert : DEFAULT_OVERLAYS[k])
         return <Switch key={o.key} checked={on} onChange={(c) => setDefault(k, c)} label={o.name} description={o.description} rowClassName={styles.switchRow} />
       })}
     </>
@@ -297,6 +326,63 @@ function Playtest() {
   )
 }
 
+/** '84 KB' / '912 bytes'. */
+export function storedSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes.toLocaleString('en-US')} bytes`
+  return `${Math.round(bytes / 1024).toLocaleString('en-US')} KB`
+}
+
+/** §21 Storage: "Manage stored worlds (sizes, delete)". Delete asks first (files.requestDelete). */
+function StoredWorlds() {
+  const recent = useStoreShallow((s) => s.files.recent)
+  const currentKey = useStore((s) => s.files.currentKey)
+  const storage = useStore((s) => s.files.storage)
+  useEffect(() => {
+    void appStore.getState().files.refreshRecent()
+  }, [])
+  // Every recent world has a copy stored here (also those linked to a file).
+  const stored = recent
+  return (
+    <>
+      <Heading>Stored worlds</Heading>
+      <p className={styles.note}>
+        {storage === 'memory'
+          ? "This browser isn't keeping worlds between visits (a private window?): save .ZZT files."
+          : 'Worlds kept in this browser. Deleting one does not touch .ZZT files on your computer.'}
+      </p>
+      {stored.length === 0 ? (
+        <p className={styles.empty}>No worlds are stored in this browser yet.</p>
+      ) : (
+        <ul className={styles.worlds} aria-label="Stored worlds">
+          {stored.map((r) => {
+            const open = r.id === currentKey
+            const name = r.fileName ?? `${r.name || 'UNTITLED'}.ZZT`
+            return (
+              <li key={r.id} className={styles.world}>
+                <span className={styles.worldName}>{name}</span>
+                <span className={styles.worldSize}>{storedSize(r.sizeBytes)}</span>
+                <span className={styles.worldMeta}>
+                  {r.boardCount} board{r.boardCount === 1 ? '' : 's'}
+                  {open ? ' · open now' : ''}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={open}
+                  aria-label={open ? `${name} is open; close it to delete it` : `Delete ${name} from this browser`}
+                  onClick={() => appStore.getState().files.requestDelete(r.id)}
+                >
+                  Delete…
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </>
+  )
+}
+
 function Storage() {
   const kept = usePref('snapshotsKept')
   return (
@@ -305,6 +391,7 @@ function Storage() {
         <NumberField aria-label="Snapshots kept" value={kept} min={1} max={100} onChange={(v) => setPref('snapshotsKept', v)} stepper />
       </Row>
       <Toggle k="promptOnClose" label="Ask before closing the tab with changes not saved to a file" description="Your work is autosaved in this browser either way." />
+      <StoredWorlds />
     </>
   )
 }

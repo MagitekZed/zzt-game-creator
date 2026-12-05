@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { E } from '../../core/elements'
 import { removeStat } from '../../core/ops'
 import type { World } from '../../core/model'
@@ -9,7 +9,11 @@ import { CodeEditorController, FLUSH_MS, SEAL_AFTER_BLUR_MS } from './controller
 import type { CaretInfo, ControllerHooks } from './controller'
 import { CodeSession, programCode, withProgramCode } from './session'
 import type { CodeProblem } from './problems'
-import { LF_GLYPH } from './codeText'
+import { LF_GLYPH, textToCode } from './codeText'
+import { problemsFor } from './problems'
+import { suppressedField } from './cmExtensions'
+import { hashString } from '../../state/validation/ids'
+import { ignoredLintSuppressions } from '../../state/validation/suppressions'
 
 function world(): World {
   let w = worldWithBoards(2)
@@ -64,6 +68,19 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     expect(ctl.text()).toBe('@guard\n#end\n:touch\nHello')
     expect(caret?.lines).toBe(4)
     expect(caret?.bytes).toBe(25)
+  })
+
+  it('pushes pending typing synchronously when the editor DOM loses focus (before a board stroke begins)', () => {
+    const end = ctl.view.state.doc.length
+    ctl.view.dispatch({ changes: { from: end, insert: '!' }, userEvent: 'input.type' })
+    expect(programCode(store.getState().doc.world, guard)).toBe('@guard\r#end\r:touch\rHello\r')
+    ctl.view.contentDOM.dispatchEvent(new FocusEvent('blur'))
+    expect(programCode(store.getState().doc.world, guard)).toBe('@guard\r#end\r:touch\rHello!\r')
+    // The stroke that follows seals the program edit as its own entry.
+    store.getState().doc.begin('Draw 1 tile', undefined, { boardIndex: 1 })
+    store.getState().doc.update((w) => withTile(w, 1, 1, 1, E.SOLID, 0x0e))
+    store.getState().doc.commit()
+    expect(store.getState().history.past.map((h) => h.label)).toEqual(['Edit program: @guard', 'Draw 1 tile'])
   })
 
   it('pushes typing after 300 ms into one transaction, sealed after 2 s idle after blur', () => {
@@ -121,6 +138,18 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     expect(caret?.col).toBe(2)
   })
 
+  it('measures text-window width only on text lines (empty lines included)', () => {
+    ctl.setText('@guard\n#end\n\nHello')
+    ctl.reveal({ line: 1 })
+    expect(caret?.limit).toBeNull()
+    ctl.reveal({ line: 2 })
+    expect(caret?.limit).toBeNull()
+    ctl.reveal({ line: 3 })
+    expect(caret).toMatchObject({ measured: 0, limit: 42 })
+    ctl.reveal({ line: 4 })
+    expect(caret).toMatchObject({ measured: 5, limit: 42 })
+  })
+
   it('read-only programs (opaque boards) are not editable', () => {
     ctl.setBuffer(door, programCode(store.getState().doc.world, door), true, 'Program of @door')
     expect(ctl.readOnly).toBe(true)
@@ -135,6 +164,54 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     expect(store.getState().doc.meta.suppressions).toHaveLength(1)
     ctl.unignoreLine(3)
     expect(store.getState().doc.meta.suppressions).toHaveLength(0)
+  })
+
+  it("a lint finding ignored in Problems is hidden in the editor; un-ignoring the line brings it back", () => {
+    ctl.setText('@guard\n#end\n:touch\n#send nowhere')
+    ctl.flush()
+    const id = `o|L65|1|1|10,5|${hashString('#send nowhere')}`
+    const text = ctl.text()
+    expect(problemsFor(text, { world: store.getState().doc.world, boardIndex: 1, statIndex: 1 }).some((p) => p.rule === 'L65')).toBe(true)
+    store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [id] }))
+    expect([...ctl.view.state.field(suppressedField)]).toEqual([3])
+    const sup = ignoredLintSuppressions(textToCode(text).code, store.getState().doc.meta.ignoredDiagnostics, 1, 1, 10, 5)
+    expect(problemsFor(text, { world: store.getState().doc.world, boardIndex: 1, statIndex: 1, suppressions: sup }).some((p) => p.rule === 'L65')).toBe(false)
+    ctl.unignoreLine(3)
+    expect(store.getState().doc.meta.ignoredDiagnostics).toEqual([])
+    expect([...ctl.view.state.field(suppressedField)]).toEqual([])
+  })
+
+  it('re-lints at once (no keystroke) when a finding is ignored or unignored, here or in Problems (rg-1)', async () => {
+    // jsdom has no Range layout; CodeMirror measures on the (faked) animation frame.
+    const proto = Range.prototype as unknown as Record<string, unknown>
+    const saved = { rects: proto.getClientRects, box: proto.getBoundingClientRect }
+    proto.getClientRects = () => []
+    proto.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 })
+    onTestFinished(() => {
+      proto.getClientRects = saved.rects
+      proto.getBoundingClientRect = saved.box
+    })
+    ctl.setText('@guard\n#end\n:touch\n#send nowhere')
+    ctl.flush()
+    await vi.advanceTimersByTimeAsync(1000)
+    const hasL65 = (): boolean => problems.some((p) => p.rule === 'L65')
+    expect(hasL65()).toBe(true)
+    // Problems' Ignore.
+    const id = `o|L65|1|1|10,5|${hashString('#send nowhere')}`
+    store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [id] }))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(hasL65()).toBe(false)
+    // Unignore from the store (validation.unignore).
+    store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [] }))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(hasL65()).toBe(true)
+    // "Ignore on this line" from the Code panel.
+    ctl.ignore('L65', 3)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(hasL65()).toBe(false)
+    ctl.unignoreLine(3)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(hasL65()).toBe(true)
   })
 
   it('follows its stat when a lower stat is removed, so pending typing lands in the right program', () => {

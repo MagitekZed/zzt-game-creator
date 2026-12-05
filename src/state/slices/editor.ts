@@ -62,6 +62,7 @@ import type {
 } from '../types'
 import { PATTERN_COUNT, SLOT_COUNT } from '../types'
 import { pointerStore } from './pointer'
+import { isEditLocked } from './docLock'
 
 // ---------------------------------------------------------------------------
 // State and actions
@@ -133,15 +134,21 @@ export interface EditorActions {
   /** Select every cell with the same element and colour as (x, y). */
   selectSimilar(x: number, y: number): void
   clearSelection(): void
-  /** Lift the selection into a float (Move) or a copy offset +1,+1 (Duplicate). Needs floatOps. */
+  /**
+   * Lift the selection into a float (Move) or a copy offset +1,+1 (Duplicate). Needs floatOps.
+   * False when nothing was lifted (no selection, opaque board, or the document refused the transaction).
+   */
   liftFloat(opts?: { copy?: boolean }): boolean
-  /** Paste a clip as a float at the cursor (keyboard) / hover cell (mouse), or `at`. */
+  /** Paste a clip as a float at the cursor (keyboard) / hover cell (mouse), or `at`. False when refused. */
   pasteFloat(clip: ClipRef, opts?: { inPlace?: boolean; at?: CellPos }): boolean
   moveFloat(dx: number, dy: number): void
   setFloatOption<K extends FloatOptionKey>(k: K, v: Float[K]): void
   /** Stamp the float and commit its transaction; false (float kept, HUD shows why) when the stamp is refused. */
   commitFloat(): boolean
-  /** Drop the float and restore the board byte-exactly (cancels its transaction). */
+  /**
+   * Drop the float and restore the board byte-exactly (cancels its transaction).
+   * The selection held before the float was made comes back (§4.3: clearing it is the next Esc).
+   */
   cancelFloat(): boolean
   /**
    * Implicit commit (tool switch, board switch, a new document change):
@@ -835,7 +842,8 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
       const bi = st.editor.boardIndex
       const clip = ops.copy(board, sel, { worldId: st.doc.worldId, boardIndex: bi })
       const copy = opts.copy === true
-      st.doc.begin(`${copy ? 'Duplicate' : 'Move'} ${clip.w}×${clip.h}`, undefined, { boardIndex: bi })
+      // Refused in a read-only tab (§15.3 Multi-tab): no float, the selection stays.
+      if (!st.doc.begin(`${copy ? 'Duplicate' : 'Move'} ${clip.w}×${clip.h}`, undefined, { boardIndex: bi })) return false
       if (!copy) {
         const lifted = ops.lift(board, sel)
         get().doc.update((w) => replaceBoard(w, bi, lifted))
@@ -853,6 +861,7 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
           skipEmpty: false,
           underMode: 'keep',
           clipped: floatClippedCells(pos.x, pos.y, clip.w, clip.h),
+          prevSelection: sel,
         },
       })
       return true
@@ -868,7 +877,8 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
       const hover = pointerStore.getState().hover
       const at = opts.at ?? (st.editor.modality === 'mouse' && hover ? hover : st.editor.cursor)
       const pos = clampFloatPos(at.x, at.y, clip.w, clip.h)
-      st.doc.begin(`Paste ${clip.w}×${clip.h}`, undefined, { boardIndex: st.editor.boardIndex })
+      const prevSelection = st.editor.selection
+      if (!st.doc.begin(`Paste ${clip.w}×${clip.h}`, undefined, { boardIndex: st.editor.boardIndex })) return false
       setEditor((e) => ({
         selection: null,
         float: {
@@ -880,6 +890,7 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
           skipEmpty: false,
           underMode: 'keep',
           clipped: floatClippedCells(pos.x, pos.y, clip.w, clip.h),
+          prevSelection,
         },
       }))
       return true
@@ -924,9 +935,14 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
     },
 
     cancelFloat() {
-      if (!get().editor.float) return false
+      const f = get().editor.float
+      if (!f) return false
       setEditor({ float: null })
       if (get().doc.txn) get().doc.cancel()
+      // Esc cancels the float first; the selection it came from is cleared by the next Esc (§4.3).
+      // A selection made while floating (Select tool) wins.
+      const e = get().editor
+      if (f.prevSelection && !e.selection && e.boardIndex === f.boardIndex) setEditor({ selection: f.prevSelection })
       return true
     },
 
@@ -962,6 +978,8 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
       const board = s.doc.world.boards[ref.boardIndex]
       const i = tileIndex(ref.x, ref.y)
       if (!board || i < 0) return
+      // A refused placement in a read-only tab (§15.3) opened no transaction: nothing to prompt for.
+      if (!s.doc.txn && isEditLocked(s)) return
       const element = board.elements[i]
       const fields = promptFieldsFor(element)
       if (fields.length === 0) {

@@ -75,7 +75,7 @@ const NOTES: Readonly<Record<number, ElementNote>> = {
   [E.BOARD_EDGE]: {
     summary: 'The invisible ring around every board. Walking into it takes the player to the board linked in that direction.',
     quirks: [
-      'ZZT’s editor cannot place it. Inside the playfield it acts as an invisible, impassable tile.',
+      'ZZT’s editor cannot place it. Inside the playfield it blocks creatures and shots; when the player walks into it, ZZT takes the board’s exit in that direction (it is a wall if that exit is not set).',
       '#put, #change or #become with a colour but no element name silently create a board edge.',
     ],
     rules: ['E-SPEC', 'L34'],

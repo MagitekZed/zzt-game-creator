@@ -9,6 +9,7 @@ import type { UiDiagnostic } from '../../state/types'
 import { blockedEntries, entryBlocked, exitChip } from './exits'
 import {
   blinkCellIndices,
+  blinkRayCells,
   colouredEmpties,
   handleAtPoint,
   invalidCells,
@@ -175,5 +176,57 @@ describe('exits (§5.2, P-EXIT)', () => {
     expect(entryBlocked(E.EMPTY)).toBe(false)
     expect(entryBlocked(E.GEM)).toBe(false)
     expect(entryBlocked(E.PLAYER)).toBe(false)
+  })
+})
+
+describe('blinkRayCells (§10.2, ELEMENTS.PAS ElementBlinkWallTick)', () => {
+  function wallAt(stepX: number, stepY: number): World {
+    let w = worldWithBoards(2)
+    w = withTile(w, 1, 10, 10, E.BLINK_WALL, 0x0e)
+    w = withStat(w, 1, { x: 10, y: 10, stepX, stepY, p1: 4, p2: 4 })
+    return w
+  }
+  const xs = (cells: { x: number; y: number }[]): string => cells.map((c) => `${c.x},${c.y}`).join(' ')
+
+  it('runs through Empty cells to the board edge', () => {
+    const b = wallAt(1, 0).boards[1]
+    const cells = blinkRayCells(b, 10, 10)
+    expect(cells[0]).toEqual({ x: 11, y: 10 })
+    expect(cells.at(-1)).toEqual({ x: 59, y: 10 }) // the default border wall at x = 60 stops it
+    expect(cells).toHaveLength(49)
+  })
+
+  it('goes north/south too and stops at non-destructible tiles', () => {
+    let w = wallAt(0, -1)
+    w = withTile(w, 1, 10, 6, E.NORMAL, 0x0e)
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('10,9 10,8 10,7')
+  })
+
+  it('destroys destructibles (statless, or a stat over Empty) but stops at one whose Under is not Empty', () => {
+    let w = wallAt(1, 0)
+    w = withTile(w, 1, 12, 10, E.GEM, 0x0b)
+    w = withTile(w, 1, 14, 10, E.LION, 0x0c)
+    w = withStat(w, 1, { x: 14, y: 10 })
+    w = withTile(w, 1, 16, 10, E.LION, 0x0c)
+    w = withStat(w, 1, { x: 16, y: 10, underElement: E.FAKE, underColor: 0x0e })
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('11,10 12,10 13,10 14,10 15,10')
+  })
+
+  it('stops at the player and draws nothing for a zero step or a non-wall cell', () => {
+    const w = wallAt(-1, 0)
+    const p = w.boards[1].stats[0] // (30, 12): not on row 10
+    expect(p.y).not.toBe(10)
+    let w2 = withTile(w, 1, 7, 10, E.PLAYER, 0x1f)
+    w2 = { ...w2, boards: w2.boards.map((b, i) => (i === 1 ? { ...b, stats: [{ ...b.stats[0], x: 7, y: 10 }, ...b.stats.slice(1)] } : b)) }
+    expect(xs(blinkRayCells(w2.boards[1], 10, 10))).toBe('9,10 8,10')
+    expect(blinkRayCells(wallAt(0, 0).boards[1], 10, 10)).toEqual([])
+    expect(blinkRayCells(w.boards[1], 11, 10)).toEqual([])
+  })
+
+  it('treats a ray of the wall’s own colour already there as part of the ray', () => {
+    let w = wallAt(1, 0)
+    w = withTile(w, 1, 11, 10, E.BLINK_RAY_EW, 0x0e)
+    w = withTile(w, 1, 13, 10, E.BLINK_RAY_EW, 0x0c)
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('11,10 12,10')
   })
 })

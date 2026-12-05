@@ -23,6 +23,7 @@ import { renderTile } from './glyphs'
 import { PanelLeftIcon, PanelRightIcon, TOOL_ICONS } from './icons'
 import { ModeChips } from './ModeChip'
 import { shellStore, useShell } from './shellStore'
+import { revealLeftDock } from './dockAccess'
 import styles from './ToolRail.module.css'
 
 export const TOOL_NAMES: Readonly<Record<ToolId, string>> = {
@@ -163,10 +164,8 @@ function BrushChip() {
         className={styles.brush}
         aria-label={`Brush: ${name}. Show the brush panel`}
         onClick={() => {
-          const s = appStore.getState()
-          // Collapsed by the user: show it again. Squeezed by the Code panel: open it as a flyout over the canvas.
-          if (s.view.layout.leftCollapsed) s.view.setLayout({ leftCollapsed: false })
-          else shellStore.getState().setFlyout(shellStore.getState().flyout === 'left' ? null : 'left')
+          // Collapsed by the user: show it again. Squeezed by the Code panel (or < 1280 px): toggle it as a flyout over the canvas.
+          revealLeftDock(appStore.getState, { toggle: true })
         }}
       >
         <Glyph char={char} attr={attr} scale={2} />

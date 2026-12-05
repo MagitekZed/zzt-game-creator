@@ -17,6 +17,8 @@ import type { MenuEntry } from '../primitives'
 import { CloseIcon, CodeIcon, MaximizeIcon, MinimizeIcon, MoreIcon } from '../icons'
 import { focusBoard, regionProps, scopeProps, useCommandKeyLabel } from '../input'
 import { getState, useStore } from '../../state/store'
+import { HUD_EDIT_LOCKED, selectIsEditLocked } from '../../state/selectors'
+import { registerPendingInput } from '../../state/pendingInput'
 import type { CodeBufferRef } from '../../state/slices/code'
 import { CP437_TO_UNICODE } from '../../core/cp437'
 import { ZztOopEditor } from './ZztOopEditor'
@@ -81,6 +83,7 @@ function hud(text: string, kind: 'info' | 'warning' | 'refusal' = 'info'): void 
 function pushRefusedText(r: PushResult): string | null {
   if (r === 'too-long') return 'This program is longer than 32,767 bytes, the most ZZT can store. Shorten it to keep your changes.'
   if (r === 'readonly') return 'This board could not be read completely, so it cannot be edited.'
+  if (r === 'locked') return HUD_EDIT_LOCKED
   return null
 }
 
@@ -160,7 +163,9 @@ export function CodePanel() {
   const board = useStore((s) => (bi >= 0 ? s.doc.world.boards[bi] : undefined))
   const stat = board?.stats[si]
   const code = useMemo(() => (board && stat ? resolveCode(board, si) : ''), [board, stat, si])
-  const readOnly = board?.parseError !== undefined
+  // Opaque board, or a read-only tab (§15.3 Multi-tab: another tab holds the world's lock).
+  const locked = useStore(selectIsEditLocked)
+  const readOnly = board?.parseError !== undefined || locked
   const name = programDisplayName(board, si)
   const tile = board && stat ? tileIndex(stat.x, stat.y) : -1
   const kind: 'object' | 'scroll' = board && tile >= 0 && board.elements[tile] === E.SCROLL ? 'scroll' : 'object'
@@ -291,8 +296,9 @@ export function CodePanel() {
         const pos = controller.caret()
         const program = controller.view.state.field(analysisField).program
         const tok = program.tokens.find((t) => t.from <= pos && pos <= t.to && t.kind === 'command')
-        const word = tok ? controller.view.state.doc.sliceString(tok.from, tok.to).toLowerCase() : ''
-        getState().view.openHelp(word ? `zzt-oop/${word}` : 'zzt-oop')
+        const word = tok ? controller.view.state.doc.sliceString(tok.from, tok.to).toLowerCase().replace(/^#/, '').trim() : ''
+        // Help › Commands A–Z at that command (WP11 topic grammar 'oop:command:<word>').
+        getState().view.openHelp(word ? `oop:command:${word}` : 'zzt-oop')
       },
       gotoDefinition: () => {
         const ok = controller.goToDefinition()
@@ -301,7 +307,10 @@ export function CodePanel() {
       },
     }
     setActiveCodeEditor(api)
+    // Save / export / play first push the last ≤300 ms of typing into the document (st-9).
+    const unregister = registerPendingInput(() => controller.flush())
     return () => {
+      unregister()
       // Another panel instance may have registered meanwhile (a shell animating one out while another mounts).
       if (getActive() === api) setActiveCodeEditor(null)
     }

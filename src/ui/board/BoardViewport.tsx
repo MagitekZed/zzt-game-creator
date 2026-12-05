@@ -16,6 +16,8 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import type { Board } from '../../core/model'
 import type { BlinkMode } from '../../state/types'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
+import { E } from '../../core/elements'
+import { TILE_BORDER } from '../../core/create'
 import { appStore, useStore } from '../../state/store'
 import { getEditorServices, isCoreClip } from '../../state/slices/editor'
 import { useDevicePixelRatio } from '../primitives'
@@ -25,6 +27,7 @@ import { BoardCanvas } from './BoardCanvas'
 import { BoardContextMenu } from './BoardContextMenu'
 import { boardUiStore } from './boardUiStore'
 import { CanvasInputController } from './CanvasInputController'
+import { DropConfirmPopover } from './DropConfirmPopover'
 import { ElementMenuPopover } from './ElementMenuPopover'
 import { ExitChips } from './ExitChips'
 import { FindOnBoardPopover } from './FindOnBoardPopover'
@@ -319,7 +322,9 @@ export function BoardViewport() {
           mode={overlays.invisibleAsBlock ? 'editor' : 'game'}
           dark={dark}
           torch={dark && overlays.torchLit}
-          blinkMode={overlays.blink === 'animate' && prefersReducedMotion() ? 'still' : overlays.blink}
+          // Reduced motion only changes the default (Still, applied when the overlays are loaded, §22);
+          // an explicit Animate (O B / Overlays popover) is honoured so the board matches the control.
+          blinkMode={overlays.blink}
           tick={tick}
           cellW={layout.cellW}
           cellH={layout.cellH}
@@ -335,6 +340,7 @@ export function BoardViewport() {
       <ElementMenuPopover />
       <FindOnBoardPopover />
       <BoardContextMenu />
+      <DropConfirmPopover />
       <TextCharPicker />
       <div id={descId} className="zgc-sr-only">
         {DESCRIPTION}
@@ -399,18 +405,68 @@ function BoardToast() {
   )
 }
 
-/** §18.4 empty-board hint: first 3 sessions, no tutorial running, until the first paint. */
+const emptyBoardCache = new WeakMap<Board, boolean>()
+
+/**
+ * A new, still empty board (§18.4/§19 "New board, first sessions"): only the
+ * player stat, and every tile Empty except the player and ZZT's default
+ * border (Normal walls on the edge rows/columns, any of them possibly opened
+ * to Empty for a doorway). Cached per board object.
+ */
+export function isEmptyNewBoard(board: Board | undefined): boolean {
+  if (!board || board.parseError !== undefined) return false
+  const cached = emptyBoardCache.get(board)
+  if (cached !== undefined) return cached
+  let empty = board.stats.length <= 1
+  const p = board.stats[0]
+  for (let i = 0; empty && i < board.elements.length; i++) {
+    const el = board.elements[i]
+    if (el === E.EMPTY) continue
+    const x = (i % BOARD_WIDTH) + 1
+    const y = Math.floor(i / BOARD_WIDTH) + 1
+    if (el === E.PLAYER && p !== undefined && p.x === x && p.y === y) continue
+    const edge = x === 1 || x === BOARD_WIDTH || y === 1 || y === BOARD_HEIGHT
+    if (edge && el === TILE_BORDER.element && board.colors[i] === TILE_BORDER.color) continue
+    empty = false
+  }
+  emptyBoardCache.set(board, empty)
+  return empty
+}
+
+/**
+ * §18.4 empty-board hint: first 3 sessions, no tutorial running, on an empty
+ * new board, until the first paint — then it fades out over 180 ms
+ * (reduced motion: at once). Sits below the south exit chip when there is one.
+ */
 function EmptyBoardHint() {
   const show = useStore(
     (s) =>
       s.prefs.onboarding.sessions <= 3 &&
       s.prefs.onboarding.tourStep === null &&
       s.history.past.length === 0 &&
-      (s.doc.world.boards[s.editor.boardIndex]?.info.exits[1] ?? 0) === 0,
+      isEmptyNewBoard(s.doc.world.boards[s.editor.boardIndex]),
   )
-  if (!show) return null
+  const southExit = useStore((s) => (s.doc.world.boards[s.editor.boardIndex]?.info.exits[1] ?? 0) !== 0)
+  // Keep the node mounted for the exit animation (decided during render, so it never blinks out first).
+  const [prevShow, setPrevShow] = useState(show)
+  const [leaving, setLeaving] = useState(false)
+  if (show !== prevShow) {
+    setPrevShow(show)
+    setLeaving(!show && !prefersReducedMotion())
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const id = setTimeout(() => setLeaving(false), MOTION_MS.dur3)
+    return () => clearTimeout(id)
+  }, [leaving])
+  if (!show && !leaving) return null
   return (
-    <div className={styles.emptyHint} data-testid="EmptyBoardHint">
+    <div
+      className={`${styles.emptyHint} ${southExit ? styles.emptyHintLow : ''} ${!show ? styles.emptyHintOut : ''}`}
+      data-testid="EmptyBoardHint"
+      data-leaving={!show || undefined}
+      aria-hidden={!show || undefined}
+    >
       Pick an element on the left, then click to paint · F1–F3 ZZT menus · Tab draw · Ctrl+Enter play · ? keys
     </div>
   )

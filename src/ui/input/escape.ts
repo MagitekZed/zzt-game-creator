@@ -15,6 +15,7 @@
  * widgets, inline renames) preventDefault and the cascade never sees it.
  */
 
+import { E } from '../../core/elements'
 import type { RootState } from '../../state/store'
 import type { Scope } from '../../state/types'
 import { getEditorServices } from '../../state/slices/editor'
@@ -45,6 +46,14 @@ export function defaultEscapeEnv(get: () => RootState, scope: Scope): EscapeEnv 
   }
 }
 
+/**
+ * Esc on an open placement prompt keeps the placed tile: the Essentials
+ * passage popover (same rule as tools' promptStyle(state) === 'passagePopover').
+ */
+export function keepsOnEscape(s: RootState, element: number): boolean {
+  return s.prefs.placementPrompts === 'essentials' && element === E.PASSAGE
+}
+
 /** Run the cascade; returns the step that acted. */
 export function runEscapeCascade(env: EscapeEnv): EscapeStep {
   const { get } = env
@@ -58,9 +67,13 @@ export function runEscapeCascade(env: EscapeEnv): EscapeStep {
     get().view.closePalette()
     return 'transient'
   }
-  // 2. Gesture in progress
-  if (get().editor.placementPrompt) {
-    get().editor.cancelPrompt()
+  // 2. Gesture in progress. In Essentials mode a passage's destination prompt is
+  // the "Where does this passage lead?" popover, and Esc keeps the passage with
+  // its current destination (UI-SPEC §10.4); every other prompt is cancelled.
+  const prompt = get().editor.placementPrompt
+  if (prompt) {
+    if (keepsOnEscape(get(), prompt.element)) get().editor.acceptPrompt()
+    else get().editor.cancelPrompt()
     return 'gesture'
   }
   const onBoard = env.scope === 'board' || env.scope === 'global'

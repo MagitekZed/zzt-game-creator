@@ -115,24 +115,29 @@
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
   --font-dos: 'ZGC CP437', 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
-  /* `font` shorthands: use as `font: var(--t-body)`. */
-  --t-display: 700 28px/36px var(--font-ui);
-  --t-title: 600 20px/28px var(--font-ui);
-  --t-heading: 600 15px/20px var(--font-ui);
-  --t-body-lg: 400 15px/22px var(--font-ui);
-  --t-body: 400 13px/18px var(--font-ui);
-  --t-strong: 600 13px/18px var(--font-ui);
-  --t-label: 500 12px/16px var(--font-ui);
-  --t-caption: 500 11px/14px var(--font-ui);
-  --t-overline: 600 11px/14px var(--font-ui); /* + uppercase, --tracking-caps, --text-3 */
-  --t-micro: 600 10px/12px var(--font-ui); /* + uppercase, --tracking-caps */
-  --t-mono: 400 12px/16px var(--font-mono);
+  /*
+   * `font` shorthands: use as `font: var(--t-body)`. Sizes follow the UI
+   * scale setting (§21: 100 / 112.5 / 125 %; set on <html> by the shell);
+   * --t-code stays exactly 16 px (one DOS font pixel = one CSS pixel).
+   */
+  --ui-scale: 1;
+  --t-display: 700 calc(28px * var(--ui-scale))/calc(36px * var(--ui-scale)) var(--font-ui);
+  --t-title: 600 calc(20px * var(--ui-scale))/calc(28px * var(--ui-scale)) var(--font-ui);
+  --t-heading: 600 calc(15px * var(--ui-scale))/calc(20px * var(--ui-scale)) var(--font-ui);
+  --t-body-lg: 400 calc(15px * var(--ui-scale))/calc(22px * var(--ui-scale)) var(--font-ui);
+  --t-body: 400 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-ui);
+  --t-strong: 600 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-ui);
+  --t-label: 500 calc(12px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-ui);
+  --t-caption: 500 calc(11px * var(--ui-scale))/calc(14px * var(--ui-scale)) var(--font-ui);
+  --t-overline: 600 calc(11px * var(--ui-scale))/calc(14px * var(--ui-scale)) var(--font-ui); /* + uppercase, --tracking-caps, --text-3 */
+  --t-micro: 600 calc(10px * var(--ui-scale))/calc(12px * var(--ui-scale)) var(--font-ui); /* + uppercase, --tracking-caps */
+  --t-mono: 400 calc(12px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-mono);
   --t-code: 400 16px/20px var(--font-dos); /* exactly 16 px: one font pixel = one CSS px */
-  --t-button: 500 13px/18px var(--font-ui);
-  --t-button-xl: 500 14px/20px var(--font-ui);
-  --t-tooltip: 400 12px/16px var(--font-ui);
-  --t-kbd: 400 11px/16px var(--font-mono);
-  --t-chip: 700 11px/14px var(--font-ui); /* mode chips, uppercase */
+  --t-button: 500 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-ui);
+  --t-button-xl: 500 calc(14px * var(--ui-scale))/calc(20px * var(--ui-scale)) var(--font-ui);
+  --t-tooltip: 400 calc(12px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-ui);
+  --t-kbd: 400 calc(11px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-mono);
+  --t-chip: 700 calc(11px * var(--ui-scale))/calc(14px * var(--ui-scale)) var(--font-ui); /* mode chips, uppercase */
   --tracking-caps: 0.06em;
 
   /* ── §3.5 Spacing (4 px base) ─────────────────────────────────────── */

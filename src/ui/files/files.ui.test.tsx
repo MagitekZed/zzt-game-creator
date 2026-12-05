@@ -10,7 +10,10 @@ import { stopPersistence } from '../../state/persistence/runtime'
 import { demoBytes, settle, startTestPersistence } from '../../state/persistence/testUtils'
 import type { DialogState } from '../../state/types'
 import { registerCommands } from './commands'
-import { HomeScreen, gridMove } from './HomeScreen'
+import { HomeScreen, gridMove, startTutorialFromHome } from './HomeScreen'
+import { asTitleScreen } from './HeroAttract'
+import { E } from '../../core/elements'
+import { tileIndex } from '../../core/model'
 import { NewWorldDialog } from './NewWorldDialog'
 import { SaveAsDialog } from './SaveAsDialog'
 import { SavDialog } from './SavDialog'
@@ -21,7 +24,7 @@ import { installDropListeners } from './dropState'
 
 function resetStore(): void {
   appStore.setState((s) => ({
-    files: { ...s.files, recent: [], currentKey: null, prompt: null, notices: [], recovery: null, ready: false, lastKey: null, snapshots: [], savedRev: null, savedAt: null, handle: null, lock: 'owner' },
+    files: { ...s.files, recent: [], currentKey: null, prompt: null, notices: [], recovery: null, ready: false, lastKey: null, snapshots: [], savedRev: null, savedWorld: null, savedAt: null, handle: null, lock: 'owner' },
     view: { ...s.view, dialogs: [], toasts: [], screen: 'home' },
   }))
 }
@@ -42,6 +45,37 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   stopPersistence()
+})
+
+describe('Home tutorial and hero (ba-2, eng-4)', () => {
+  it('"Start the 5-minute tutorial" makes a new MYFIRST world, never the world just closed', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    act(() => appStore.getState().files.newWorld({ name: 'MYREAL' }))
+    const realKey = appStore.getState().files.currentKey
+    await act(async () => {
+      await settle(10)
+      await appStore.getState().files.closeWorld()
+    })
+    const ran: string[] = []
+    act(() => startTutorialFromHome((id) => ran.push(id)))
+    const s = appStore.getState()
+    expect(bstrToUnicode(s.doc.world.info.name)).toBe('MYFIRST')
+    expect(s.files.currentKey).not.toBe(realKey)
+    expect(s.view.screen).toBe('editor')
+    expect(s.prefs.onboarding.welcomeDone).toBe(true)
+    expect(ran).toEqual(['help.restartTutorial'])
+  })
+
+  it("the hero draws the title screen as ZZT does: the Monitor ($07 blank) on the player's cell", () => {
+    const board = parseWorld(demoBytes()).world.boards[0]
+    const p = board.stats[0]
+    const i = tileIndex(p.x, p.y)
+    const t = asTitleScreen(board)
+    expect(t.elements[i]).toBe(E.MONITOR)
+    expect(t.colors[i]).toBe(0x07)
+    expect(board.elements[i]).toBe(E.PLAYER)
+  })
 })
 
 describe('HomeScreen (§15.1)', () => {

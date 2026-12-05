@@ -6,6 +6,7 @@ import { statAt } from '../../../core/ops'
 import { bstrToUnicode } from '../../../core/cp437'
 import { statElement } from '../../../core/validate/util'
 import { appStore, useStore } from '../../../state/store'
+import { selectIsEditLocked } from '../../../state/selectors'
 import type { CellRef } from '../../../state/types'
 import { rectSelection } from '../../../state/slices/editor'
 import { Badge, ConfirmDialog, EmptyState, Glyph, IconButton, MenuButton, cx } from '../../primitives'
@@ -18,7 +19,7 @@ import { problemsForCell, problemsForStat } from '../logic/diagnostics'
 import { statsAtCell } from '../logic/statsQuery'
 import { bindPartners } from '../widgets/BindBanner'
 import { BindBanner } from '../widgets/BindBanner'
-import { deleteStat, editStat, showInspectorTab } from '../actions'
+import { canMoveStat, deleteStat, editStat, moveStatInOrder, showInspectorTab } from '../actions'
 import { useBoardProblems, useHasCommand, useIsExpert } from '../hooks'
 import { inspectorUi } from '../uiStore'
 import { PlacementPromptBanner } from '../prompt/PlacementPromptBanner'
@@ -83,6 +84,7 @@ function InspectedCell({ cellRef }: { cellRef: CellRef }) {
   const board = useStore((s) => s.doc.world.boards[cellRef.boardIndex])
   const expert = useIsExpert()
   const problemsAll = useBoardProblems(cellRef.boardIndex)
+  const locked = useStore(selectIsEditLocked)
   if (!board) return null
   const statIndex = resolveInspectedStat(board, cellRef)
   const stat = statIndex >= 0 ? board.stats[statIndex] : undefined
@@ -90,7 +92,9 @@ function InspectedCell({ cellRef }: { cellRef: CellRef }) {
   const ti = onBoard ? tileIndex(cellRef.x, cellRef.y) : -1
   const tileElement = ti >= 0 ? board.elements[ti] : -1
   const colour = ti >= 0 ? board.colors[ti] : 0
-  const readOnly = board.parseError !== undefined
+  // Opaque board (parse error, banner below) or a read-only tab (§15.3 Multi-tab: another tab holds the lock).
+  const opaque = board.parseError !== undefined
+  const readOnly = opaque || locked
   const cell: CellRef = { boardIndex: cellRef.boardIndex, x: cellRef.x, y: cellRef.y }
   const problems = stat ? problemsForStat(problemsAll, statIndex, cellRef.x, cellRef.y) : problemsForCell(problemsAll, cellRef.x, cellRef.y)
   // The element whose behaviour the stat has (a passage the player stands on is still a passage).
@@ -101,7 +105,7 @@ function InspectedCell({ cellRef }: { cellRef: CellRef }) {
     <div className={shared.panel}>
       <InspectorHeader board={board} cell={cellRef} statIndex={statIndex} element={stat ? element : tileElement} problems={problems} readOnly={readOnly} />
       <PlacementPromptBanner />
-      {readOnly && (
+      {opaque && (
         <div className={`${shared.banner} ${shared.banner_info}`} role="note">
           <span className={shared.bannerText}>This board could not be decoded and is read-only; it is saved back byte for byte.</span>
         </div>
@@ -249,6 +253,17 @@ function InspectorHeader({ board, cell, statIndex, element, problems, readOnly }
       },
     })
     if (hasRefs && element === E.OBJECT) menu.push({ id: 'refs', label: 'Find references', shortcut: 'Shift+F12', onSelect: () => run('code.findReferences', { boardIndex: cell.boardIndex, statIndex }) })
+    if (expert && statIndex > 0) {
+      // §10.1 Expert "Move up/down in stat order" (tooltip: Order sets tick phase); never stat 0.
+      const move = (dir: -1 | 1) => {
+        const at = moveStatInOrder(cell.boardIndex, statIndex, dir)
+        if (at >= 0) inspectorUi.getState().highlightStat(cell.boardIndex, at)
+      }
+      menu.push({ type: 'separator' })
+      menu.push({ type: 'label', id: 'order', label: 'Stat order · Order sets tick phase' })
+      menu.push({ id: 'moveUp', label: 'Move up in stat order', shortcut: 'Alt+↑', disabled: readOnly || !canMoveStat(board, statIndex, -1), onSelect: () => move(-1) })
+      menu.push({ id: 'moveDown', label: 'Move down in stat order', shortcut: 'Alt+↓', disabled: readOnly || !canMoveStat(board, statIndex, 1), onSelect: () => move(1) })
+    }
     if (statIndex > 0) {
       menu.push({ type: 'separator' })
       menu.push({ id: 'delete', label: 'Delete stat', danger: true, disabled: readOnly, onSelect: () => (hasCode && partners.length === 0 ? setConfirmDelete(true) : deleteStat(cell.boardIndex, statIndex)) })

@@ -488,6 +488,29 @@
   animation: fadeIn var(--dur-3) var(--ease-out);
 }
 
+/* "Place anyway?" for an Unsafe element dropped on the canvas (§9.1; same layout as the palette's). */
+.dropConfirmText {
+  margin: 0 0 var(--sp-5);
+  color: var(--text-1);
+  font: var(--t-body);
+}
+
+.dropConfirmActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+}
+
+/* Below the south exit chip (.chipS sits at 100% + 20px). */
+.emptyHintLow {
+  top: calc(100% + 48px);
+}
+
+/* §18.4: fades after the first paint, 180 ms (reduced motion unmounts at once in JS). */
+.emptyHintOut {
+  animation: fadeOut var(--dur-3) var(--ease-in) forwards;
+}
+
 .readOnlyNote {
   position: absolute;
   left: 0;
@@ -618,6 +641,15 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes fadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 

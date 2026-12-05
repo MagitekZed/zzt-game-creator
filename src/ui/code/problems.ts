@@ -14,8 +14,9 @@ import { OOP_RULES } from '../../core/oop/rules'
 import { analyzeCode, resolveLabel } from '../../core/oop/analyze'
 import type { OopOp, Program } from '../../core/oop/analyze'
 import { COMMANDS, CONDITION_NEAR_MISSES } from '../../core/oop/vocab'
-import { toByteString } from '../../editor/zztOop'
+import { toByteString } from '../../editor/byteString'
 import { LF_GLYPH, NUL_GLYPH } from './codeText'
+import { suppressionsFor } from '../../state/validation/suppressions'
 
 export type ProblemSeverity = 'error' | 'warning' | 'style'
 
@@ -290,44 +291,12 @@ export function codeActionsAt(text: string, pos: number, problems: readonly Code
 // "Ignore on this line" suppressions (doc.meta.suppressions, never in the program bytes)
 // ---------------------------------------------------------------------------
 
-/** FNV-1a hash of a line's text (base 36), so suppressions follow the line when lines move. */
-export function lineHash(lineText: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < lineText.length; i++) {
-    h ^= lineText.charCodeAt(i)
-    h = Math.imul(h, 0x01000193) >>> 0
-  }
-  return h.toString(36)
-}
+// Shared with the diagnostics feed (src/state/validation/suppressions.ts), so an ignored line is hidden in Problems too.
+export { lineHash, suppressionKey, suppressionsFor } from '../../state/validation/suppressions'
 
-/** The meta key of a suppression: board + code-owner stat + rule + line hash. */
-export function suppressionKey(boardIndex: number, ownerStat: number, rule: string, lineText: string): string {
-  return `oop:${boardIndex}:${ownerStat}:${rule}:${lineHash(lineText)}`
-}
-
-/** The suppressions of a program for lintCode, from the meta keys. */
-export function suppressionsFor(text: string, keys: readonly string[], boardIndex: number, ownerStat: number): OopSuppression[] {
-  const prefix = `oop:${boardIndex}:${ownerStat}:`
-  const mine = keys.filter((k) => k.startsWith(prefix))
-  if (mine.length === 0) return []
-  const wanted = new Map<string, string[]>()
-  for (const k of mine) {
-    const rest = k.slice(prefix.length)
-    const colon = rest.lastIndexOf(':')
-    const rule = rest.slice(0, colon)
-    const hash = rest.slice(colon + 1)
-    wanted.set(hash, [...(wanted.get(hash) ?? []), rule])
-  }
-  const out: OopSuppression[] = []
-  text.split('\n').forEach((lineText, line) => {
-    for (const rule of wanted.get(lineHash(lineText)) ?? []) out.push({ rule, line })
-  })
-  return out
-}
-
-/** Lines of the text that carry a suppression (the faint ⊘ gutter mark). */
-export function suppressedLines(text: string, keys: readonly string[], boardIndex: number, ownerStat: number): Set<number> {
+/** Lines of the text that carry a suppression (the faint ⊘ gutter mark); `extra` adds lines hidden elsewhere (Problems › Ignore). */
+export function suppressedLines(text: string, keys: readonly string[], boardIndex: number, ownerStat: number, extra: readonly OopSuppression[] = []): Set<number> {
   const out = new Set<number>()
-  for (const s of suppressionsFor(text, keys, boardIndex, ownerStat)) if (s.line !== undefined) out.add(s.line)
+  for (const s of [...suppressionsFor(text, keys, boardIndex, ownerStat), ...extra]) if (s.line !== undefined) out.add(s.line)
   return out
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { E } from '../../core/elements'
+import { statAt } from '../../core/ops'
 import type { AppStore } from '../../state/store'
 import { storeWith, tileAt } from '../../state/testUtils'
 import { paletteStore } from './paletteStore'
@@ -15,6 +16,7 @@ import {
   installRecentTracker,
   isMovePlayerArmed,
   moveFavourite,
+  movePlayerAt,
   placeBrushAt,
   pushRecent,
   readElementDrag,
@@ -49,7 +51,62 @@ describe('placing from the palette (§9.1 double-click / Shift+Enter)', () => {
     expect(tileAt(get().doc.world, 0, 10, 5)).toEqual({ element: E.LION, color: 0x0c })
     expect(board.stats).toHaveLength(2)
     expect(board.stats[1]).toMatchObject({ x: 10, y: 5, cycle: 2, p1: 4 })
-    expect(get().editor.inspected).toEqual({ boardIndex: 0, x: 10, y: 5 })
+    expect(get().editor.inspected).toEqual({ boardIndex: 0, x: 10, y: 5, statIndex: 1 })
+  })
+
+  it('Essentials: a Passage opens the destination prompt like an F-menu placement (§10.4)', () => {
+    expect(get().prefs.placementPrompts).toBe('essentials')
+    expect(chooseAndPlace(get, E.PASSAGE)).toBe(true)
+    expect(get().editor.placementPrompt).toMatchObject({ element: E.PASSAGE })
+    expect(get().doc.txn).not.toBeNull()
+    get().editor.acceptPrompt()
+    expect(tileAt(get().doc.world, 0, 10, 5).element).toBe(E.PASSAGE)
+    expect(get().history.past).toHaveLength(1)
+  })
+
+  it('Essentials: an Object is inspected with the "Enter to write its program" hint and honours "Open code after placing"', () => {
+    chooseAndPlace(get, E.OBJECT)
+    expect(get().editor.placementPrompt).toBeNull()
+    expect(get().view.hud?.text).toContain('Enter to write its program')
+    expect(get().code.panelOpen).toBe(false)
+    get().prefs.set('openCodeAfterPlacing', true)
+    get().editor.setCursor(11, 5)
+    chooseAndPlace(get, E.OBJECT)
+    const si = statAt(get().doc.world.boards[0], 11, 5)
+    expect(get().code.buffers.some((b) => b.boardIndex === 0 && b.statIndex === si)).toBe(true)
+  })
+
+  it('Always: elements without prompt fields are placed without a prompt (shared rule set)', () => {
+    get().prefs.set('placementPrompts', 'always')
+    chooseAndPlace(get, E.BOMB)
+    expect(get().editor.placementPrompt).toBeNull()
+    expect(tileAt(get().doc.world, 0, 10, 5).element).toBe(E.BOMB)
+    expect(get().doc.txn).toBeNull()
+  })
+
+  it('repainting an identical tile is a no-op without history (§7.0.7)', () => {
+    chooseAndPlace(get, E.LION)
+    const board = get().doc.world.boards[0]
+    expect(chooseAndPlace(get, E.LION)).toBe(false)
+    expect(get().doc.world.boards[0]).toBe(board)
+    expect(get().history.past).toHaveLength(1)
+  })
+
+  it('binds copies of a code brush with "Share code between copies (bind)"', () => {
+    const code = '@guard\r:touch\r#say hi\r#end\r'
+    get().editor.setBrush(
+      { element: E.OBJECT, colour: 0x0e, stat: { cycle: 3, p1: 1, p2: 0, p3: 0, stepX: 0, stepY: 0, code, shareCode: true } },
+      'default',
+    )
+    get().prefs.set('placementPrompts', 'never')
+    expect(placeBrushAt(get, { x: 5, y: 20 })).toBe(true)
+    expect(placeBrushAt(get, { x: 7, y: 20 })).toBe(true)
+    const b = get().doc.world.boards[0]
+    const first = statAt(b, 5, 20)
+    const second = statAt(b, 7, 20)
+    expect(b.stats[first].code).toBe(code)
+    expect(b.stats[second].bindIndex).toBe(first)
+    expect(b.stats[second].code).toBe('')
   })
 
   it('opens the placement prompt in the "Always" setting', () => {
@@ -76,6 +133,15 @@ describe('placing from the palette (§9.1 double-click / Shift+Enter)', () => {
     expect(get().history.past[0].label).toBe('Move player')
   })
 
+  it('the Player row (double-click / Shift+Enter) moves the player and keeps the brush', () => {
+    get().editor.setElement(E.GEM)
+    expect(chooseAndPlace(get, E.PLAYER)).toBe(true)
+    expect(get().doc.world.boards[0].stats[0]).toMatchObject({ x: 10, y: 5 })
+    expect(get().editor.brush.element).toBe(E.GEM)
+    expect(movePlayerAt(get)).toBe(false) // already there: no-op
+    expect(get().history.past).toHaveLength(1)
+  })
+
   it('choosing a text style switches to the Text tool', () => {
     chooseElement(get, 50)
     expect(get().editor.brush.element).toBe(50)
@@ -92,11 +158,21 @@ describe('drag and drop', () => {
     expect(readElementDrag(null)).toBeNull()
   })
 
-  it('drops an element on a cell: brush (pushed to the slots) and placement', () => {
+  it('drops an element on a cell: cursor, brush (pushed to the slots) and placement', () => {
     expect(dropElementAt(get, E.GEM, 20, 8)).toBe(true)
     expect(tileAt(get().doc.world, 0, 20, 8).element).toBe(E.GEM)
+    expect(get().editor.cursor).toEqual({ x: 20, y: 8 })
     expect(get().editor.brush).toMatchObject({ element: E.GEM, source: 'drop' })
     expect(get().editor.slots[0]?.element).toBe(E.GEM)
+  })
+
+  it('a dropped Passage gets the Essentials destination prompt; a dropped Player row moves the player', () => {
+    expect(dropElementAt(get, E.PASSAGE, 20, 8)).toBe(true)
+    expect(get().editor.placementPrompt).toMatchObject({ element: E.PASSAGE })
+    get().editor.acceptPrompt()
+    expect(dropElementAt(get, E.PLAYER, 3, 3)).toBe(true)
+    expect(get().doc.world.boards[0].stats[0]).toMatchObject({ x: 3, y: 3 })
+    expect(get().editor.brush.element).toBe(E.PASSAGE)
   })
 
   it('refuses Unsafe elements outside Expert mode', () => {

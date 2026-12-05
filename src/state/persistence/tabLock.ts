@@ -12,6 +12,9 @@
  * - take {key, from}: "I take key"; the owner flushes, goes read-only and
  *   answers yielded.
  * - yielded {key, from, to}.
+ * - ping {key, from, nonce}: "is any live tab showing key?" (crash recovery
+ *   asks before treating a quiet heartbeat as a crash); every tab that has
+ *   key open answers pong {key, from, to, nonce}, owner or read-only.
  */
 
 export interface ChannelLike {
@@ -29,10 +32,14 @@ type LockMessage =
   | { readonly t: 'owned'; readonly key: string; readonly from: string; readonly to: string; readonly since: number }
   | { readonly t: 'take'; readonly key: string; readonly from: string }
   | { readonly t: 'yielded'; readonly key: string; readonly from: string; readonly to: string }
+  | { readonly t: 'ping'; readonly key: string; readonly from: string; readonly nonce: number }
+  | { readonly t: 'pong'; readonly key: string; readonly from: string; readonly to: string; readonly nonce: number }
 
 export const LOCK_CHANNEL = 'zgc-world-locks'
 /** How long `take` waits for the old owner to flush before going ahead. */
 export const TAKE_TIMEOUT_MS = 1500
+/** How long `probe` waits for a live tab to answer. Message events reach throttled background tabs promptly (timers do not). */
+export const PROBE_TIMEOUT_MS = 300
 
 function isMessage(v: unknown): v is LockMessage {
   return typeof v === 'object' && v !== null && typeof (v as { t?: unknown }).t === 'string' && typeof (v as { key?: unknown }).key === 'string'
@@ -64,6 +71,8 @@ export class TabLock {
   private state: LockState = 'owner'
   private since = 0
   private pendingTake: { key: string; resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null
+  private readonly probes = new Map<number, { key: string; finish: (alive: boolean) => void }>()
+  private nextNonce = 1
 
   constructor(opts: TabLockOptions) {
     this.opts = opts
@@ -128,6 +137,29 @@ export class TabLock {
     })
   }
 
+  /**
+   * Asks whether another live tab has `key` open (owner or read-only).
+   * Resolves true on the first answer, false after `timeoutMs` (or at once
+   * without a channel). A crashed tab never answers; a throttled background
+   * tab does.
+   */
+  probe(key: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<boolean> {
+    if (!this.channel) return Promise.resolve(false)
+    const nonce = this.nextNonce++
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      ;(timer as { unref?: () => void }).unref?.()
+      const finish = (alive: boolean): void => {
+        if (!this.probes.has(nonce)) return
+        this.probes.delete(nonce)
+        clearTimeout(timer)
+        resolve(alive)
+      }
+      this.probes.set(nonce, { key, finish })
+      this.post({ t: 'ping', key, from: this.opts.tabId, nonce })
+    })
+  }
+
   private finishTake(): void {
     const p = this.pendingTake
     if (!p) return
@@ -144,6 +176,11 @@ export class TabLock {
   private receive(data: unknown): void {
     if (!isMessage(data) || data.from === this.opts.tabId) return
     const me = this.opts.tabId
+    if (data.t === 'pong') {
+      const p = this.probes.get(data.nonce)
+      if (data.to === me && p && p.key === data.key) p.finish(true)
+      return
+    }
     if (data.key !== this.key) return
     switch (data.t) {
       case 'query':
@@ -172,11 +209,16 @@ export class TabLock {
       case 'yielded':
         if (data.to === me && this.pendingTake?.key === data.key) this.finishTake()
         break
+      case 'ping':
+        // Alive with this world open (owner or read-only).
+        this.post({ t: 'pong', key: data.key, from: me, to: data.from, nonce: data.nonce })
+        break
     }
   }
 
   close(): void {
     if (this.pendingTake) this.finishTake()
+    for (const p of [...this.probes.values()]) p.finish(false)
     this.channel?.close()
   }
 }

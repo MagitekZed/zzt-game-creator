@@ -5,22 +5,28 @@
  * a cell, arm the one-shot "move player" pointer, favourites, and the
  * "Recent" tracker (last 12 elements placed).
  *
- * Placement uses core ops through `doc.apply` / the placement-prompt
- * protocol of the editor slice; nothing here re-implements engine rules.
+ * Every placement goes through WP3's `placeSingle(get, at, 'palette')`, the
+ * same single-placement rule set as the F-menus, Space and the Pencil:
+ * core placeElement / movePlayer (§7.0: player cell, stat limit, Under,
+ * identical-tile no-op, "Share code (bind)"), the refusal HUD texts, and the
+ * placement prompts of §10.4 (Essentials: passage destination popover,
+ * Object/Scroll "Enter to write its program" + "Open code after placing";
+ * Always: ZZT's fields). Nothing here re-implements engine rules.
  */
 
-import type { Board, World } from '../../core/model'
+import type { Board } from '../../core/model'
 import { inBoard } from '../../core/model'
-import { E, elementUsesStat, getElement, isTextElement } from '../../core/elements'
-import { movePlayer, placeElement, refusalMessage } from '../../core/ops'
-import type { EditResult } from '../../core/ops'
+import { E, getElement, isTextElement } from '../../core/elements'
 import type { AppStore, RootState } from '../../state/store'
-import type { Brush, BrushSource } from '../../state/types'
+import type { Brush, BrushSource, CellPos } from '../../state/types'
+import { placeSingle } from '../tools'
 import { elementLabel, isUnsafeElement } from './catalog'
-import { toCoreTemplate } from './glyphs'
 import { paletteStore } from './paletteStore'
 
-/** Drag-and-drop type of a palette row (value: the element ID in decimal). */
+/**
+ * Drag-and-drop type of a palette row (value: the element ID in decimal).
+ * The board's drop target (WP2 CanvasInputController) reads the same type.
+ */
 export const ELEMENT_DRAG_TYPE = 'application/x-zgc-element'
 
 /** Max entries in doc.meta.recentElements (§9.1 "last 12 elements placed"). */
@@ -28,59 +34,26 @@ export const RECENT_ELEMENT_COUNT = 12
 
 type Get = () => RootState
 
-function replaceBoard(world: World, i: number, board: Board): World {
-  if (world.boards[i] === board) return world
-  const boards = world.boards.slice()
-  boards[i] = board
-  return { ...world, boards }
-}
+/** The brush that moves stat 0 (core placeElement with E.PLAYER and no template = F1 Z). */
+const PLAYER_BRUSH: Brush = Object.freeze({ element: E.PLAYER, colour: 0x1f, source: 'default' })
 
-/** The core edit that places `brush` at (x, y) on `board`. */
-export function placeBrushOnBoard(board: Board, x: number, y: number, brush: Pick<Brush, 'element' | 'colour' | 'stat'>): EditResult {
-  if (brush.element === E.PLAYER) return movePlayer(board, x, y)
-  return placeElement(board, x, y, brush.element, brush.colour, {
-    exactColor: true,
-    ...(brush.stat && elementUsesStat(brush.element) ? { template: toCoreTemplate(brush.stat) } : {}),
-  })
+/**
+ * Place the current brush at `at` on the current board (default: the
+ * keyboard cursor) as one palette placement (see the module comment).
+ * Returns true when the board changed.
+ */
+export function placeBrushAt(get: Get, at?: CellPos): boolean {
+  const { x, y } = at ?? get().editor.cursor
+  return placeSingle(get, { x, y }, 'palette')
 }
 
 /**
- * Place the current brush at (x, y) of the current board (default: the
- * keyboard cursor). Stat elements follow the placement-prompt setting
- * (§10.4 "Always": doc.begin + update + editor.startPrompt; otherwise one
- * undoable change and the Tile inspector shows the new stat). Refusals
- * (player cell, stat limit, read-only board) show the HUD. Returns true when
- * the board changed.
+ * Move the player (stat 0) to `at` (default: the keyboard cursor) without
+ * touching the brush: the Player row's double-click / Shift+Enter / drop.
  */
-export function placeBrushAt(get: Get, at?: { x: number; y: number }): boolean {
-  const s = get()
-  const bi = s.editor.boardIndex
-  const board = s.doc.world.boards[bi]
-  const { x, y } = at ?? s.editor.cursor
-  if (!board || !inBoard(x, y)) return false
-  if (board.parseError !== undefined) {
-    s.view.showHud({ text: "This board couldn't be read, so it can't be edited.", kind: 'refusal' })
-    return false
-  }
-  const brush = s.editor.brush
-  const name = elementLabel(brush.element)
-  const result = placeBrushOnBoard(board, x, y, brush)
-  if (result.board === board) {
-    const refusal = result.report.refused[0]
-    if (refusal) s.view.showHud({ text: refusalMessage(refusal.reason, refusal.x, refusal.y), kind: 'refusal' })
-    return false
-  }
-  const label = brush.element === E.PLAYER ? 'Move player' : `Place ${name}`
-  const statPlaced = brush.element !== E.PLAYER && elementUsesStat(brush.element)
-  if (statPlaced && s.prefs.placementPrompts === 'always') {
-    s.doc.begin(label, undefined, { boardIndex: bi })
-    get().doc.update((w) => replaceBoard(w, bi, placeBrushOnBoard(w.boards[bi], x, y, brush).board))
-    get().editor.startPrompt({ boardIndex: bi, x, y })
-  } else {
-    s.doc.apply(label, (w) => replaceBoard(w, bi, placeBrushOnBoard(w.boards[bi], x, y, brush).board), { boardIndex: bi })
-    if (statPlaced) get().editor.inspect({ boardIndex: bi, x, y }, { auto: true })
-  }
-  return true
+export function movePlayerAt(get: Get, at?: CellPos): boolean {
+  const { x, y } = at ?? get().editor.cursor
+  return placeSingle(get, { x, y }, 'palette', PLAYER_BRUSH)
 }
 
 /**
@@ -93,13 +66,18 @@ export function chooseElement(get: Get, element: number, source: BrushSource = '
   if (isTextElement(element)) get().editor.setTool('text')
 }
 
-/** Set the brush to `element` and place it at the keyboard cursor (double-click / Shift+Enter). */
+/**
+ * Set the brush to `element` and place it at the keyboard cursor
+ * (double-click / Shift+Enter). The Player row moves the player instead and
+ * keeps the brush.
+ */
 export function chooseAndPlace(get: Get, element: number): boolean {
+  if (element === E.PLAYER) return movePlayerAt(get)
   get().editor.setElement(element, 'palette')
   return placeBrushAt(get)
 }
 
-/** Read a palette row drag (WP2's canvas drop target uses this). */
+/** Read a palette row drag (the canvas drop target uses this). */
 export function readElementDrag(dt: Pick<DataTransfer, 'getData' | 'types'> | null | undefined): number | null {
   if (!dt || !Array.from(dt.types ?? []).includes(ELEMENT_DRAG_TYPE)) return null
   const n = Number.parseInt(dt.getData(ELEMENT_DRAG_TYPE), 10)
@@ -108,16 +86,21 @@ export function readElementDrag(dt: Pick<DataTransfer, 'getData' | 'types'> | nu
 
 /**
  * Drop a dragged palette row on cell (x, y) of the current board (§4.6):
- * sets the brush (source 'drop', so it is pushed into the slots) and places
- * it there. Unsafe elements are refused outside Expert mode.
+ * the keyboard cursor moves there, the brush becomes the element (source
+ * 'drop', so it is pushed into the slots) and it is placed as a palette
+ * placement. Unsafe elements are refused outside Expert mode; the Player row
+ * moves the player and keeps the brush.
  */
 export function dropElementAt(get: Get, element: number, x: number, y: number): boolean {
+  if (!inBoard(x, y)) return false
   if (isUnsafeElement(element) && get().prefs.experience !== 'expert') {
     get().view.showHud({ text: `${elementLabel(element)} can only be placed in Expert mode.`, kind: 'refusal' })
     return false
   }
+  get().editor.setCursor(x, y)
+  if (element === E.PLAYER) return movePlayerAt(get, { x, y })
   get().editor.setElement(element, 'drop')
-  return placeBrushAt(get, { x, y })
+  return placeSingle(get, { x, y }, 'palette')
 }
 
 // ---------------------------------------------------------------------------

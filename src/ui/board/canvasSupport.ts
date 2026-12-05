@@ -8,11 +8,10 @@
 
 import { renderGlyphPixels } from '../primitives'
 
-/** False under jsdom (tests): skip drawing quietly instead of logging "not implemented". */
-export function canUseCanvas(): boolean {
-  if (typeof document === 'undefined') return false
-  return typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent)
-}
+import { canUseCanvas } from '../../render/support'
+
+/** False under jsdom (tests): skip drawing quietly instead of logging "not implemented" (one definition: src/render). */
+export { canUseCanvas }
 
 export function context2d(canvas: HTMLCanvasElement | null): CanvasRenderingContext2D | null {
   if (!canvas || !canUseCanvas()) return null

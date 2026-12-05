@@ -187,8 +187,17 @@ export function remapBufferRef(ref: CodeBufferRef, prev: World, next: World): Co
   const moved = nb.stats.indexOf(ps)
   if (moved >= 1) return keep(moved)
   const there = nb.stats[si]
-  // Same count and a new stat object in the slot (not another old stat shifted down): edited or moved in place.
-  if (there && nb.stats.length === pb.stats.length && !pb.stats.includes(there)) return isProgramStat(nb, si) ? keep(si) : null
+  // Same count and a new stat object in the slot (not another old stat shifted down): edited or moved in place,
+  // unless the stat order changed (Expert Move up/down, core reorderStat, and its undo): stats never move
+  // there, but the ones whose links or binds were renumbered are new objects, so a rewritten program at the
+  // buffer's position (elsewhere in the list) is the stat it pointed at.
+  if (there && nb.stats.length === pb.stats.length && !pb.stats.includes(there)) {
+    if (there.x !== ps.x || there.y !== ps.y) {
+      const k = nb.stats.findIndex((s, i) => i >= 1 && i !== si && s.x === ps.x && s.y === ps.y && !pb.stats.includes(s) && isProgramStat(nb, i))
+      if (k >= 1) return keep(k)
+    }
+    return isProgramStat(nb, si) ? keep(si) : null
+  }
   for (let i = 1; i < nb.stats.length; i++) {
     const s = nb.stats[i] as Stat
     if (s.x === ps.x && s.y === ps.y && isProgramStat(nb, i)) return keep(i)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { World } from '../../../core/model'
 import { EXIT_EAST, EXIT_NORTH, EXIT_SOUTH, EXIT_WEST, MAX_BOARDS } from '../../../core/model'
 import { unicodeToBstr } from '../../../core/cp437'
@@ -78,6 +78,8 @@ export function ExitCompass({ boardIndex, disabled }: ExitCompassProps) {
   const eraseLeaves = useStore((s) => s.prefs.eraseLeaves)
   const [doorway, setDoorway] = useState(openDoorwayPref || experience === 'basic')
   const [pending, setPending] = useState<Pending | null>(null)
+  /** Each side's wrapper, to put focus back on its BoardPicker after the inline reverse-exit question. */
+  const sideRefs = useRef<Record<number, HTMLDivElement | null>>({})
   const board = world.boards[boardIndex]
   if (!board) return null
   const statuses = [0, 1, 2, 3].map((d) => exitStatus(world, boardIndex, d))
@@ -109,10 +111,16 @@ export function ExitCompass({ boardIndex, disabled }: ExitCompassProps) {
     setPending(reverse === boardIndex ? null : { dir, target, reverse })
   }
 
+  /** Focus the side's exit picker (the Yes/One-way buttons are about to unmount with focus in them). */
+  const focusSide = (dir: number): void => {
+    sideRefs.current[dir]?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.focus({ preventScroll: true })
+  }
+
   const answer = (yes: boolean): void => {
     const p = pending
     setPending(null)
     if (!p) return
+    focusSide(p.dir)
     lastReverseChoice = yes ? 'yes' : 'oneWay'
     if (!yes) return
     applyWorld(
@@ -174,7 +182,13 @@ export function ExitCompass({ boardIndex, disabled }: ExitCompassProps) {
     const st = statuses[dir]
     const name = EXIT_DIR_NAMES[dir]
     return (
-      <div className={cx(styles.side, styles[`side_${name}`])} key={dir}>
+      <div
+        className={cx(styles.side, styles[`side_${name}`])}
+        key={dir}
+        ref={(el) => {
+          sideRefs.current[dir] = el
+        }}
+      >
         <span className={styles.sideLabel}>{name[0].toUpperCase()}</span>
         <BoardPicker
           mode="exit"
@@ -195,7 +209,7 @@ export function ExitCompass({ boardIndex, disabled }: ExitCompassProps) {
   const empty = DIRS.filter((d) => statuses[d].kind === 'none')
 
   return (
-    <div className={styles.compassWrap}>
+    <div className={styles.compassWrap} data-tour="exits">
       <div className={styles.compass} role="group" aria-label="Board exits">
         {side(EXIT_NORTH)}
         {side(EXIT_WEST)}

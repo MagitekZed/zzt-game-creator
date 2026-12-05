@@ -57,6 +57,19 @@ export function isUnsaved(s: RootState): boolean {
   return s.files.savedRev === null || s.files.savedRev !== s.doc.rev
 }
 
+/**
+ * Dirty state follows the undo position (st-2): when the document is again
+ * the very World the file holds (`files.savedWorld`, e.g. after undoing back
+ * to it), the patch that marks it saved at the current revision; otherwise
+ * null. Revision-based consumers (selectors, status bar, isUnsaved) then
+ * work unchanged.
+ */
+export function savedSyncPatch(s: RootState): { readonly savedRev: number } | null {
+  const f = s.files
+  if (f.savedWorld === null || s.doc.world !== f.savedWorld || f.savedRev === s.doc.rev) return null
+  return { savedRev: s.doc.rev }
+}
+
 export class AutosaveService {
   private readonly store: AppStore
   private readonly repo: () => Promise<WorldRepository | null>
@@ -305,8 +318,10 @@ export class AutosaveService {
   /** Adds a version-history snapshot of `world` (default: the current document) for the attached world. */
   snapshot(reason: string, world?: World, opts: { readonly savedToFile?: boolean } = {}): Promise<void> {
     const key = this.key
-    if (!key) return Promise.resolve()
-    const w = world ?? worldToStore(this.store.getState())
+    const s = this.store.getState()
+    // A read-only tab (the world is edited in another tab) never adds to the shared version history.
+    if (!key || !this.writable(s)) return Promise.resolve()
+    const w = world ?? worldToStore(s)
     this.chain = this.chain.then(async () => {
       const repo = await this.repo()
       if (repo) await this.snapshotOf(repo, key, w, reason, opts.savedToFile === true)

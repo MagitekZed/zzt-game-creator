@@ -8,16 +8,20 @@
  * (selectHoverCardOn). Everything here is also in the StatusBar or Inspector.
  *
  * It listens to the pointer store imperatively; React renders only when the
- * card appears or disappears.
+ * card appears, disappears, or (while visible) the document, the board or
+ * the findings change under the resting pointer — then it is refreshed in
+ * place so it never shows a stale tile.
  */
 
 import { useEffect, useState } from 'react'
 import { tileGlyph } from '../../core/render'
 import { E } from '../../core/elements'
 import { appStore, useStore } from '../../state/store'
+import type { RootState } from '../../state/store'
 import { pointerStore } from '../../state/slices/pointer'
 import { selectHoverCardOn } from '../../state/selectors'
 import type { CellPos, UiDiagnostic } from '../../state/types'
+import { boardDiagnostics } from '../../state/validation'
 import { Glyph, Portal } from '../primitives'
 import { LEVEL_ICONS } from '../icons'
 import { pointerClient } from './CanvasInputController'
@@ -57,6 +61,28 @@ function firstProblem(diags: readonly UiDiagnostic[], ignored: readonly string[]
   return at[0] ?? null
 }
 
+/** The card content for `cell` from the current state (null when there is nothing to show). */
+export function hoverCardContent(s: RootState, cell: CellPos): Omit<CardState, 'left' | 'top'> | null {
+  const board = s.doc.world.boards[s.editor.boardIndex]
+  const info = board ? describeCell(s.doc.world, s.editor.boardIndex, cell.x, cell.y) : null
+  if (!board || !info) return null
+  const glyph = tileGlyph(board, cell.x, cell.y, { mode: s.view.overlays.invisibleAsBlock ? 'editor' : 'game' })
+  // Validator findings, world findings located here and code lint (the same list as the `O M` markers).
+  const problem = firstProblem(boardDiagnostics(s, s.editor.boardIndex), s.doc.meta.ignoredDiagnostics, cell, board)
+  return { info, glyph, problem }
+}
+
+/** True when a change can alter what the card shows (document, board, findings, glyph mode). */
+function contentChanged(s: RootState, p: RootState): boolean {
+  return (
+    s.doc.world !== p.doc.world ||
+    s.editor.boardIndex !== p.editor.boardIndex ||
+    s.validation !== p.validation ||
+    s.doc.meta.ignoredDiagnostics !== p.doc.meta.ignoredDiagnostics ||
+    s.view.overlays.invisibleAsBlock !== p.view.overlays.invisibleAsBlock
+  )
+}
+
 export function HoverCard() {
   const enabled = useStore(selectHoverCardOn)
   const expert = useStore((s) => s.prefs.experience === 'expert')
@@ -68,7 +94,12 @@ export function HoverCard() {
       return
     }
     let timer: ReturnType<typeof setTimeout> | null = null
-    const hide = (): void => setCard((c) => (c ? null : c))
+    /** The cell the visible card describes (null while hidden). */
+    let shownAt: CellPos | null = null
+    const hide = (): void => {
+      shownAt = null
+      setCard((c) => (c ? null : c))
+    }
     const arm = (): void => {
       if (timer) clearTimeout(timer)
       timer = null
@@ -78,15 +109,13 @@ export function HoverCard() {
         const s = appStore.getState()
         const ps = pointerStore.getState()
         if (!ps.hover || ps.dragging || s.editor.modality !== 'mouse') return
-        const board = s.doc.world.boards[s.editor.boardIndex]
-        const info = board ? describeCell(s.doc.world, s.editor.boardIndex, ps.hover.x, ps.hover.y) : null
-        if (!board || !info) return
-        const glyph = tileGlyph(board, ps.hover.x, ps.hover.y, { mode: s.view.overlays.invisibleAsBlock ? 'editor' : 'game' })
-        const problem = firstProblem(s.validation.byBoard[s.editor.boardIndex] ?? [], s.doc.meta.ignoredDiagnostics, ps.hover, board)
+        const content = hoverCardContent(s, ps.hover)
+        if (!content) return
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1920
         const vh = typeof window !== 'undefined' ? window.innerHeight : 1080
         const pos = hoverCardPosition(pointerClient.x, pointerClient.y, HOVER_CARD_WIDTH, 180, vw, vh)
-        setCard({ info, glyph, problem, ...pos })
+        shownAt = ps.hover
+        setCard({ ...content, ...pos })
       }, HOVER_CARD_DELAY_MS)
     }
     const unsub = pointerStore.subscribe((st, prev) => {
@@ -101,9 +130,21 @@ export function HoverCard() {
         if (m !== 'mouse') hide()
       },
     )
+    // Undo/redo, Del, a board switch (PgDn) or new findings change the tile under a resting pointer
+    // without moving it: refresh the visible card in place so it always matches the StatusBar (§5.5).
+    const unsubDoc = appStore.subscribe((s, p) => {
+      if (!shownAt || !contentChanged(s, p)) return
+      const content = hoverCardContent(s, shownAt)
+      if (!content) {
+        hide()
+        return
+      }
+      setCard((c) => (c ? { ...c, ...content } : c))
+    })
     return () => {
       unsub()
       unsubKey()
+      unsubDoc()
       if (timer) clearTimeout(timer)
     }
   }, [enabled])

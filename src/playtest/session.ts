@@ -52,6 +52,8 @@ export interface PlaytestSessionEventMap {
   readonly stateChange: { readonly runId: number; readonly state: PlaytestState }
   readonly ready: { readonly runId: number } & PlaytestCapabilities
   readonly started: { readonly runId: number; readonly confirmed: boolean }
+  /** ZZT's paused state changed ("Pausing..." on the sidebar; only when the screen can be read). */
+  readonly paused: { readonly runId: number; readonly paused: boolean }
   readonly error: { readonly runId: number; readonly message: string }
   readonly focusLost: { readonly runId: number }
   readonly focusGained: { readonly runId: number }
@@ -469,6 +471,10 @@ export class PlaytestSession {
         if (!this.engineReady) return
         this.setState('started')
         this.emit('started', { runId, confirmed: message.confirmed })
+        return
+      case 'zgc:paused':
+        if (!this.engineReady) return
+        this.emit('paused', { runId, paused: message.paused })
         return
       case 'zgc:error':
         this.clearBootTimer()

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { PALETTE_RGB } from '../../../core/elements'
 import { Glyph, Popover, Switch, cx } from '../../primitives'
 import { colourName, hex2, swatchLabel } from '../logic/format'
@@ -9,11 +9,12 @@ interface SwatchGroupProps {
   count: number
   value: number
   onChange: (v: number) => void
-  autoFocus?: boolean
+  /** Receives the checked swatch (the popover's initial focus). */
+  checkedRef?: RefObject<HTMLButtonElement | null>
 }
 
 /** A row of colour swatches as a radiogroup (§23: "Foreground 12, Red (OOP: RED)"), arrow keys move and select. */
-function SwatchGroup({ kind, count, value, onChange, autoFocus }: SwatchGroupProps) {
+function SwatchGroup({ kind, count, value, onChange, checkedRef }: SwatchGroupProps) {
   const labelId = useId()
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const move = (to: number): void => {
@@ -48,11 +49,11 @@ function SwatchGroup({ kind, count, value, onChange, autoFocus }: SwatchGroupPro
             aria-label={swatchLabel(kind, i)}
             title={swatchLabel(kind, i)}
             tabIndex={i === value ? 0 : -1}
-            autoFocus={autoFocus && i === value}
             className={styles.swatchButton}
             style={{ background: PALETTE_RGB[i] }}
             ref={(el) => {
               refs.current[i] = el
+              if (checkedRef && i === value) checkedRef.current = el
             }}
             onClick={() => onChange(i)}
           />
@@ -81,6 +82,9 @@ export interface ColourFieldProps {
 export function ColourField({ value, onChange, label = 'Colour', previewChar = 0xdb, disabled, className }: ColourFieldProps) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLButtonElement | null>(null)
+  // The checked foreground swatch takes focus through Popover's initialFocus (not React autoFocus,
+  // which would run before Popover records the trigger as the element to return focus to).
+  const swatchRef = useRef<HTMLButtonElement | null>(null)
   const fg = value & 15
   const bg = (value >> 4) & 7
   const blink = (value & 0x80) !== 0
@@ -106,7 +110,7 @@ export function ColourField({ value, onChange, label = 'Colour', previewChar = 0
         <span className={styles.pickerIndex}>{hex2(value)}</span>
         <span className={styles.pickerText}>{colourName(value)}</span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={ref} width={300} title={label}>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={ref} width={300} title={label} initialFocus={swatchRef}>
         <div className={styles.list}>
           <div className={styles.preview}>
             <span style={{ background: 'var(--ega-0)', display: 'inline-flex' }}>
@@ -116,7 +120,7 @@ export function ColourField({ value, onChange, label = 'Colour', previewChar = 0
               <span className={styles.pickerIndex}>{hex2(value)}</span> {colourName(value)}
             </span>
           </div>
-          <SwatchGroup kind="Foreground" count={16} value={fg} onChange={(v) => set(v, bg, blink)} autoFocus />
+          <SwatchGroup kind="Foreground" count={16} value={fg} onChange={(v) => set(v, bg, blink)} checkedRef={swatchRef} />
           <SwatchGroup kind="Background" count={8} value={bg} onChange={(v) => set(fg, v, blink)} />
           <Switch checked={blink} onChange={(v) => set(fg, bg, v)} label="Blink" description="Bit 7: the character blinks in ZZT." />
         </div>

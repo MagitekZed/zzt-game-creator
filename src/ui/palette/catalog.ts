@@ -119,10 +119,19 @@ const NON_STANDARD: readonly NonStandard[] = [
     category: 'terrain',
     label: 'Message timer',
     badge: 'unsafe',
-    note: 'An engine stat. Placed on the playfield it can corrupt ZZT.',
+    // ElementMessageTimerTick acts only at X = 0 and the element's Cycle is -1 (ELEMENTS.PAS L62-78, InitElementDefs).
+    note: "An engine helper. In the playfield it is an inert invisible wall; only ZZT's own timer at (0,0) does anything.",
     expertOnly: true,
   },
-  { element: E.MONITOR, category: 'terrain', label: 'Monitor', badge: 'unsafe', note: "The title screen's stand-in for the player. Unsafe on a game board.", expertOnly: true },
+  {
+    element: E.MONITOR,
+    category: 'terrain',
+    label: 'Monitor',
+    badge: 'unsafe',
+    // ElementMonitorTick sets GamePlayExitRequested on Esc, A, E, H, N, P, Q, R, S, W, | (ELEMENTS.PAS L1497-1501).
+    note: "The title screen's stand-in for the player. On a game board its stat can end the game when keys such as P, S or Esc are pressed.",
+    expertOnly: true,
+  },
 ]
 
 /** Elements whose placement needs Expert mode and a confirmation (UI-SPEC §9.1). */
@@ -328,9 +337,14 @@ function groupsOf(entries: readonly PaletteEntry[], prefix: string): PaletteGrou
   return groups
 }
 
-/** Rows of a category, grouped by header (UI-SPEC §9.1). Non-standard rows form one trailing group per category. */
+/**
+ * Rows of a category, grouped by header (UI-SPEC §9.1). Non-standard rows form one trailing group per category.
+ * A non-empty query searches every category (synonyms span them: "teleport" → Door, Passage, Transporter),
+ * see `searchGroups`.
+ */
 export function paletteGroups(category: PaletteCategory, opts: ListOptions): PaletteGroup[] {
   const q = (opts.query ?? '').trim()
+  if (q) return searchGroups(category, q, opts.expert)
   if (category === 'favourites') {
     const favs = opts.favourites.map(entryFor).filter((e): e is PaletteEntry => e !== undefined && visible(e, opts.expert))
     const favSet = new Set(favs.map((e) => e.element))
@@ -338,31 +352,55 @@ export function paletteGroups(category: PaletteCategory, opts: ListOptions): Pal
       .filter((id) => !favSet.has(id))
       .map(entryFor)
       .filter((e): e is PaletteEntry => e !== undefined && visible(e, opts.expert))
-    const f = q ? searchEntries(favs, q) : favs
-    const r = q ? searchEntries(recent, q) : recent
     const out: PaletteGroup[] = []
-    if (f.length) out.push({ id: 'fav-favourites', label: 'Favourites', entries: f, nonStandard: false })
-    if (r.length) out.push({ id: 'fav-recent', label: 'Recent', entries: r, nonStandard: false })
+    if (favs.length) out.push({ id: 'fav-favourites', label: 'Favourites', entries: favs, nonStandard: false })
+    if (recent.length) out.push({ id: 'fav-recent', label: 'Recent', entries: recent, nonStandard: false })
     return out
   }
   const pool = CATALOGUE.filter((e) => (category === 'all' || e.category === category) && visible(e, opts.expert))
-  if (q) {
-    // Search keeps the catalogue grouping (stable) but only matching rows.
-    const hits = new Set(searchEntries(pool, q).map((e) => e.element))
-    const matched = pool.filter((e) => hits.has(e.element))
-    if (category === 'all') return groupsOf(sortStandardFirst(matched), 'all')
-    return groupsOf(sortStandardFirst(matched), category)
-  }
   if (category === 'all') return groupsOf(sortStandardFirst(pool), 'all')
   return groupsOf(pool, category)
 }
+
+/** Group id prefix of search results (`search-items`, …, `search-ns`). */
+export const SEARCH_GROUP_PREFIX = 'search'
+
+/**
+ * Search results over every category (UI-SPEC §9.1): best matches first (ties
+ * prefer the active tab, then catalogue order), standard rows grouped under
+ * their category name in the order their best match appears, then one
+ * trailing non-standard group.
+ */
+export function searchGroups(active: PaletteCategory, query: string, expert: boolean): PaletteGroup[] {
+  const pool = CATALOGUE.filter((e) => visible(e, expert))
+  const ranked = scoreEntries(pool, query)
+    .sort((a, b) => a.score - b.score || Number(a.e.category !== active) - Number(b.e.category !== active) || a.i - b.i)
+    .map((r) => r.e)
+  const byCategory = new Map<ElementCategory, PaletteEntry[]>()
+  const ns: PaletteEntry[] = []
+  for (const e of ranked) {
+    if (!e.standard) {
+      ns.push(e)
+      continue
+    }
+    const list = byCategory.get(e.category)
+    if (list) list.push(e)
+    else byCategory.set(e.category, [e])
+  }
+  const out: PaletteGroup[] = [...byCategory].map(([cat, entries]) => ({ id: `${SEARCH_GROUP_PREFIX}-${cat}`, label: CATEGORY_LABELS[cat], entries, nonStandard: false }))
+  if (ns.length) out.push({ id: `${SEARCH_GROUP_PREFIX}-ns`, label: NON_STANDARD_GROUP, entries: ns, nonStandard: true })
+  return out
+}
+
+/** Suggestions offered when a search finds nothing (UI-SPEC §19: "Try: wall · creature · door"). */
+export const SEARCH_SUGGESTIONS: readonly string[] = Object.freeze(['wall', 'creature', 'door'])
 
 /** All standard rows first (in catalogue order), then the non-standard ones (one disclosure group). */
 function sortStandardFirst(entries: readonly PaletteEntry[]): PaletteEntry[] {
   return [...entries.filter((e) => e.standard), ...entries.filter((e) => !e.standard)]
 }
 
-/** Count of matches per category for a query (empty-state "Search all elements"). */
+/** Number of rows (all categories) matching a query. */
 export function countMatches(query: string, expert: boolean): number {
   return searchEntries(
     CATALOGUE.filter((e) => visible(e, expert)),
@@ -377,11 +415,27 @@ export function countMatches(query: string, expert: boolean): number {
  * prefix, label word prefix, keyword match; ties keep catalogue order.
  */
 export function searchEntries(entries: readonly PaletteEntry[], query: string): PaletteEntry[] {
+  if (query.trim() === '') return [...entries]
+  return scoreEntries(entries, query)
+    .sort((a, b) => a.score - b.score || a.i - b.i)
+    .map((s) => s.e)
+}
+
+interface Scored {
+  readonly e: PaletteEntry
+  /** 0 exact label · 1 label prefix · 2 label word prefix · 3 whole keyword · 4 other keyword match. */
+  readonly score: number
+  /** Position in `entries`. */
+  readonly i: number
+}
+
+/** The matching rows of `entries` with their rank (unsorted; see searchEntries). */
+function scoreEntries(entries: readonly PaletteEntry[], query: string): Scored[] {
   const q = query.trim().toLowerCase()
-  if (q === '') return [...entries]
+  if (q === '') return []
   const tokens = q.split(/\s+/).filter((t) => t !== '')
   const compact = q.replace(/[^a-z0-9]/g, '')
-  const scored: { e: PaletteEntry; score: number; i: number }[] = []
+  const scored: Scored[] = []
   entries.forEach((e, i) => {
     const label = e.label.toLowerCase()
     const ok = tokens.every((t) => {
@@ -397,8 +451,7 @@ export function searchEntries(entries: readonly PaletteEntry[], query: string): 
     else if (compactHit) score = 3
     scored.push({ e, score, i })
   })
-  scored.sort((a, b) => a.score - b.score || a.i - b.i)
-  return scored.map((s) => s.e)
+  return scored
 }
 
 // ---------------------------------------------------------------------------
@@ -409,8 +462,8 @@ export function searchEntries(entries: readonly PaletteEntry[], query: string): 
 const DESCRIPTIONS: Readonly<Record<number, string>> = {
   [E.EMPTY]: 'Nothing. Its hidden colour still matters to #put and #change colour matching.',
   [E.BOARD_EDGE]: 'The invisible border around every board. Placed inside a board it acts like an exit to the neighbouring board.',
-  [E.MESSAGE_TIMER]: 'The engine stat that times the flashing message line. Not meant to be placed.',
-  [E.MONITOR]: "The title screen's stand-in for the player. On a game board it does nothing useful and can confuse ZZT.",
+  [E.MESSAGE_TIMER]: "The engine stat that times the flashing message line. In the playfield it acts as an invisible wall; only ZZT's own timer at (0,0) does anything.",
+  [E.MONITOR]: "The title screen's stand-in for the player. On a game board its stat can end the game when keys such as P, S or Esc are pressed.",
   [E.PLAYER]: 'You. Each board has exactly one player; choosing it here moves the player instead of adding one.',
   [E.AMMO]: 'Collectible. +5 ammo.',
   [E.TORCH]: 'Collectible. +1 torch; the player lights one with T on dark boards.',
@@ -453,7 +506,7 @@ const DESCRIPTIONS: Readonly<Record<number, string>> = {
   [E.BLINK_RAY_NS]: 'The ray a blink wall fires north or south. Hurts the player.',
   [E.CENTIPEDE_HEAD]: 'Leads a chain of segments toward the player.',
   [E.CENTIPEDE_SEGMENT]: 'Follows a centipede head. Becomes a head when no head leads it.',
-  [E_UNDEFINED_46]: 'Element 46 has no definition of its own: it draws as a blank and blocks movement.',
+  [E_UNDEFINED_46]: 'Element 46 has no definition of its own: it draws as a blank in its colour, blocks movement, and ZZT-OOP cannot refer to it.',
 }
 
 export interface ElementFacts {

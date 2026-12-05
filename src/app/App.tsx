@@ -8,6 +8,7 @@ import type { CommandRegistry } from '../state/commands'
 import { CommandRegistryContext, commandRegistry } from '../state/commands'
 import { InputDispatcher } from '../ui/input'
 import { AppShell } from '../ui/shell'
+import { RegionBoundary } from '../ui/shell/RegionBoundary'
 
 export interface AppProps {
   /** Injected registry (tests); defaults to the app registry. */
@@ -17,8 +18,11 @@ export interface AppProps {
 export function App({ registry = commandRegistry }: AppProps) {
   return (
     <CommandRegistryContext.Provider value={registry}>
-      <InputDispatcher registry={registry} />
-      <AppShell />
+      {/* Last resort for the dispatcher too (AppShell also has its own boundary inside). */}
+      <RegionBoundary name="The editor">
+        <InputDispatcher registry={registry} />
+        <AppShell />
+      </RegionBoundary>
     </CommandRegistryContext.Provider>
   )
 }

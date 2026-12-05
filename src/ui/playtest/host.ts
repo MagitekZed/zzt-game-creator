@@ -12,7 +12,9 @@
  *   them: ready / started / error (fatal only before the engine is up) /
  *   focus / hotkeys (Ctrl+Enter, Alt+T → stop; F5 → restart).
  * - `stopRun` collects saved games (*.SAV) from the emulator's RAM disk
- *   before the iframe goes away and offers them as downloads (§17.5).
+ *   before the iframe goes away and offers them as downloads (§17.5). A
+ *   restart (F5, Restart, retry) replaces the iframe too, so it collects and
+ *   offers them first as well.
  */
 
 import { PlaytestSession } from '../../playtest/session'
@@ -21,7 +23,7 @@ import type { KeyStroke, PlaytestStartPayload } from '../../playtest/protocol'
 import { installPlaytestDriver } from '../../state/slices/playtest'
 import type { PlaytestCapabilities, PlaytestDriver, PlaytestRun } from '../../state/slices/playtest'
 import type { AppStore } from '../../state/store'
-import { downloadBytes } from './download'
+import { downloadBytes } from '../../state/persistence/fileAccess'
 
 /** The PlaytestSession surface the host uses (tests pass a fake). */
 export interface SessionLike {
@@ -58,7 +60,8 @@ export interface SavedGameFile {
   readonly bytes: Uint8Array
 }
 
-const MAX_SAVES = 4
+/** More than anyone saves in one test; keeps a runaway game from flooding the downloads. */
+const MAX_SAVES = 32
 
 /** Resolves `fallback` when `p` takes longer than `ms` or rejects. */
 function settleWithin<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -112,7 +115,7 @@ export class PlaytestHost implements PlaytestDriver {
     this.createSession = opts.createSession ?? (() => new PlaytestSession())
     this.baseUrl = opts.baseUrl ?? defaultBaseUrl()
     this.savesTimeoutMs = opts.savesTimeoutMs ?? 250
-    this.download = opts.download ?? downloadBytes
+    this.download = opts.download ?? ((name, bytes) => downloadBytes(bytes, name))
   }
 
   get isAttached(): boolean {
@@ -144,6 +147,10 @@ export class PlaytestHost implements PlaytestDriver {
       session.on('started', (e) => {
         const run = this.ownRun(e.runId)
         if (run !== null) this.store.getState().playtest.engineStarted(run, e.confirmed)
+      }),
+      session.on('paused', (e) => {
+        const run = this.ownRun(e.runId)
+        if (run !== null) this.store.getState().playtest.setGamePaused(run, e.paused)
       }),
       session.on('error', (e) => {
         const run = this.ownRun(e.runId)
@@ -244,7 +251,23 @@ export class PlaytestHost implements PlaytestDriver {
       return
     }
     if (run.id === this.runId) return
+    const replacing = this.runId !== null && session.isEngineReady
     this.runId = run.id
+    if (replacing) {
+      // Restart replaces the iframe and its RAM disk: games saved in the old run are collected and offered first (bb-2).
+      this.sessionRunId = -1 // the old run's events no longer count
+      this.removeGameKeyListener?.()
+      this.removeGameKeyListener = null
+      void settleWithin(collectSavedGames(session), this.savesTimeoutMs, [] as SavedGameFile[]).then((saves) => {
+        if (saves.length > 0) this.offerSaves(saves)
+        if (this.session === session && this.runId === run.id) this.startRun(session, run)
+      })
+      return
+    }
+    this.startRun(session, run)
+  }
+
+  private startRun(session: SessionLike, run: PlaytestRun): void {
     try {
       session.start(run.payload)
       this.sessionRunId = session.runId
@@ -296,18 +319,28 @@ export class PlaytestHost implements PlaytestDriver {
     }
   }
 
+  /** One toast for the games a run saved; its action downloads every one it mentions (bb-3). */
   private offerSaves(saves: readonly SavedGameFile[]): void {
     const view = this.store.getState().view
     const first = saves[0]
     const message =
       saves.length === 1
         ? `Your test saved a game (${first.name}). It is not kept after this playtest.`
-        : `Your test saved ${saves.length} games. They are not kept after this playtest.`
+        : `Your test saved ${saves.length} games (${saves.map((f) => f.name).join(', ')}). They are not kept after this playtest.`
     view.toast({
       kind: 'info',
       message,
       durationMs: 12_000,
-      actions: saves.slice(0, 2).map((f) => ({ label: `Download ${f.name}`, run: () => this.download(f.name, f.bytes) })),
+      actions: [
+        saves.length === 1
+          ? { label: `Download ${first.name}`, run: () => this.download(first.name, first.bytes) }
+          : {
+              label: `Download all (${saves.length})`,
+              run: () => {
+                for (const f of saves) this.download(f.name, f.bytes)
+              },
+            },
+      ],
     })
   }
 }

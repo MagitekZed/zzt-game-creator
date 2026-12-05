@@ -1,8 +1,10 @@
 /**
- * Export gate (UI-SPEC §14.5), dialog kind 'exportGate'. Opened by
- * `passExportGate` (src/state/validation) when Ctrl+S / Export finds a
- * Blocker; `dialog.props` = ExportGateProps (action, fileName, proceed |
- * proceedCommand + proceedArgs).
+ * Export gate (UI-SPEC §14.5), dialog kind 'exportGate'. Opened by the
+ * files slice's write path (or `passExportGate`, src/state/validation) when
+ * Ctrl+S / Export finds a Blocker; `dialog.props` = ExportGateProps (action,
+ * fileName, retry, exportAnyway | proceed | proceedCommand + proceedArgs).
+ * `retry` continues the save once nothing blocks; `exportAnyway` is the
+ * Expert override; `proceed` / `proceedCommand` are the fallback for both.
  *
  * The list is live: it re-checks the current world, so fixing a blocker (here
  * or anywhere else) removes its row. Buttons: [Fix automatically (n)] when
@@ -18,6 +20,8 @@ import type { DialogState, UiDiagnostic } from '../../state/types'
 import {
   applyDirectFixes,
   checkBlockers,
+  gateContinuation,
+  gateOverride,
   isDirectFix,
   locationCaption,
   readExportGateProps,
@@ -72,18 +76,34 @@ export function ExportGateDialog({ dialog, onClose }: ExportGateDialogProps) {
   const n = check.blockers.length
   const fileName = props.fileName ?? `${bstrToUnicode(world.info.name).trim() || 'UNTITLED'}.ZZT`
   const verb = props.action === 'exportClean' || props.action === 'export' ? 'export' : 'save'
-  const canProceed = props.proceed !== undefined || props.proceedCommand !== undefined
-  const canOverride = expert && allowRisky && check.overridable && n > 0 && canProceed
+  const continuation = gateContinuation(props)
+  const override = gateOverride(props)
+  const canProceed = continuation !== null
+  const canOverride = expert && allowRisky && check.overridable && n > 0 && override !== null
   const fixableCount = check.blockers.filter((d) => d.fixes.some((f) => isDirectFix(f.id))).length
 
   useEffect(() => {
     if (!canOverride) setUnderstood(false)
   }, [canOverride])
 
+  const runCommand = (): void => {
+    if (props.proceedCommand) run(props.proceedCommand, props.proceedArgs, 'button')
+  }
+
+  /** Continue the save now that nothing blocks (the write re-checks the gate itself). */
   const proceed = (): void => {
     onClose()
-    if (props.proceed) props.proceed()
-    else if (props.proceedCommand) run(props.proceedCommand, props.proceedArgs, 'button')
+    if (continuation === 'retry') props.retry?.()
+    else if (continuation === 'proceed') props.proceed?.()
+    else if (continuation === 'command') runCommand()
+  }
+
+  /** Expert "Export anyway": write with the expert-overridable blockers waived. */
+  const exportAnyway = (): void => {
+    onClose()
+    if (override === 'exportAnyway') props.exportAnyway?.()
+    else if (override === 'proceed') props.proceed?.()
+    else if (override === 'command') runCommand()
   }
 
   const fixAll = (): void => {
@@ -124,11 +144,6 @@ export function ExportGateDialog({ dialog, onClose }: ExportGateDialogProps) {
       </>
     ) : (
       <>
-        {canOverride && (
-          <Button size="lg" variant="danger" disabled={!understood} disabledReason="Tick “I understand ZZT may crash” first." onClick={proceed}>
-            Export anyway
-          </Button>
-        )}
         <Button size="lg" onClick={onClose}>
           Close
         </Button>
@@ -154,14 +169,6 @@ export function ExportGateDialog({ dialog, onClose }: ExportGateDialogProps) {
       description={description}
       initialFocus={primaryRef}
       footer={footer}
-      footerStart={
-        canOverride ? (
-          <label className={styles.understand} htmlFor={checkboxId}>
-            <input id={checkboxId} type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
-            I understand ZZT may crash
-          </label>
-        ) : undefined
-      }
     >
       {n > 0 && (
         <ul className={styles.list} aria-label="Problems that block saving">
@@ -178,6 +185,18 @@ export function ExportGateDialog({ dialog, onClose }: ExportGateDialogProps) {
             />
           ))}
         </ul>
+      )}
+      {n > 0 && canOverride && (
+        // The Expert override on its own row (rg-7): the checkbox next to the button it unlocks, inside the dialog.
+        <div className={styles.override} role="group" aria-label="Export anyway">
+          <label className={styles.understand} htmlFor={checkboxId}>
+            <input id={checkboxId} type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
+            I understand ZZT may crash
+          </label>
+          <Button variant="danger" disabled={!understood} disabledReason="Tick “I understand ZZT may crash” first." onClick={exportAnyway}>
+            Export anyway
+          </Button>
+        </div>
       )}
     </Dialog>
   )

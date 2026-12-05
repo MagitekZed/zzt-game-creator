@@ -4,7 +4,7 @@ import type { RightTab } from '../../state/types'
 import { IconButton, TabPanel, Tabs } from '../primitives'
 import { PanelRightIcon } from '../icons'
 import { focusBoard, regionProps, scopeProps } from '../input'
-import { CodePanel } from '../code'
+import { LazyCodePanel } from '../code/LazyCodePanel'
 import { TileInspector } from './tile/TileInspector'
 import { BoardInfoPanel } from './board/BoardInfoPanel'
 import { StatsList } from './stats/StatsList'
@@ -43,7 +43,7 @@ export function RightDock() {
     return (
       <div className={styles.dock} ref={rootRef}>
         <div className={styles.code} {...regionProps('code')}>
-          <CodePanel />
+          <LazyCodePanel />
         </div>
         <PassageDestinationPopover />
       </div>

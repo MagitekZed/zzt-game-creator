@@ -11,8 +11,9 @@ import type { RootState } from './store'
 import type { Meters, UiDiagnostic } from './types'
 import { statIndexAt } from './slices/editor'
 import { canRedo, canUndo } from './slices/history'
+import { HUD_EDIT_LOCKED, isEditLocked } from './slices/docLock'
 
-export { canRedo, canUndo }
+export { canRedo, canUndo, HUD_EDIT_LOCKED }
 
 export function selectWorld(s: RootState) {
   return s.doc.world
@@ -36,9 +37,18 @@ export function selectCurrentBoardRev(s: RootState): number {
   return s.doc.boardRevs[s.editor.boardIndex] ?? 0
 }
 
-/** Opaque boards (parse errors) are read-only (§19). */
+/**
+ * The tab is read-only because another tab holds this world's lock (§15.3
+ * Multi-tab): doc.apply / doc.begin refuse every change until "Edit here
+ * instead" (files.takeLock). UI should disable editing affordances.
+ */
+export function selectIsEditLocked(s: RootState): boolean {
+  return isEditLocked(s)
+}
+
+/** The current board can't be edited: opaque (parse error, §19) or the whole tab is read-only (§15.3 Multi-tab). */
 export function selectIsBoardReadOnly(s: RootState): boolean {
-  return selectCurrentBoard(s)?.parseError !== undefined
+  return selectCurrentBoard(s)?.parseError !== undefined || isEditLocked(s)
 }
 
 /** The stat at the inspected cell (explicit statIndex first, else the lowest index there). */

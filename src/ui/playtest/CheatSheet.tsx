@@ -69,7 +69,8 @@ function useTypeIt(): TypeItState {
     let disabledReason: string | null = null
     if (pt.status === 'error' || pt.stopping || pt.run === null) disabledReason = 'The game is not running.'
     else if (pt.step !== 'playing') disabledReason = 'Works once the game is playing.'
-    else if (!pt.gameKeyPressed) disabledReason = 'ZZT is paused: press an arrow key in the game first.'
+    // The screen-read paused state when known (P, passages and zaps pause again), else the first direction key.
+    else if (pt.gamePaused ?? !pt.gameKeyPressed) disabledReason = 'ZZT is paused: press an arrow key in the game first.'
     else if (cheat !== null) disabledReason = `Typing ${cheat.text}…`
     return {
       disabledReason,

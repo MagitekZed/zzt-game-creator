@@ -11,9 +11,9 @@ import type { AppStore, RootState } from '../store'
 import { isQuotaError, MemoryKv, openIndexedDb } from './kv'
 import type { KvStore } from './kv'
 import { WorldRepository } from './repository'
-import { AutosaveService, isUnsaved } from './autosave'
+import { AutosaveService, isUnsaved, savedSyncPatch } from './autosave'
 import type { AutosaveOptions } from './autosave'
-import { TabLock, defaultChannelFactory } from './tabLock'
+import { PROBE_TIMEOUT_MS, TabLock, defaultChannelFactory } from './tabLock'
 import type { ChannelFactory, LockState } from './tabLock'
 import { SessionTracker, collectCrashedSessions, defaultSessionStorage, readLastWorld } from './session'
 import type { StorageLike } from './session'
@@ -34,6 +34,8 @@ export interface PersistenceDeps {
   readonly fetchSample?: () => Promise<Uint8Array>
   /** Show Home on start when nothing has been edited yet (default true). */
   readonly showHomeOnStart?: boolean
+  /** How long crash recovery waits for a live tab to say it still has a world open (default PROBE_TIMEOUT_MS). */
+  readonly probeMs?: number
 }
 
 export interface PersistenceRuntime {
@@ -45,6 +47,8 @@ export interface PersistenceRuntime {
   readonly lock: TabLock
   readonly session: SessionTracker | null
   readonly now: () => number
+  /** Liveness probe timeout for `lock.probe` (crash recovery, Discard). */
+  readonly probeMs: number
   repo(): Promise<WorldRepository | null>
   fetchSample(): Promise<Uint8Array>
   /** The next doc.loadWorld comes from the files slice (not a foreign load). */
@@ -181,6 +185,7 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     lock,
     session,
     now,
+    probeMs: deps.probeMs ?? PROBE_TIMEOUT_MS,
     repo,
     fetchSample: deps.fetchSample ?? defaultFetchSample,
     expectLoad() {
@@ -259,6 +264,17 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     ),
   )
 
+  // Saved state follows the undo position (st-2): back on the very World the file holds = saved again.
+  unsubs.push(
+    store.subscribe(
+      (s) => s.doc.rev,
+      () => {
+        const patch = savedSyncPatch(store.getState())
+        if (patch) setFiles(store, patch)
+      },
+    ),
+  )
+
   // An unstored document that gets edited in the editor becomes a stored world (lazy adopt).
   unsubs.push(
     store.subscribe(
@@ -282,8 +298,14 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
       if ((ev as PageTransitionEvent).persisted) session?.resume()
     }
     const onVisibility = (): void => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') void autosave.flush()
+      if (typeof document === 'undefined') return
+      const hidden = document.visibilityState === 'hidden'
+      // A hidden tab's timers get throttled: its heartbeat record says so (crash detection waits longer).
+      session?.setHidden(hidden)
+      if (hidden) void autosave.flush()
     }
+    const onFreeze = (): void => session?.setHidden(true)
+    const onResume = (): void => session?.setHidden(typeof document !== 'undefined' && document.visibilityState === 'hidden')
     const onBeforeUnload = (ev: Event): void => {
       const s = store.getState()
       const pending = autosave.busy
@@ -297,12 +319,21 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     events.addEventListener('pagehide', onHide)
     events.addEventListener('pageshow', onShow)
     events.addEventListener('beforeunload', onBeforeUnload)
-    if (typeof document !== 'undefined' && events === window) document.addEventListener('visibilitychange', onVisibility)
+    const onDocument = typeof document !== 'undefined' && typeof window !== 'undefined' && events === window
+    if (onDocument) {
+      document.addEventListener('visibilitychange', onVisibility)
+      document.addEventListener('freeze', onFreeze)
+      document.addEventListener('resume', onResume)
+    }
     unsubs.push(() => {
       events.removeEventListener('pagehide', onHide)
       events.removeEventListener('pageshow', onShow)
       events.removeEventListener('beforeunload', onBeforeUnload)
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+      if (onDocument) {
+        document.removeEventListener('visibilitychange', onVisibility)
+        document.removeEventListener('freeze', onFreeze)
+        document.removeEventListener('resume', onResume)
+      }
     })
   }
 
@@ -312,6 +343,9 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
   const crashed = storage ? collectCrashedSessions(storage, now()) : []
   const lastKey = readLastWorld(storage)
   session?.start()
+  if (session && typeof document !== 'undefined' && events !== null && typeof window !== 'undefined' && events === window) {
+    session.setHidden(document.visibilityState === 'hidden')
+  }
   ;(runtime as { ready: Promise<void> }).ready = (async () => {
     const r = await repo()
     const k = await kv().catch(() => null)
@@ -326,6 +360,8 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     for (const c of crashed) {
       const summary = recent.find((x) => x.id === c.key)
       if (summary && summary.unsaved) {
+        // A quiet heartbeat is not proof of a crash: a throttled or slow tab that still has the world open answers.
+        if (await lock.probe(summary.id, runtime.probeMs)) continue
         const last = r ? await r.lastSavedSnapshot(summary.id).catch(() => null) : null
         recovery = { key: summary.id, name: summary.name, editedAt: summary.editedAt, hasLastSaved: last !== null }
         break

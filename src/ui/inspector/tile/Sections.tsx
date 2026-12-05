@@ -10,7 +10,7 @@ import { BOARD_HEIGHT, BOARD_WIDTH, resolveCode } from '../../../core/model'
 import { E, E_TEXT_MAX, E_TEXT_MIN, ELEMENTS, elementUsesStat, getElement, isTextElement } from '../../../core/elements'
 import { bstrToUnicode } from '../../../core/cp437'
 import { programName as oopProgramName } from '../../../core/oop'
-import { bindStats, codeOwnerOf, moveStat, movePlayer, placeElement, setTileRaw, unbindStat, updateStat } from '../../../core/ops'
+import { bindStats, codeOwnerOf, moveStat, movePlayer, placeElement, setStatCode, setTileRaw, unbindStat, updateStat } from '../../../core/ops'
 import { appStore, useStore } from '../../../state/store'
 import type { CellRef } from '../../../state/types'
 import { deriveBrushColour } from '../../../state/slices/editor'
@@ -18,6 +18,10 @@ import { Badge, Button, Glyph, MenuButton, NumberField, Popover, cx } from '../.
 import type { MenuEntry } from '../../primitives'
 import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, CodeIcon, CopyIcon, LinkIcon, TrashIcon, UnlinkIcon } from '../../icons'
 import { useRunCommand } from '../../input'
+// Deep imports (not '../../code'): the template list and its byte conversion only, not the CodeMirror panel.
+import { CODE_TEMPLATES } from '../../code/templates'
+import type { CodeTemplate } from '../../code/templates'
+import { textToCode } from '../../code/codeText'
 import { ColourField } from '../widgets/ColourField'
 import { CharPicker } from '../widgets/CharPicker'
 import { ParamSlider } from '../widgets/ParamSlider'
@@ -166,8 +170,52 @@ export interface ProgramProps {
   problems: readonly ShownProblem[]
 }
 
-/** Program summary (§10.1): @name, first 6 lines (DOS font), size, warnings, Edit program. */
-export function ProgramSummary({ boardIndex, statIndex, element, cell, problems }: ProgramProps) {
+/**
+ * Program templates (§10.1 Program `[Templates ▾]`, the list of §11.10): an
+ * empty program becomes the template; a non-empty one is replaced (one
+ * undoable change, with an Undo toast). The program then opens in the Code
+ * panel. Bound stats share the result (core setStatCode writes the owner).
+ */
+export function applyProgramTemplate(boardIndex: number, statIndex: number, template: CodeTemplate): boolean {
+  const board = appStore.getState().doc.world.boards[boardIndex]
+  if (!board || !board.stats[statIndex]) return false
+  const replacing = resolveCode(board, statIndex) !== ''
+  const { code } = textToCode(template.text)
+  const ok = applyBoard(replacing ? `Replace program with template: ${template.title}` : `Program from template: ${template.title}`, boardIndex, (b) =>
+    setStatCode(b, statIndex, code),
+  )
+  if (!ok && resolveCode(appStore.getState().doc.world.boards[boardIndex] ?? board, statIndex) !== code) return false
+  openCode(boardIndex, statIndex)
+  if (ok && replacing) {
+    appStore.getState().view.toast({
+      kind: 'info',
+      message: `Replaced the program with the ${template.title} template.`,
+      actions: [{ label: 'Undo', commandId: 'edit.undo' }],
+    })
+  }
+  return true
+}
+
+function TemplatesMenu({ boardIndex, statIndex, empty, disabled }: { boardIndex: number; statIndex: number; empty: boolean; disabled: boolean }) {
+  const items: MenuEntry[] = [
+    ...(empty ? [] : [{ type: 'label' as const, id: 'replaces', label: 'Replaces the current program' }]),
+    ...CODE_TEMPLATES.map((t) => ({ id: t.id, label: t.title, textValue: t.title, onSelect: () => void applyProgramTemplate(boardIndex, statIndex, t) })),
+  ]
+  return (
+    <MenuButton
+      label="Templates"
+      items={items}
+      size="md"
+      variant="secondary"
+      disabled={disabled}
+      disabledReason={disabled ? "This board couldn't be read, so it is read-only." : undefined}
+      minWidth={220}
+    />
+  )
+}
+
+/** Program summary (§10.1): @name, first 6 lines (DOS font), size, warnings, Edit program, Templates. */
+export function ProgramSummary({ boardIndex, statIndex, element, cell, disabled, problems }: ProgramProps) {
   const board = useStore((s) => s.doc.world.boards[boardIndex])
   const oopKey = `${boardIndex}:${statIndex}`
   const lint = useStore((s) => s.validation.oop[oopKey])
@@ -205,11 +253,15 @@ export function ProgramSummary({ boardIndex, statIndex, element, cell, problems 
         {fmtInt(lines.length)} line{lines.length === 1 ? '' : 's'} · {fmtBytes(code.length)}
         {warnings > 0 ? ` · ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}
       </p>
-      <PromptFieldFrame field="code" cell={cell} onAccept={() => openCode(boardIndex, statIndex)}>
-        <Button variant="primary" size="md" icon={<CodeIcon size={14} aria-hidden="true" />} onClick={() => openCode(boardIndex, statIndex)} aria-keyshortcuts="Control+E">
-          {isScroll ? 'Edit text' : 'Edit program'} <span className={styles.kbdHint}>Ctrl+E</span>
-        </Button>
-      </PromptFieldFrame>
+      <div className={shared.row}>
+        <PromptFieldFrame field="code" cell={cell} onAccept={() => openCode(boardIndex, statIndex)}>
+          <Button variant="primary" size="md" icon={<CodeIcon size={14} aria-hidden="true" />} onClick={() => openCode(boardIndex, statIndex)} aria-keyshortcuts="Control+E">
+            {isScroll ? 'Edit text' : 'Edit program'} <span className={styles.kbdHint}>Ctrl+E</span>
+          </Button>
+        </PromptFieldFrame>
+        {/* Outside the prompt frame: Enter there advances the placement prompt. Templates are object programs. */}
+        {!isScroll && <TemplatesMenu boardIndex={boardIndex} statIndex={statIndex} empty={code === ''} disabled={disabled} />}
+      </div>
     </Section>
   )
 }
@@ -270,7 +322,7 @@ export function CycleField({ boardIndex, statIndex, stat, element, disabled, pro
               ? "Passages never need to act; 0 is ZZT's speed for them."
               : cycleHelp(stat.cycle, stat.cycle === def.cycle && def.cycle > 0)}
           </p>
-          {element === E.DUPLICATOR && <p className={shared.caption}>A duplicator sets its own speed from its rate after every copy.</p>}
+          {element === E.DUPLICATOR && <p className={shared.caption}>A duplicator resets its speed from its rate every time it acts: (9 − rate) × 3.</p>}
         </>
       )}
       <FieldProblems problems={problems} field="cycle" />

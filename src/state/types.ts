@@ -234,6 +234,13 @@ export interface Float {
   readonly underMode: 'keep' | 'destination'
   /** Number of cells currently outside the board (for the HUD; updated by moveFloat). */
   readonly clipped: number
+  /**
+   * The selection held when the float was made (liftFloat / pasteFloat).
+   * `cancelFloat` restores it (unless a new selection was made meanwhile):
+   * Esc cancels the float, the next Esc clears the selection (§4.3).
+   * Committing does not bring it back.
+   */
+  readonly prevSelection?: Selection | null
 }
 
 export type FloatOptionKey = 'skipEmpty' | 'underMode'

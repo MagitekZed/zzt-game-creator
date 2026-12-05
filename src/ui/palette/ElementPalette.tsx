@@ -24,8 +24,8 @@ import { E, isTextElement } from '../../core/elements'
 import { appStore, useStoreShallow } from '../../state/store'
 import { deriveBrushColour, textElementForFg } from '../../state/slices/editor'
 import type { ChoiceColour } from '../../state/types'
-import { Badge, Button, EmptyState, Glyph, Input, Kbd, Popover, Segmented, cx } from '../primitives'
-import { SearchIcon, StarIcon, CloseIcon, ChevronRightIcon, ChevronDownIcon } from '../icons'
+import { Badge, Button, EmptyState, Glyph, IconButton, Input, Kbd, Popover, Segmented, cx } from '../primitives'
+import { SearchIcon, StarIcon, CloseIcon, ChevronRightIcon, ChevronDownIcon, GridIcon } from '../icons'
 import { pushKeyLayer } from '../input'
 import type { PaletteCategory, PaletteEntry, PaletteGroup } from './catalog'
 import {
@@ -34,7 +34,7 @@ import {
   CATEGORY_TOOLTIPS,
   NON_STANDARD_GROUP,
   PALETTE_CATEGORIES,
-  countMatches,
+  SEARCH_SUGGESTIONS,
   elementFacts,
   isUnsafeElement,
   paletteGroups,
@@ -42,6 +42,7 @@ import {
 import { TEXT_STYLES, hexByte } from './colour'
 import { CP437PickerPopover } from './CP437Picker'
 import { elementGlyphChar } from './glyphs'
+import { gridStep } from './gridNav'
 import { useFirstKey, useIsExpert } from './hooks'
 import { paletteStore, usePaletteStore } from './paletteStore'
 import {
@@ -50,7 +51,7 @@ import {
   chooseAndPlace,
   chooseElement,
   moveFavourite,
-  placeBrushAt,
+  movePlayerAt,
   toggleFavourite,
 } from './placement'
 import styles from './ElementPalette.module.css'
@@ -68,21 +69,13 @@ function chooseEntry(entry: PaletteEntry, place: boolean, confirm: (entry: Palet
     return
   }
   if (entry.element === E.PLAYER) {
-    if (place) placePlayerAtCursor()
+    // Double-click / Shift+Enter: move the player to the keyboard cursor (brush unchanged).
+    if (place) movePlayerAt(get)
     else armMovePlayer(appStore, { pushLayer: (close) => pushKeyLayer({ id: 'palette.movePlayer', close }) })
     return
   }
   if (place) chooseAndPlace(get, entry.element)
   else chooseElement(get, entry.element)
-}
-
-/** Double-click / Shift+Enter on the Player row: move the player to the keyboard cursor (brush unchanged). */
-function placePlayerAtCursor(): void {
-  const s = get()
-  const prev = s.editor.brush
-  s.editor.setBrush({ element: E.PLAYER, colour: 0x1f }, 'default')
-  placeBrushAt(get)
-  get().editor.setBrush(prev, prev.source === 'slot' || prev.source === 'pattern' ? prev.source : 'default')
 }
 
 /** The derived glyph attribute for a row (§9.1: default glyph in its derived placement colour). */
@@ -100,6 +93,8 @@ interface RowProps {
   choice: ChoiceColour
   zzt: boolean
   reorderable: boolean
+  /** Grid view tile (36×44) instead of a row. */
+  grid: boolean
   onActivate: (el: HTMLElement) => void
   onChoose: (place: boolean, el: HTMLElement) => void
   onHover: (el: HTMLElement | null) => void
@@ -107,7 +102,7 @@ interface RowProps {
   onReorderDrop: (element: number) => void
 }
 
-function ElementRow({ entry, id, selected, active, favourite, choice, zzt, reorderable, onActivate, onChoose, onHover, onToggleFavourite, onReorderDrop }: RowProps) {
+function ElementRow({ entry, id, selected, active, favourite, choice, zzt, reorderable, grid, onActivate, onChoose, onHover, onToggleFavourite, onReorderDrop }: RowProps) {
   const attr = rowAttr(entry.element, choice, zzt)
   const text = isTextElement(entry.element)
   const empty = entry.element === E.EMPTY
@@ -134,7 +129,7 @@ function ElementRow({ entry, id, selected, active, favourite, choice, zzt, reord
       aria-selected={selected}
       aria-label={ariaLabel}
       data-element={entry.element}
-      className={cx(styles.row, selected && styles.selected, active && styles.active)}
+      className={cx(grid ? styles.tile : styles.row, selected && styles.selected, active && styles.active)}
       draggable
       onDragStart={onDragStart}
       onDragOver={(e) => {
@@ -166,12 +161,24 @@ function ElementRow({ entry, id, selected, active, favourite, choice, zzt, reord
           <Glyph char={elementGlyphChar(entry.element)} attr={attr} scale={2} />
         )}
       </span>
-      <span className={styles.label}>{entry.label}</span>
-      {entry.usesStat && <Badge preset="stat" title="Active tile: uses 1 of the board's 150 stat slots" aria-hidden="true" />}
-      {entry.badge && <Badge preset={entry.badge} title={entry.note} aria-hidden="true" />}
-      <span className={styles.spacer} />
+      {grid ? (
+        <>
+          {entry.usesStat && <span className={styles.tileStat} aria-hidden="true" title="Active tile: uses 1 of the board's 150 stat slots" />}
+          {entry.badge && <span className={cx(styles.tileBadge, styles[`tileBadge_${entry.badge}`])} aria-hidden="true" title={entry.note} />}
+          <span className={styles.tileKey} aria-hidden="true">
+            {entry.shortcut}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={styles.label}>{entry.label}</span>
+          {entry.usesStat && <Badge preset="stat" title="Active tile: uses 1 of the board's 150 stat slots" aria-hidden="true" />}
+          {entry.badge && <Badge preset={entry.badge} title={entry.note} aria-hidden="true" />}
+          <span className={styles.spacer} />
+        </>
+      )}
       <span
-        className={cx(styles.fav, favourite && styles.favOn)}
+        className={cx(styles.fav, grid && styles.tileFav, favourite && styles.favOn)}
         aria-hidden="true"
         title={favourite ? 'Remove from favourites (*)' : 'Add to favourites (*)'}
         onClick={(e) => {
@@ -180,9 +187,9 @@ function ElementRow({ entry, id, selected, active, favourite, choice, zzt, reord
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        <StarIcon size={14} fill={favourite ? 'currentColor' : 'none'} />
+        <StarIcon size={grid ? 10 : 14} fill={favourite ? 'currentColor' : 'none'} />
       </span>
-      {entry.shortcut && (
+      {!grid && entry.shortcut && (
         <Kbd quiet className={styles.key} aria-hidden="true">
           {entry.shortcut}
         </Kbd>
@@ -201,6 +208,8 @@ interface ListProps {
   onCard: (entry: PaletteEntry | null, anchor: HTMLElement | null, delay: number) => void
   listRef?: (el: HTMLDivElement | null) => void
   onLeaveTop?: () => void
+  /** Grid view: 6-column tiles; ←/→ move between tiles, ↑/↓ by a row (category tabs stay on the tab strip). */
+  grid?: boolean
 }
 
 interface FlatRow {
@@ -209,7 +218,7 @@ interface FlatRow {
   groupId: string
 }
 
-function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfirmUnsafe, onCard, listRef, onLeaveTop }: ListProps) {
+function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfirmUnsafe, onCard, listRef, onLeaveTop, grid = false }: ListProps) {
   const base = useId().replace(/:/g, '')
   const { choice, zzt, brushElement, favourites } = useStoreShallow((s) => ({
     choice: s.editor.choice,
@@ -266,6 +275,26 @@ function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfi
       return
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (grid && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
+      if (cur < 0) {
+        activate(0, true)
+        return
+      }
+      const to = gridStep(
+        groups.map((g) => g.entries.length),
+        cur,
+        e.key === 'ArrowDown' ? 1 : -1,
+      )
+      if (to === 'top') onLeaveTop?.()
+      else activate(to, true)
+      return
+    }
+    if (grid && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      activate(cur < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, cur + (e.key === 'ArrowRight' ? 1 : -1))), true)
+      return
+    }
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault()
@@ -342,7 +371,8 @@ function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfi
       aria-label={label}
       tabIndex={0}
       aria-activedescendant={activeIndex >= 0 ? rowId(rows[activeIndex].key) : undefined}
-      className={styles.list}
+      className={cx(styles.list, grid && styles.gridList)}
+      data-view={grid ? 'grid' : 'list'}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
       onBlur={() => onCard(null, null, 0)}
@@ -363,6 +393,7 @@ function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfi
               choice={choice}
               zzt={zzt}
               reorderable={reorderable}
+              grid={grid}
               onActivate={() => setActiveKey(r.key)}
               onChoose={(place, el) => choose(r, place, el)}
               onHover={(el) => onCard(el ? entry : null, el, CARD_DELAY_MS)}
@@ -372,7 +403,7 @@ function ElementList({ label, groups, favouritesGroupId, onCategoryStep, onConfi
           )
         })
         return (
-          <div key={g.id} role="group" aria-labelledby={headerId} className={styles.group}>
+          <div key={g.id} role="group" aria-labelledby={g.label ? headerId : undefined} aria-label={g.label ? undefined : label} className={cx(styles.group, grid && styles.gridGroup)}>
             {g.label && (
               <div id={headerId} role="presentation" className={styles.groupHeader}>
                 {g.label}
@@ -427,7 +458,7 @@ function UnsafeConfirm({ entry, anchor, onDone }: { entry: PaletteEntry; anchor:
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   return (
     <Popover open anchor={anchor} onClose={() => onDone(false)} placement="right-start" width={280} title={`Use ${entry.label}?`} initialFocus={cancelRef}>
-      <p className={styles.confirmText}>{entry.label} at a playfield position can corrupt ZZT. Place anyway?</p>
+      <p className={styles.confirmText}>{entry.note ?? `${entry.label} is not meant to be placed on a board.`} Place anyway?</p>
       <div className={styles.confirmActions}>
         <Button ref={cancelRef} size="sm" variant="secondary" onClick={() => onDone(false)}>
           Cancel
@@ -448,6 +479,7 @@ export interface ElementPaletteProps {
 export function ElementPalette({ compact = false }: ElementPaletteProps) {
   const category = usePaletteStore((s) => s.category)
   const query = usePaletteStore((s) => s.query)
+  const view = usePaletteStore((s) => s.view)
   const searchFocus = usePaletteStore((s) => s.searchFocus)
   const expert = useIsExpert()
   const { favourites, recent } = useStoreShallow((s) => ({ favourites: s.doc.meta.favourites, recent: s.doc.meta.recentElements }))
@@ -510,8 +542,14 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
   }
 
   const firstEntry = (standardGroups[0] ?? nsGroups[0])?.entries[0]
-  const otherMatches = query.trim() !== '' && category !== 'all' ? countMatches(query, expert) : 0
+  const searching = query.trim() !== ''
   const empty = standardGroups.length === 0 && nsGroups.length === 0
+  const grid = view === 'grid'
+
+  const suggest = (word: string): void => {
+    paletteStore.getState().setQuery(word)
+    searchRef.current?.focus()
+  }
 
   const confirmUnsafe = (entry: PaletteEntry, place: boolean, anchor: HTMLElement): void => {
     if (!expert) {
@@ -558,44 +596,68 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
           }}
         />
       </div>
-      <Segmented
-        aria-label="Element categories"
-        value={category}
-        fullWidth
-        className={styles.categories}
-        options={PALETTE_CATEGORIES.map((c) => ({
-          value: c,
-          label: CATEGORY_LABELS[c],
-          'aria-label': c === 'favourites' ? 'Favourites and recent' : CATEGORY_LABELS[c],
-          tooltip: c === 'favourites' || c === 'all' ? CATEGORY_TOOLTIPS[c] : `${CATEGORY_TOOLTIPS[c]} · ${CATEGORY_FKEYS[c]}`,
-        }))}
-        onChange={(c) => paletteStore.getState().setCategory(c)}
-      />
+      {/* data-palette-tabs: WP2's ElementMenuPopover anchors F-menus here in mouse modality (§9.2). */}
+      <div className={styles.tabsRow} data-palette-tabs="">
+        <Segmented
+          aria-label="Element categories"
+          value={category}
+          fullWidth
+          className={styles.categories}
+          options={PALETTE_CATEGORIES.map((c) => ({
+            value: c,
+            label: CATEGORY_LABELS[c],
+            'aria-label': c === 'favourites' ? 'Favourites and recent' : CATEGORY_LABELS[c],
+            tooltip: c === 'favourites' || c === 'all' ? CATEGORY_TOOLTIPS[c] : `${CATEGORY_TOOLTIPS[c]} · ${CATEGORY_FKEYS[c]}`,
+          }))}
+          onChange={(c) => paletteStore.getState().setCategory(c)}
+        />
+        <IconButton
+          icon={<GridIcon size={14} />}
+          label="Grid view"
+          tooltip={grid ? 'Show elements as a list' : 'Show elements as a grid of tiles'}
+          size="sm"
+          pressed={grid}
+          className={styles.viewToggle}
+          onClick={() => paletteStore.getState().setView(grid ? 'list' : 'grid')}
+        />
+      </div>
       <div className={styles.scroll}>
         {empty ? (
-          category === 'favourites' && query.trim() === '' ? (
+          !searching ? (
             <EmptyState size="sm" icon={<StarIcon />} title="No favourites yet." description="Hover a row and click ☆ (or press * in the list). Elements you place appear here under Recent." />
           ) : (
             <EmptyState
               size="sm"
               icon={<SearchIcon />}
-              title={`No “${query.trim()}” in ${category === 'favourites' ? 'favourites' : CATEGORY_LABELS[category]}.`}
+              title={`No element matches '${query.trim()}'.`}
               actions={
-                otherMatches > 0 ? (
-                  <Button size="sm" variant="secondary" onClick={() => paletteStore.getState().setCategory('all')}>
-                    Search all elements ({otherMatches})
-                  </Button>
-                ) : undefined
+                <div className={styles.tryRow}>
+                  <span className={styles.tryLabel}>Try:</span>
+                  {SEARCH_SUGGESTIONS.map((word, i) => (
+                    <span key={word} className={styles.tryItem}>
+                      {i > 0 && (
+                        <span className={styles.trySep} aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <Button size="sm" variant="ghost" aria-label={`Search for ${word}`} onClick={() => suggest(word)}>
+                        {word}
+                      </Button>
+                    </span>
+                  ))}
+                </div>
               }
             />
           )
         ) : (
           <>
+            {searching && <p className={styles.searchCaption}>Results from every category</p>}
             {standardGroups.length > 0 && (
               <ElementList
-                label={category === 'favourites' ? 'Favourite and recent elements' : `${CATEGORY_LABELS[category]} elements`}
+                label={searching ? 'Matching elements' : category === 'favourites' ? 'Favourite and recent elements' : `${CATEGORY_LABELS[category]} elements`}
                 groups={standardGroups}
-                favouritesGroupId={category === 'favourites' ? 'fav-favourites' : undefined}
+                grid={grid}
+                favouritesGroupId={!searching && category === 'favourites' ? 'fav-favourites' : undefined}
                 onCategoryStep={step}
                 onConfirmUnsafe={confirmUnsafe}
                 onCard={onCard}
@@ -622,6 +684,7 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
                     <p className={styles.nsCaption}>ZZT's own editor can't place these. Some are tricks; some can crash ZZT.</p>
                     <ElementList
                       label={NON_STANDARD_GROUP}
+                      grid={grid}
                       groups={nsGroups.map((g) => ({ ...g, label: '' }))}
                       onCategoryStep={step}
                       onConfirmUnsafe={confirmUnsafe}

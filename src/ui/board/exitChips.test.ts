@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { E } from '../../core/elements'
 import { EXIT_EAST, EXIT_NORTH, EXIT_WEST } from '../../core/model'
 import { appStore } from '../../state/store'
-import { worldWithBoards } from '../../state/testUtils'
+import { tileAt, worldWithBoards } from '../../state/testUtils'
 import { addLinkedBoard, chipDescription, chipText, chooseExit } from './ExitChips'
 import { exitChip } from './exits'
 import { frameBadges, titleBytes } from './FrameLabel'
@@ -30,14 +31,44 @@ describe('exit editing from the chips (§5.2)', () => {
     expect(exitChip(w, 1, EXIT_EAST)).toMatchObject({ state: 'oneWay', back: 3, canMakeTwoWay: false })
   })
 
-  it('"+ New board here" adds a titled board linked both ways', () => {
+  it('"+ New board here" adds a titled board after this one, linked both ways, with a doorway (§10.3), and follows it', () => {
+    appStore.getState().editor.switchBoard(1, { via: 'load' })
     addLinkedBoard(1, EXIT_EAST)
     const w = appStore.getState().doc.world
     expect(w.boards).toHaveLength(4)
-    expect(w.boards[3].title).toBe('East of Board 1')
-    expect(w.boards[1].info.exits[EXIT_EAST]).toBe(3)
-    expect(w.boards[3].info.exits[EXIT_WEST]).toBe(1)
-    expect(appStore.getState().view.hud?.text).toBe('Board 3 added to the east')
+    expect(w.boards[2].title).toBe('East of Board 1')
+    expect(w.boards[3].title).toBe('Board 2') // the old board 2 moved up
+    expect(w.boards[1].info.exits[EXIT_EAST]).toBe(2)
+    expect(w.boards[2].info.exits[EXIT_WEST]).toBe(1)
+    // "Open doorway for new linked boards" (default on): 3 cells in both border walls.
+    for (const y of [12, 13, 14]) {
+      expect(tileAt(w, 1, 60, y).element).toBe(E.EMPTY)
+      expect(tileAt(w, 2, 1, y).element).toBe(E.EMPTY)
+    }
+    expect(tileAt(w, 1, 60, 11).element).toBe(E.NORMAL)
+    expect(appStore.getState().editor.boardIndex).toBe(2)
+    expect(appStore.getState().view.hud?.text).toBe('Board 2 added to the east')
+    expect(appStore.getState().history.past).toHaveLength(1)
+  })
+
+  it('"+ New board here" leaves the walls closed when the doorway setting is off', () => {
+    const prefs = appStore.getState().prefs
+    prefs.set('openDoorway', false)
+    try {
+      addLinkedBoard(1, EXIT_NORTH)
+      const w = appStore.getState().doc.world
+      expect(w.boards[1].info.exits[EXIT_NORTH]).toBe(2)
+      expect(tileAt(w, 1, 30, 1).element).toBe(E.NORMAL)
+      expect(tileAt(w, 2, 30, 25).element).toBe(E.NORMAL)
+    } finally {
+      appStore.getState().prefs.set('openDoorway', true)
+    }
+  })
+
+  it('"+ New board here" refuses the title screen (no exit can lead back to board 0)', () => {
+    addLinkedBoard(0, EXIT_EAST)
+    expect(appStore.getState().doc.world.boards).toHaveLength(3)
+    expect(appStore.getState().view.hud?.kind).toBe('refusal')
   })
 
   it('writes chip text and plain-language descriptions', () => {

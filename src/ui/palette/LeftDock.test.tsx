@@ -6,7 +6,7 @@ import { describeTarget, resolveScope } from '../input'
 import { resetPaletteTestState } from './testSetup'
 
 // WP7's BoardsTab is built in parallel; the dock only needs to mount it.
-vi.mock('../boards', () => ({ BoardsTab: () => <div data-testid="BoardsTab">boards</div> }))
+vi.mock('../boards/BoardsTab', () => ({ BoardsTab: () => <div data-testid="BoardsTab">boards</div> }))
 
 const { LeftDock, MiniToolbelt } = await import('./LeftDock')
 

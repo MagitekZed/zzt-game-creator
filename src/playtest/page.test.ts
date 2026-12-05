@@ -53,11 +53,13 @@ interface HotkeyEvent {
 interface PlaytestModule {
   createPlaytestPage(env: PageEnv): PlaytestPage
   hotkeyAction(event: HotkeyEvent): 'return' | 'restart' | null
+  routeEmulatorChatter(con: unknown): void
   constants: {
     readonly KEY_P: { charCode: number; scanCode: number }
     readonly KEYUP_DELAY_MS: number
     readonly KEY_GAP_MS: number
     readonly PROBE_INTERVAL_MS: number
+    readonly PAUSE_WATCH_MS: number
     readonly TITLE_WAIT_MS: number
     readonly PLAY_WAIT_MS: number
     readonly TITLE_SETTLE_MS: number
@@ -464,7 +466,8 @@ describe('auto play (05 B.3.2-B.3.3)', () => {
     emu.thaw()
     emu.writeScreen(62, 5, '  Pausing...   ')
     vi.advanceTimersByTime(C.KEYUP_DELAY_MS + C.KEY_GAP_MS + SLACK_MS + C.PROBE_INTERVAL_MS)
-    expect(h.posted[h.posted.length - 1]).toEqual({ type: 'zgc:started', confirmed: true })
+    // The paused-state watcher may report right after the start (zgc:paused follows zgc:started).
+    expect(h.posted.filter((m) => m.type !== 'zgc:paused').at(-1)).toEqual({ type: 'zgc:started', confirmed: true })
   })
 
   it('gives up after MAX_WALL_WAIT_MS of real time even if the emulator stays frozen', () => {
@@ -691,6 +694,91 @@ describe('editor hotkeys inside the game (UI-SPEC 17.2, 20.4)', () => {
 // Adversarial checks (verifier)
 // ---------------------------------------------------------------------------
 
+describe('emulator console chatter', () => {
+  type Fn = (...args: unknown[]) => void
+  function fakeConsole(): { con: { log: Fn; error: Fn; debug: Fn }; log: unknown[][]; error: unknown[][]; debug: unknown[][] } {
+    const out = { log: [] as unknown[][], error: [] as unknown[][], debug: [] as unknown[][] }
+    const con = {
+      log: (...a: unknown[]) => void out.log.push(a),
+      error: (...a: unknown[]) => void out.error.push(a),
+      debug: (...a: unknown[]) => void out.debug.push(a),
+    }
+    return { con, ...out }
+  }
+
+  it('sends the per-run BIOS trace, the .HI probe, the banner and the command line to console.debug', () => {
+    const f = fakeConsole()
+    MOD.routeEmulatorChatter(f.con)
+    // zeta_native.js binds stdio when ZetaInitialize runs, after the page wrapped the console.
+    const stderr = f.con.error.bind(f.con)
+    const stdout = f.con.log.bind(f.con)
+    stderr('int 0x10 AX=0F00 AH=0F AL=00 BX=0000 BL=00')
+    stderr('int 0x10 AX=1130 AH=11 AL=30 BX=0200 BL=00')
+    stderr('open: file not found: ZGCTEST.HI')
+    stdout('zeta 1.2.0 (emsdk 3.1.74)')
+    // zeta.min.js: ZetaInitialize logs its ASCII-art logo, then "executing <exe> <args>".
+    const logo = [
+      '         _        ',
+      ' _______| |_ __ _ ',
+      String.raw`|_  / _ \ __/ _` + '` |',
+      ' / /  __/ || (_| |',
+      String.raw`/___\___|\__\__,_|`,
+      '',
+      ' 1.2.0',
+    ].join('\n')
+    f.con.log(logo)
+    f.con.log('executing zzt.exe ZGCTEST.ZZT')
+    expect(f.error).toEqual([])
+    expect(f.log).toEqual([])
+    expect(f.debug.map((a) => a[0])).toEqual([
+      'int 0x10 AX=0F00 AH=0F AL=00 BX=0000 BL=00',
+      'int 0x10 AX=1130 AH=11 AL=30 BX=0200 BL=00',
+      'open: file not found: ZGCTEST.HI',
+      'zeta 1.2.0 (emsdk 3.1.74)',
+      logo,
+      'executing zzt.exe ZGCTEST.ZZT',
+    ])
+  })
+
+  it('passes everything else through unchanged, including real emulator errors', () => {
+    const f = fakeConsole()
+    MOD.routeEmulatorChatter(f.con)
+    const err = new Error('boom')
+    f.con.error('int 0x21: unimplemented call AX=4400')
+    f.con.error('int 0x10: unimplemented font pointer specifier 07')
+    f.con.error('int 0x16 AX=1200')
+    f.con.error('open: file not found: ZZT.DAT')
+    f.con.error('Zeta could not start ZZT:', err)
+    f.con.error(err)
+    f.con.log('plain log', 1)
+    expect(f.error).toEqual([
+      ['int 0x21: unimplemented call AX=4400'],
+      ['int 0x10: unimplemented font pointer specifier 07'],
+      ['int 0x16 AX=1200'],
+      ['open: file not found: ZZT.DAT'],
+      ['Zeta could not start ZZT:', err],
+      [err],
+    ])
+    expect(f.log).toEqual([['plain log', 1]])
+    expect(f.debug).toEqual([])
+  })
+
+  it('wraps once, and leaves a console without debug alone', () => {
+    const f = fakeConsole()
+    MOD.routeEmulatorChatter(f.con)
+    const wrapped = f.con.error
+    MOD.routeEmulatorChatter(f.con)
+    expect(f.con.error).toBe(wrapped)
+    f.con.error('int 0x10 AX=0200 AH=02 AL=00 BX=0000 BL=00')
+    expect(f.debug.length).toBe(1)
+    const bare = { log: () => {}, error: () => {} }
+    const before = { ...bare }
+    MOD.routeEmulatorChatter(bare)
+    expect(bare).toEqual(before)
+    expect(() => MOD.routeEmulatorChatter(undefined)).not.toThrow()
+  })
+})
+
 describe('page start check mirrors protocol.ts', () => {
   it('boots for exactly the zgc:start messages isHostToPageMessage accepts', () => {
     const variants: Record<string, unknown>[] = [
@@ -770,5 +858,32 @@ describe('auto play does not retry once ZZT took P', () => {
     vi.advanceTimersByTime(C.PROBE_INTERVAL_MS)
     expect(h.posted[h.posted.length - 1]).toEqual({ type: 'zgc:started', confirmed: true })
     expect(emu.keys()).toHaveLength(1)
+  })
+})
+
+describe('paused state (zgc:paused, bb-4)', () => {
+  it('reports "Pausing..." at (64, 5) whenever it appears or goes, after zgc:started', () => {
+    const h = setup()
+    const emu = new FakeEmulator()
+    emu.writeScreen(C.TITLE_MARKER.x, C.TITLE_MARKER.y, 'Pick a command:')
+    h.boot(emu, { pDelayMs: 0 })
+    vi.advanceTimersByTime(C.TITLE_SETTLE_MS + SLACK_MS)
+    expect(h.types()).not.toContain('zgc:paused')
+    // GameTitleLoop 'P' -> play starts paused.
+    emu.writeScreen(60, 5, '    Pausing...      ')
+    vi.advanceTimersByTime(C.KEYUP_DELAY_MS + C.KEY_GAP_MS + SLACK_MS + C.PROBE_INTERVAL_MS + C.PAUSE_WATCH_MS)
+    const started = h.types().indexOf('zgc:started')
+    expect(started).toBeGreaterThanOrEqual(0)
+    expect(h.posted.slice(started + 1)).toEqual([{ type: 'zgc:paused', paused: true }])
+    // A direction unpauses: SidebarClearLine(5).
+    emu.writeScreen(60, 5, '                    ')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual({ type: 'zgc:paused', paused: false })
+    // No repeats while nothing changes; P during play (or a passage) pauses again.
+    vi.advanceTimersByTime(5 * C.PAUSE_WATCH_MS)
+    expect(h.posted.filter((m) => m.type === 'zgc:paused')).toHaveLength(2)
+    emu.writeScreen(64, 5, 'Pausing...')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual({ type: 'zgc:paused', paused: true })
   })
 })

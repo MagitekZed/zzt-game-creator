@@ -250,13 +250,17 @@ export function CodeStatusLine({ caret, boardIndex, finalCr, extra }: { readonly
       <span>
         Ln <b>{c.line}</b>, Col <b>{c.col}</b>
       </span>
-      {sep}
-      <Tooltip content={c.limit === null ? 'Characters on this line (not shown in a text window).' : `Text windows show ${c.limit} characters cleanly${c.limit === 37 ? ' after ";" on hyperlink lines' : ''}; lines are cut at 50.`}>
-        <span className={lenClass} tabIndex={0}>
-          line {c.measured}
-          {c.limit !== null ? `/${c.limit}` : ''}
-        </span>
-      </Tooltip>
+      {/* The text-window width counter (§11.7) only on lines a text window shows (not @, #, :, ', /, ? lines). */}
+      {c.limit !== null && (
+        <>
+          {sep}
+          <Tooltip content={`Text windows show ${c.limit} characters cleanly${c.limit === 37 ? ' after ";" on hyperlink lines' : ''}; lines are cut at 50.`}>
+            <span className={lenClass} tabIndex={0} aria-label={`Text width ${c.measured} of ${c.limit} characters`}>
+              line {c.measured}/{c.limit}
+            </span>
+          </Tooltip>
+        </>
+      )}
       {sep}
       <span>{fmt.format(c.lines)} lines</span>
       {sep}

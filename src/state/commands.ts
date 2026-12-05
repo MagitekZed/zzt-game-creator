@@ -40,7 +40,7 @@
 import { createContext, useContext } from 'react'
 import { appStore } from './store'
 import type { RootState } from './store'
-import type { KeymapPreset, Scope } from './types'
+import type { KeymapPreset, Scope, Screen } from './types'
 
 // ---------------------------------------------------------------------------
 // Types (C3)
@@ -300,6 +300,37 @@ export function keySignature(spec: KeySpec): string {
 }
 
 // ---------------------------------------------------------------------------
+// Screens (UI-SPEC §15.1, xp-4)
+// ---------------------------------------------------------------------------
+
+/** Commands that apply off the editor screen (Home). */
+const OFF_EDITOR_COMMANDS: ReadonlySet<string> = new Set([
+  'file.new',
+  'file.open',
+  'file.openRecent',
+  'app.settings',
+  'app.escape',
+  'view.commandPalette',
+  'view.shortcutSheet',
+  'view.cycleRegion',
+  'view.cycleRegionBack',
+])
+/** Command namespaces that never touch the world: Help and Settings (preferences). */
+const OFF_EDITOR_PREFIXES: readonly string[] = ['help.', 'settings.']
+
+/**
+ * Whether a command applies on a screen. Home has no world open (§15.1): the
+ * world kept in memory is hidden and detached from storage, so only File ›
+ * New / Open / Open recent, Help, Settings, the command palette and the focus
+ * keys apply there. Every other command is disabled off the editor screen,
+ * however it is invoked (keys, menus, the command palette, buttons, the API).
+ */
+export function commandAppliesOnScreen(screen: Screen, id: string): boolean {
+  if (screen === 'editor') return true
+  return OFF_EDITOR_COMMANDS.has(id) || OFF_EDITOR_PREFIXES.some((p) => id.startsWith(p))
+}
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -372,8 +403,14 @@ export class CommandRegistry {
 
   isEnabled(id: string, init?: ContextInit): boolean {
     const cmd = this.commands.get(id)
-    if (!cmd) return false
+    if (!cmd || !this.onScreen(id)) return false
     return cmd.enabled ? cmd.enabled(this.context(init)) : true
+  }
+
+  /** Whether the command applies on the current screen (editor commands are off on Home, xp-4). */
+  private onScreen(id: string): boolean {
+    const screen = this.getState().view?.screen
+    return screen === undefined || commandAppliesOnScreen(screen, id)
   }
 
   isChecked(id: string, init?: ContextInit): boolean {
@@ -391,6 +428,7 @@ export class CommandRegistry {
       console.warn(`CommandRegistry: unknown command '${id}'`)
       return false
     }
+    if (!this.onScreen(id)) return false
     const ctx = this.context(init)
     if (cmd.enabled && !cmd.enabled(ctx)) return false
     try {

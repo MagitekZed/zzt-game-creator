@@ -21,6 +21,7 @@ import { renderTile } from './glyphs'
 import { MODE_HINTS, emptyMessage, paletteItems, parseQuery } from './palette'
 import type { PaletteIcon, PaletteItem, PaletteMode } from './palette'
 import { shellStore, useShell } from './shellStore'
+import { loadHelpSearch, useHelpSearchReady } from './helpSearch'
 import styles from './CommandPalette.module.css'
 
 // ---------------------------------------------------------------------------
@@ -126,10 +127,17 @@ function PaletteSurface({ initial, base }: { initial: string; base: 'commands' |
   const world = useStore((s) => s.doc.world)
   const boardIndex = useStore((s) => s.editor.boardIndex)
   const validationRev = useStore((s) => s.validation.rev)
+  const screen = useStore((s) => s.view.screen)
 
+  // '?' help topics arrive with the help search chunk (q-2): start loading it with the palette, re-list when it lands.
+  const helpReady = useHelpSearchReady()
+  useEffect(() => {
+    void loadHelpSearch().catch(() => undefined)
+  }, [])
   const { mode, items } = useMemo(
     () => paletteItems({ registry, state: appStore.getState(), preset, recent: recentCommands() }, text, base),
-    [registry, text, base, preset, world, boardIndex, validationRev],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- helpReady: re-list when the help search loads
+    [registry, text, base, preset, world, boardIndex, validationRev, helpReady, screen],
   )
   const term = parseQuery(text, base).term
 
@@ -181,6 +189,9 @@ function PaletteSurface({ initial, base }: { initial: string; base: 'commands' |
       case 'element':
         s.editor.setElement(a.id, 'palette')
         break
+      case 'help':
+        s.view.openHelp(a.topic)
+        break
     }
   }
 
@@ -217,7 +228,7 @@ function PaletteSurface({ initial, base }: { initial: string; base: 'commands' |
   }
 
   const modeLabel = MODE_LABELS[mode]
-  const empty = items.length === 0 ? emptyMessage(mode, term) : ''
+  const empty = items.length === 0 ? emptyMessage(mode, term, screen) : ''
 
   return (
     <div ref={rootRef} className={styles.palette} data-testid="CommandPalette" data-scope="popover" role="dialog" aria-label="Command palette">

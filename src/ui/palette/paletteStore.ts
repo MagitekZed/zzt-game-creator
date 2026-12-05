@@ -21,9 +21,14 @@ export interface MatrixRequest {
   readonly anchor: HTMLElement | null
 }
 
+/** Element palette layout (§9.1): rows, or 36×44 tiles in 6 columns. */
+export type PaletteView = 'list' | 'grid'
+
 export interface PaletteUiState {
   readonly category: PaletteCategory
   readonly query: string
+  /** Element list layout ("A grid view toggle shows 36×44 tiles, 6 columns"). */
+  readonly view: PaletteView
   /** null = the default for the experience level (Basic → simple, Expert → full). */
   readonly colourView: 'simple' | 'full' | null
   readonly recentColours: readonly number[]
@@ -37,6 +42,7 @@ export interface PaletteUiState {
   readonly movePlayerArmed: boolean
   setCategory(c: PaletteCategory): void
   setQuery(q: string): void
+  setView(v: PaletteView): void
   setColourView(v: 'simple' | 'full'): void
   pushRecentColour(attr: number): void
   /** Open the colour matrix; `anchor` = the control that asked (mouse), else near the board cursor. */
@@ -51,6 +57,7 @@ export function createPaletteStore() {
   return createStore<PaletteUiState>()((set, get) => ({
     category: 'items',
     query: '',
+    view: 'list',
     colourView: null,
     recentColours: [],
     matrix: null,
@@ -62,6 +69,9 @@ export function createPaletteStore() {
     },
     setQuery: (query) => {
       if (get().query !== query) set({ query })
+    },
+    setView: (view) => {
+      if (get().view !== view) set({ view })
     },
     setColourView: (colourView) => set({ colourView }),
     pushRecentColour: (attr) => {

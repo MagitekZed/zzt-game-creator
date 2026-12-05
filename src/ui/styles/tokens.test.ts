@@ -79,8 +79,11 @@ describe('tokens.css (UI-SPEC §3)', () => {
     for (const t of ['--t-display', '--t-title', '--t-heading', '--t-body-lg', '--t-body', '--t-strong', '--t-label', '--t-caption', '--t-overline', '--t-micro', '--t-mono', '--t-code']) {
       expect(tokens.has(t), t).toBe(true)
     }
-    expect(tokens.get('--t-body')).toContain('13px/18px')
+    // UI text follows the UI scale (§21: root font scaling); the DOS code font never scales.
+    expect(tokens.get('--ui-scale')).toBe('1')
+    expect(tokens.get('--t-body')).toContain('calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale))')
     expect(tokens.get('--t-code')).toContain('16px/20px')
+    expect(tokens.get('--t-code')).not.toContain('--ui-scale')
     expect(tokens.get('--ease-out')).toBe('cubic-bezier(0.2, 0, 0, 1)')
     expect(tokens.get('--blink-half')).toBe('267ms')
   })

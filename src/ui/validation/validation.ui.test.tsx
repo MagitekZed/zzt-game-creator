@@ -6,7 +6,9 @@ import { E } from '../../core/elements'
 import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
 import { appStore } from '../../state/store'
 import { withStat, withTile, worldWithBoards } from '../../state/testUtils'
-import { DEFAULT_PROBLEMS_FILTER, guardPlaytest, preflightStore } from '../../state/validation'
+import { DEFAULT_PROBLEMS_FILTER, guardPlaytest, playableAnyway, preflightStore, readExportGateProps } from '../../state/validation'
+import { parseTopic } from '../help/topics'
+import { ruleHelpTopic } from './actions'
 import { registerCommands } from './commands'
 import { ExportGateDialog } from './ExportGateDialog'
 import { FindView } from './FindView'
@@ -147,11 +149,76 @@ describe('ExportGateDialog', () => {
     const proceed = vi.fn()
     render(<ExportGateDialog dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { proceed } }} onClose={() => {}} />)
     const anyway = screen.getByRole('button', { name: 'Export anyway' })
+    // rg-7: the checkbox sits with its button on a row of its own inside the dialog, not in the crowded footer.
+    const checkbox = screen.getByRole('checkbox', { name: 'I understand ZZT may crash' })
+    const group = screen.getByRole('group', { name: 'Export anyway' })
+    expect(group.contains(checkbox) && group.contains(anyway)).toBe(true)
+    expect(group.closest('[data-dialog-footer]')).toBeNull()
+    expect(group.closest('[role="alertdialog"]')).not.toBeNull()
     fireEvent.click(anyway)
     expect(proceed).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox', { name: 'I understand ZZT may crash' }))
     fireEvent.click(screen.getByRole('button', { name: 'Export anyway' }))
     expect(proceed).toHaveBeenCalledTimes(1)
+    act(() => {
+      get().prefs.set('experience', 'basic')
+      get().prefs.set('allowRiskyExports', false)
+    })
+  })
+})
+
+describe('ExportGateDialog with the files slice props (retry / exportAnyway)', () => {
+  it('keeps retry and exportAnyway when reading the props', () => {
+    const retry = (): void => {}
+    const exportAnyway = (): void => {}
+    const p = readExportGateProps({ action: 'save', fileName: 'X.ZZT', worldName: 'X', mode: 'clean', blockers: [], retry, exportAnyway })
+    expect(p).toEqual({ action: 'save', fileName: 'X.ZZT', retry, exportAnyway })
+  })
+
+  it('retries the save after Fix automatically clears every blocker', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    const retry = vi.fn()
+    const exportAnyway = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <ExportGateDialog
+        dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { action: 'save', fileName: 'TEST.ZZT', worldName: 'TEST', mode: 'clean', blockers: [], retry, exportAnyway } }}
+        onClose={onClose}
+      />,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Fix automatically (1)' }))
+    })
+    expect(onClose).toHaveBeenCalled()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(exportAnyway).not.toHaveBeenCalled()
+  })
+
+  it('shows a Save button that retries when nothing blocks any more', async () => {
+    await load(problemWorld())
+    const retry = vi.fn()
+    render(<ExportGateDialog dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { action: 'save', fileName: 'TEST.ZZT', retry } }} onClose={() => {}} />)
+    expect(screen.getByRole('alertdialog', { name: 'Ready to save TEST.ZZT' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save TEST.ZZT' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('Export anyway calls exportAnyway (not retry) for experts', async () => {
+    let w = problemWorld()
+    w = withStat(withTile(w, 1, 5, 5, E.DUPLICATOR, 0x0f), 1, { x: 5, y: 5, p2: 9, cycle: 2 })
+    await load(w)
+    act(() => {
+      get().prefs.set('experience', 'expert')
+      get().prefs.set('allowRiskyExports', true)
+    })
+    const retry = vi.fn()
+    const exportAnyway = vi.fn()
+    render(<ExportGateDialog dialog={{ id: 'g', kind: 'exportGate', modal: true, props: { action: 'save', retry, exportAnyway } }} onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand ZZT may crash' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Export anyway' }))
+    expect(exportAnyway).toHaveBeenCalledTimes(1)
+    expect(retry).not.toHaveBeenCalled()
     act(() => {
       get().prefs.set('experience', 'basic')
       get().prefs.set('allowRiskyExports', false)
@@ -185,6 +252,77 @@ describe('PreflightSheet', () => {
     expect(onPlay).toHaveBeenCalledTimes(1)
     expect(get().view.layout.drawer).toMatchObject({ open: true, tab: 'problems' })
     expect(get().validation.focus?.id).toMatch(/W-HDR-2/)
+  })
+})
+
+describe('PreflightSheet when ZZT cannot start the test', () => {
+  it('offers only Fix first for W-HDR-2 when the whole world plays', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    render(
+      <>
+        <button data-play-button>Play</button>
+        <PreflightSheet />
+      </>,
+    )
+    const onPlay = vi.fn()
+    act(() => {
+      guardPlaytest(get, { kind: 'world', onPlay })
+    })
+    expect(screen.getByRole('dialog', { name: "ZZT can't start this test" })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Play anyway' })).toBeNull()
+    // rg-6: ZZT itself loads such a world (WorldLoad checks neither); the note says what ZZT would do.
+    expect(screen.getByText(/^The test of the world can't run with this problem: ZZT would open a starting board that doesn't exist and run garbage or crash\. Fix it first\.$/)).toBeTruthy()
+    expect(screen.queryByText(/refuses to load/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Fix first' }))
+    expect(onPlay).not.toHaveBeenCalled()
+  })
+
+  it('follows the caller: canPlayAnyway from a forced build wins over the rule', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    render(
+      <>
+        <button data-play-button>Play</button>
+        <PreflightSheet />
+      </>,
+    )
+    act(() => {
+      guardPlaytest(get, { kind: 'board', onPlay: () => {}, canPlayAnyway: () => false })
+    })
+    expect(screen.queryByRole('button', { name: 'Play anyway' })).toBeNull()
+    act(() => preflightStore.getState().close())
+    act(() => {
+      guardPlaytest(get, { kind: 'world', onPlay: () => {}, canPlayAnyway: true })
+    })
+    expect(screen.getByRole('button', { name: 'Play anyway' })).toBeTruthy()
+  })
+
+  it('decides by rule without a caller answer', () => {
+    const d = (rule: string) => ({ rule }) as unknown as Parameters<typeof playableAnyway>[0][number]
+    expect(playableAnyway([d('W-HDR-2')], 'board')).toBe(true)
+    expect(playableAnyway([d('W-HDR-2')], 'cursor')).toBe(true)
+    expect(playableAnyway([d('W-HDR-2')], 'world')).toBe(false)
+    expect(playableAnyway([d('W-BC-1')], 'board')).toBe(false)
+    expect(playableAnyway([d('B-SIZE-1')], 'world')).toBe(true)
+  })
+
+  it('the toast fallback leaves out Play anyway too', async () => {
+    const w = problemWorld()
+    await load({ ...w, info: { ...w.info, currentBoard: 9 } })
+    act(() => {
+      guardPlaytest(get, { kind: 'world', onPlay: () => {} })
+    })
+    const toast = get().view.toasts.at(-1)
+    expect(toast?.message).toMatch(/^ZZT can't start this test until it's fixed/)
+    expect(toast?.actions?.map((a) => a.label)).toEqual(['Fix first'])
+  })
+})
+
+describe('Problems Learn more', () => {
+  it('opens Engine rules at the rule', () => {
+    expect(ruleHelpTopic('B-SIZE-1')).toBe('rule:B-SIZE-1')
+    expect(parseTopic(ruleHelpTopic('B-SIZE-1'))).toEqual({ kind: 'page', page: 'rules', anchor: 'B-SIZE-1' })
   })
 })
 

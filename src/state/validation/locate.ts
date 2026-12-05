@@ -35,7 +35,8 @@ export function locateTargetFor(d: UiDiagnostic, world: World): LocateTarget | n
   const onBoard = x !== undefined && y !== undefined && inBoard(x, y)
   const base: LocateTarget = onBoard ? { boardIndex: bi, x, y, ...(stat !== undefined ? { statIndex: stat } : {}) } : { boardIndex: bi }
   if (d.codeRef) {
-    return { ...base, code: { statIndex: d.codeRef.stat, line: d.codeRef.line, col: d.codeRef.col } }
+    // codeRef.col is a 0-based offset in the line; LocateTarget.code (→ CodeReveal) is 1-based, as in the status line.
+    return { ...base, code: { statIndex: d.codeRef.stat, line: d.codeRef.line, col: d.codeRef.col + 1 } }
   }
   if (onBoard) return base
   const edge = exitEdge(d)

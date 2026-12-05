@@ -1,10 +1,11 @@
 /**
  * BoardContextMenu (UI-SPEC §13.1): the ⋯ / right-click / Shift+F10 menu of a
- * board row (and of a world-map node), plus the AddBoardMenu items and the
- * "Find links to this board" dialog.
+ * board row (and of a world-map node), plus the AddBoardMenu items, the
+ * "Find links to this board" dialog and board 0's "Use another board as
+ * title screen…" dialog.
  */
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { MAX_BOARDS } from '../../core/model'
 import { findBoardReferences } from '../../core/ops'
 import type { BoardRef } from '../../core/ops'
@@ -21,11 +22,14 @@ import {
   addLinkedBoard,
   addNewBoard,
   duplicateBoardAt,
+  moveBoardToTitle,
   pickFile,
   setStartingBoard,
+  useAsTitleScreen,
 } from './boardOps'
 import { requestRename } from './boardsUi'
 import { boardLabel, boardNumberLabel } from './names'
+import { BoardSelect } from './BoardSelect'
 import styles from './BoardsTab.module.css'
 
 function keyLabel(id: string): string | undefined {
@@ -68,10 +72,12 @@ export interface BoardMenuOptions {
   /** Inline rename (Boards tab only). */
   readonly onRename?: () => void
   readonly onFindLinks: () => void
+  /** Board 0 only: open the "Use another board as title screen…" dialog. */
+  readonly onUseAsTitle?: () => void
 }
 
 /** Items of the board context menu (§13.1). */
-export function boardMenuItems({ index, onRename, onFindLinks }: BoardMenuOptions): MenuEntry[] {
+export function boardMenuItems({ index, onRename, onFindLinks, onUseAsTitle }: BoardMenuOptions): MenuEntry[] {
   const s = getState()
   const world = s.doc.world
   const board = world.boards[index]
@@ -88,6 +94,11 @@ export function boardMenuItems({ index, onRename, onFindLinks }: BoardMenuOption
     { id: 'duplicate', label: 'Duplicate', icon: <CopyIcon />, shortcut: 'Ctrl+D', disabled: full, onSelect: () => duplicateBoardAt(getState, index) },
     { id: 'insert', label: 'Insert board after', icon: <PlusIcon />, shortcut: 'Insert', disabled: full, onSelect: () => addBoardAndRename(index) },
     { id: 'start', label: isStart ? 'Starting board (play begins here)' : 'Set as starting board', disabled: isStart, onSelect: () => setStartingBoard(getState, index) },
+  )
+  if (index === 0 && onUseAsTitle) {
+    items.push({ id: 'useAsTitle', label: 'Use another board as title screen…', disabled: world.boards.length < 2, onSelect: onUseAsTitle })
+  }
+  items.push(
     { type: 'separator' },
     {
       id: 'export',
@@ -167,6 +178,81 @@ function locateRef(r: BoardRef, onClose: () => void): void {
     return
   }
   openBoardSettings(r.board)
+}
+
+// ---------------------------------------------------------------------------
+// Use another board as title screen (board 0's menu, §13.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Picks a board, explains what happens to the links (exits can't lead to
+ * board 0, so exits to the chosen board become 'no exit'), then moves it to
+ * board 0 (one undoable change, boardOps.useAsTitleScreen).
+ */
+export function TitleScreenDialog({ onClose }: { readonly onClose: () => void }) {
+  const world = useStore((s) => s.doc.world)
+  const [choice, setChoice] = useState(() => (world.boards.length > 1 ? 1 : 0))
+  const [error, setError] = useState<string | null>(null)
+  const valid = choice >= 1 && choice < world.boards.length
+  const plan = useMemo(() => (valid ? moveBoardToTitle(world, choice).plan : null), [world, choice, valid])
+  const exits = plan?.exitsCleared ?? []
+  const confirm = () => {
+    if (!valid) return
+    const out = useAsTitleScreen(getState, choice)
+    if (out.ok) onClose()
+    else setError(out.error)
+  }
+  return (
+    <Dialog
+      open
+      title="Use another board as title screen"
+      width={480}
+      onClose={onClose}
+      footer={
+        <>
+          <Button size="lg" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="lg" variant="primary" onClick={confirm} disabled={!valid || (plan?.readOnly.length ?? 0) > 0} disabledReason={valid ? 'A read-only board holds links that would need renumbering' : 'Choose a board'}>
+            Make it the title screen
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.dialogStack}>
+        <p>ZZT shows board 0 as the title screen. The board you choose becomes board 0 and the current title screen becomes board 1; passages, exits and the starting board follow their boards.</p>
+        <div>
+          <BoardSelect
+            label="New title screen"
+            value={choice}
+            exclude={[0]}
+            onChange={(i) => {
+              setChoice(i)
+              setError(null)
+            }}
+          />
+        </div>
+        <p>
+          Exits can never lead to board 0 (exit 0 means "no exit").{' '}
+          {exits.length === 0
+            ? 'No exit leads to this board, so none is lost.'
+            : `${exits.length} ${exits.length === 1 ? 'exit leads' : 'exits lead'} to it and will become 'no exit': ${exits
+                .map((r) => `${boardNumberLabel(world, toOldIndex(r.board, choice))} ${DIR_NAMES[r.dir ?? 0]}`)
+                .join(', ')}.`}
+        </p>
+        {plan?.startsOnTitle && <p>The world starts on this board, so play would start on the title screen. Choose another starting board in World settings.</p>}
+        {(plan?.readOnly.length ?? 0) > 0 && <p>A read-only board holds links that would need renumbering, so this can't be done.</p>}
+        {error && <p role="alert">{error}</p>}
+        <p>You can undo this.</p>
+      </div>
+    </Dialog>
+  )
+}
+
+/** Index before the move of a board that is `newIndex` once `chosen` became board 0. */
+function toOldIndex(newIndex: number, chosen: number): number {
+  if (newIndex === 0) return chosen
+  return newIndex <= chosen ? newIndex - 1 : newIndex
 }
 
 /** "Find links to this board": every exit, passage and the starting board that lead to it. */

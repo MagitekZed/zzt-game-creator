@@ -41,5 +41,5 @@ export function resetPaletteTestState(): void {
     },
     view: { ...st.view, layout: DEFAULT_LAYOUT, hud: null, toasts: [] },
   }))
-  paletteStore.setState({ category: 'items', query: '', colourView: null, recentColours: [], matrix: null })
+  paletteStore.setState({ category: 'items', query: '', view: 'list', colourView: null, recentColours: [], matrix: null })
 }

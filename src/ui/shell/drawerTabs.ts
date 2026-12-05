@@ -5,7 +5,7 @@
  */
 
 import type { ComponentType } from 'react'
-import { ReferencesView } from '../code'
+import { ReferencesView } from '../code/ReferencesView'
 import { FindView, ProblemsView } from '../validation'
 import type { DrawerTab } from '../../state/types'
 

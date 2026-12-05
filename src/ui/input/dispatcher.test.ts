@@ -68,6 +68,22 @@ describe('createKeyDispatcher', () => {
     expect(other.prevented).toBe(false)
   })
 
+  it('on Home (focus on <body>) board keys never fire; global chords still do', () => {
+    const { d, add, store } = setup()
+    const erase = add({ id: 'draw.erase', scope: 'board', keys: { modern: keys('Delete') } })
+    const palette = add({ id: 'view.commandPalette', scope: 'global', keys: { modern: keys('Ctrl+K') } })
+    store.getState().view.setScreen('home')
+    const e = key('Delete')
+    expect(d.handleCapture(e)).toBe(false)
+    expect(erase).not.toHaveBeenCalled()
+    expect(e.prevented).toBe(false)
+    d.handleCapture(key('k', { ctrlKey: true }))
+    expect(palette).toHaveBeenCalledOnce()
+    store.getState().view.setScreen('editor')
+    d.handleCapture(key('Delete'))
+    expect(erase).toHaveBeenCalledOnce()
+  })
+
   it('does not preventDefault when the command declines (returns false)', () => {
     const { d, add } = setup()
     add({ id: 'maybe', scope: 'board', keys: { modern: keys('M') }, run: () => false })

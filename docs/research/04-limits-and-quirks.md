@@ -351,7 +351,7 @@ StepX and StepY are int16. For walking objects, bullets, stars, ruffians, centip
 
 | ID | Rule | Editor |
 |---|---|---|
-| S-STEP-1 | For every stat: −1 ≤ StepX ≤ 1 and −1 ≤ StepY ≤ 1. | **BLOCK** for elements that use Step (Bullet 18, Star 15, Duplicator 12, Transporter 30, Pusher 40, Blink wall 29, Object 36, Ruffian 35, Head 44, Segment 45). **AUTO-FIX** to 0/0 for elements that ignore Step. |
+| S-STEP-1 | For every stat: −1 ≤ StepX ≤ 1 and −1 ≤ StepY ≤ 1. | **BLOCK** for elements that index the board with their step (Bullet 18, Duplicator 12, Pusher 40, Blink wall 29, Object 36, Ruffian 35, Head 44, Segment 45). **WARN** for the Transporter 30 ("never transports"; fix: clamp the step). **AUTO-FIX** to 0/0 for elements that ignore Step. *Corrections from the engine source (the validator follows them):* the **Star** (15) is not a step user: `ElementStarTick` (`L681–684`) overwrites Step with `CalcDirectionSeek` before every use, so a stored star step is never read. The **Transporter** (30) is not a BLOCK: `ElementTransporterMove` (`L596–644`) only compares its StepX/StepY with the entering mover's ±1 delta and walks with the mover's delta, and `ElementTransporterDraw` (`L659–667`) uses the step only as a glyph index, so a bigger step just never matches (the transporter is inert) and nothing outside the board is read or written. |
 | S-STEP-2 | Diagonal steps (both non-zero) are never produced by ZZT for these elements: ZZT-OOP directions are cardinal or idle (`OopParseDirection (L114–173)`), and the editor offers 4 directions (`SidebarPromptDirection (L542–557)`). | **WARN** |
 | S-STEP-3 | Transporter, pusher, duplicator and blink wall need a non-zero cardinal step to function. Step (0,0) is harmless but inert (transporter: no entry direction matches; duplicator: copies onto itself and fails). | **WARN** |
 
@@ -405,7 +405,7 @@ How the engine uses them (`ELEMENTS.PAS › ElementCentipedeHeadTick (L198–305
 | Duplicator (12) | P1: animation phase. Fires when P1 > 4. | 0 (template) | Any byte. Values > 4 fire on the next tick. Draw shows glyphs 250, 249, 248, 111 (`o`), 79 (`O`) for P1 = 1..5; every other value (including 0) draws 250 like phase 1 (`L920–930, L968–972`). | WARN if > 5 |
 | Duplicator (12) | P2: rate. On each tick `Cycle := (9 - P2) * 3`. | 0..8 (Cycle 27..3) | **P2 = 9 → Cycle 0 → the duplicator stops forever after its first tick.** P2 ≥ 10 → negative cycle (S-CYC-2). | **BLOCK** P2 ≥ 9 (expert override → WARN) |
 | Duplicator (12) | Step: source direction (copies from X+Step to X−Step) | 4 cardinal | S-STEP-1. If the player stands on the output tile (X−Step), the duplicator instead calls the source tile's touch procedure as if the player touched it (`L973–975`), so for example a duplicated gem is collected. If the source tile holds stat 0 (the player), nothing is copied (`L981–994`). | S-STEP |
-| Transporter (30) | Step: direction | 4 cardinal | S-STEP-1. The draw indexes an 8-character string with `Step*2+3+…`, so other values pick garbage glyphs (`L663–665`). | S-STEP |
+| Transporter (30) | Step: direction | 4 cardinal | S-STEP-1 (WARN, not BLOCK: a step outside −1..1 never matches a mover's delta, so the transporter never transports). The draw indexes an 8-character string with `Step*2+3+…`, so other values pick garbage glyphs (`L663–665`). | S-STEP |
 | Transporter (30) | Cycle | 2 | **≠ 0** (S-CYC-3) | **BLOCK** 0 |
 | Transporter (30) | Destination search | — | Only triggers when the mover's direction equals the transporter's Step. The search walks along Step until it meets a **Board edge** element (the ring, or an edge tile placed in the playfield). Candidate tiles are the tile immediately beyond the entered transporter and the tile immediately beyond any transporter facing the opposite way (−Step). A candidate that is not walkable is pushed first (`ElementPushablePush`); the first candidate that is then walkable is the destination. With no valid destination, nothing happens (`ElementTransporterMove (L596–644)`). Without an intact ring or edge tile in its path, the loop never ends (derived). | INFO |
 | Bomb (13) | P1: 0 = unlit; 1..9 = countdown | 0 | P1 ≥ 2 in a file = **already lit**: it ticks down and explodes when P1 reaches 1. P1 = 1 in a file: the next tick takes it to 0, which runs the clean-up branch, so the bomb **vanishes without exploding**. P1 > 9: a longer fuse; the glyph is `48 + P1` (`ElementBombTick (L555–580)`, `ElementBombDraw (L546–553)`). | **WARN** if P1 ≠ 0 |
@@ -738,7 +738,7 @@ Severity: B = BLOCK, F = AUTO-FIX, W = WARN, I = INFO. "Fix" names the automatic
 | S-CYC-2 | Negative cycle | B (expert W) | — |
 | S-CYC-3 | Transporter Cycle ≠ 0 | B | set 2 |
 | S-CYC-6 | Cycle > 420 | W | — |
-| S-STEP-1 | −1 ≤ StepX ≤ 1 and −1 ≤ StepY ≤ 1 (for elements that use Step) | B / F | — |
+| S-STEP-1 | −1 ≤ StepX ≤ 1 and −1 ≤ StepY ≤ 1 (for elements that use Step; not the Star, whose step is never read) | B / F; W for the Transporter (never transports) | clamp |
 | S-STEP-2/3 | Diagonal steps; (0,0) step on transporter, pusher, duplicator, blink wall | W | — |
 | S-UNDER-1 | Under element ≤ 53 | B | — |
 | S-UNDER-2 | Under not a statted element | B | Empty |

@@ -17,19 +17,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '../../core/model'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
-import { renderBoardThumbnail } from '../../render'
+import { canUseCanvas, renderBoardThumbnail } from '../../render'
 import type { ThumbnailImage } from '../../render'
 import { useStore } from '../../state/store'
 
 /** Re-render delay after the last change (§13.1: 300–500 ms after idle). */
 export const THUMBNAIL_IDLE_MS = 300
 
-/** Canvas available (false in jsdom and without a DOM). */
-export function canUseCanvas(): boolean {
-  if (typeof document === 'undefined') return false
-  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return false
-  return true
-}
+/** Canvas available (false in jsdom and without a DOM): the one definition in src/render. */
+export { canUseCanvas }
 
 /** The 60×25 RGBA thumbnail of a board (pure; opaque boards render their best-effort decode). */
 export function thumbnailImage(board: Board): ThumbnailImage {

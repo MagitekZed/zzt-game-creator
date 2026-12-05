@@ -63,17 +63,20 @@ export function WorldChip({ compact }: WorldChipProps) {
   const pendingFor = usePendingFor()
   const status = useStoreShallow((s) => worldChipStatus(s, pendingFor))
   const justSaved = useJustSaved()
+  // §15.5: when the browser's storage is full, autosave stops and the Save action pulses.
+  const storageFull = useStore((s) => s.files.notices.some((n) => n.kind === 'storageFull'))
   const [renaming, setRenaming] = useState(false)
   const ref = useRef<HTMLButtonElement | null>(null)
   const display = name || 'UNTITLED'
 
   return (
     <>
-      <Tooltip content="Your work is autosaved in this browser; Save writes the .ZZT file.">
+      <Tooltip content={storageFull ? "This browser's storage is full: save the .ZZT file (File › Save) to keep your work." : 'Your work is autosaved in this browser; Save writes the .ZZT file.'}>
         <button
           ref={ref}
           type="button"
           className={styles.chip}
+          data-pulse={storageFull || undefined}
           aria-haspopup="dialog"
           aria-expanded={renaming}
           aria-label={`World ${display}.ZZT — ${status.text}. Rename`}

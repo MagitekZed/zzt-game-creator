@@ -15,6 +15,7 @@ import { inBoard, tileIndex } from '../../core/model'
 import { linePoints } from '../../core/ops'
 import type { EditResult, Refusal } from '../../core/ops'
 import type { CellPos } from '../../state/types'
+import type { Transaction } from '../../state/slices/doc'
 import type { GetState } from './shared'
 import { announceRefusals, changedCellCount, replaceBoard } from './shared'
 
@@ -77,6 +78,8 @@ export class Stroke implements ActiveGesture {
   /** Cells acted on (visited inside the board), in order. */
   readonly cells: CellPos[] = []
   private open = false
+  /** The transaction this stroke began: it never writes into, relabels or closes another one (st-8). */
+  private txn: Transaction | null = null
 
   constructor(
     private readonly get: GetState,
@@ -91,18 +94,26 @@ export class Stroke implements ActiveGesture {
 
   begin(): void {
     const s = this.get()
-    s.doc.begin(this.opts.label(0), undefined, { boardIndex: this.boardIndex })
+    // A read-only tab refuses the transaction (with a HUD): the stroke then never opens.
+    if (!s.doc.begin(this.opts.label(0), undefined, { boardIndex: this.boardIndex })) return
+    this.txn = this.get().doc.txn
     this.base = this.get().doc.world
     this.open = true
     beginGesture(this)
+  }
+
+  /** True while the stroke's own transaction is still the open one. */
+  private ownsTxn(): boolean {
+    const t = this.get().doc.txn
+    return t !== null && t === this.txn
   }
 
   /** Act on one cell (once per stroke). Returns the refusals of that cell. */
   applyCell(x: number, y: number): readonly Refusal[] {
     if (!this.open || !inBoard(x, y)) return []
     const s = this.get()
-    if (!s.doc.txn) {
-      // Something sealed the transaction under us: stop quietly.
+    if (!this.ownsTxn()) {
+      // Something sealed the transaction under us (or opened another one): stop quietly.
       this.open = false
       endGesture(this)
       return []
@@ -172,7 +183,7 @@ export class Stroke implements ActiveGesture {
     this.open = false
     endGesture(this)
     const s = this.get()
-    if (!s.doc.txn) return false
+    if (!this.ownsTxn()) return false
     s.doc.relabel(this.opts.label(this.changedCount()))
     return s.doc.commit()
   }
@@ -183,13 +194,13 @@ export class Stroke implements ActiveGesture {
     this.open = false
     endGesture(this)
     const s = this.get()
-    if (s.doc.txn) s.doc.relabel(this.opts.label(this.changedCount()))
+    if (this.ownsTxn()) s.doc.relabel(this.opts.label(this.changedCount()))
   }
 
   cancel(): void {
     if (!this.open) return
     this.open = false
     endGesture(this)
-    if (this.get().doc.txn) this.get().doc.cancel()
+    if (this.ownsTxn()) this.get().doc.cancel()
   }
 }

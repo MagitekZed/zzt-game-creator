@@ -152,6 +152,24 @@ export function Menu({
     if (open) returnTo.current = activeElement()
   }, [open])
 
+  const close = (reason: MenuCloseReason) => {
+    if (returnFocus && (reason === 'escape' || reason === 'select' || reason === 'tab')) {
+      // Restore only if focus is still in this menu tree (submenus are separate portals) or lost.
+      const now = document.activeElement
+      if (!now || now === document.body || now.closest('[data-zgc-layer="menu"]')) restoreFocus(returnTo.current)
+    }
+    onClose(reason)
+  }
+
+  // Register the layer BEFORE focus moves in (layout effects run in order): a
+  // popover the menu opened from sees the focus move as going into a layer
+  // above it, not as focus leaving it (closeOnFocusOut).
+  useLayer(open, {
+    kind: 'menu',
+    getElements: () => [ref.current, anchorElement(anchor)],
+    onDismiss: (reason) => close(reason),
+  })
+
   // Initial focus whenever the menu opens (or focusKey changes).
   useLayoutEffect(() => {
     if (!open) {
@@ -184,20 +202,6 @@ export function Menu({
     [],
   )
 
-  const close = (reason: MenuCloseReason) => {
-    if (returnFocus && (reason === 'escape' || reason === 'select' || reason === 'tab')) {
-      // Restore only if focus is still in this menu tree (submenus are separate portals) or lost.
-      const now = document.activeElement
-      if (!now || now === document.body || now.closest('[data-zgc-layer="menu"]')) restoreFocus(returnTo.current)
-    }
-    onClose(reason)
-  }
-
-  useLayer(open, {
-    kind: 'menu',
-    getElements: () => [ref.current, anchorElement(anchor)],
-    onDismiss: (reason) => close(reason),
-  })
   const { style: position } = useFloating(mounted, anchor, ref, { placement, offset, crossOffset })
 
   const openSub = (index: number, focus: 'first' | 'last' | 'none') => {

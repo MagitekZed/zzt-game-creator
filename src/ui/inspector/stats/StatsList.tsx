@@ -9,9 +9,9 @@ import { LEVEL_LABEL, LEVEL_RANK } from '../logic/diagnostics'
 import type { ShownProblem } from '../logic/diagnostics'
 import { buildStatRows, canHaveCode, parseStatFilter, rowName, sortRows } from '../logic/statsQuery'
 import type { SortKey, StatRow } from '../logic/statsQuery'
-import { applyProblemFix, deleteStat, locateStat, openCode, showInspectorTab } from '../actions'
+import { applyProblemFix, deleteStat, locateStat, moveStatInOrder, openCode, showInspectorTab } from '../actions'
 import { useBoardProblems, useIsExpert } from '../hooks'
-import { useInspectorUi } from '../uiStore'
+import { inspectorUi, useInspectorUi } from '../uiStore'
 import shared from '../Inspector.module.css'
 import styles from './stats.module.css'
 
@@ -67,7 +67,8 @@ function FlagIcons({ row, level }: { row: StatRow; level: UiLevel | null }) {
  * engine's message timer and off-board stats are grouped. Click locates and
  * inspects; double-click opens code or the Tile tab; Del removes the stat
  * (core removeStat). Keyboard: ↑/↓, Home/End, Enter, Ctrl+E, Del, typing
- * filters.
+ * filters; in Expert, Alt+↑/↓ moves the stat in the real stat order (core
+ * reorderStat; never stat 0).
  */
 export function StatsList() {
   const boardIndex = useStore((s) => s.editor.boardIndex)
@@ -169,7 +170,15 @@ export function StatsList() {
     if (flat.length === 0) return
     const r = flat[active]
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (e.altKey) return // reordering stats is not available (UI-SPEC §10.5 Expert): left to core
+      if (e.altKey) {
+        // Expert "Move up/down in stat order" (§10.5): by stat index, whatever the view's sort or grouping; never stat 0.
+        if (!expert || !r) return
+        e.preventDefault()
+        const dir = e.key === 'ArrowDown' ? 1 : -1
+        const at = moveStatInOrder(boardIndex, r.index, dir)
+        if (at >= 0) inspectorUi.getState().highlightStat(boardIndex, at)
+        return
+      }
       e.preventDefault()
       const k = Math.max(0, Math.min(flat.length - 1, active + (e.key === 'ArrowDown' ? 1 : -1)))
       setActive(k)

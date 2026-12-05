@@ -2,23 +2,29 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { World } from '../../core/model'
-import { EXIT_EAST, EXIT_WEST, tileIndex } from '../../core/model'
+import { EXIT_EAST, EXIT_NORTH, EXIT_SOUTH, EXIT_WEST, resolveCode, tileIndex } from '../../core/model'
 import { E } from '../../core/elements'
 import { placeElement, setStatCode, setTileRaw } from '../../core/ops'
 import { appStore } from '../../state/store'
 import { ParamSlider } from './widgets/ParamSlider'
 import { DirectionPad } from './widgets/DirectionPad'
 import { BoardList } from './widgets/BoardPicker'
+import { ColourField } from './widgets/ColourField'
+import { ExitCompass } from './board/ExitCompass'
 import { TileInspector } from './tile/TileInspector'
 import { BoardInfoPanel } from './board/BoardInfoPanel'
 import { StatsList } from './stats/StatsList'
 import { RightDock } from './RightDock'
 import { PassageDestinationPopover } from './prompt/PassageDestinationPopover'
 import { mapBoard } from './logic/worldEdit'
+import { textToCode } from '../code/codeText'
+import { CODE_TEMPLATES } from '../code/templates'
 import { makeWorld, place, resetStore } from './testUtils'
 
-vi.mock('../code', () => ({
-  CodePanel: () => <div data-testid="CodePanel">code</div>,
+// RightDock renders the Code panel through its lazy chunk wrapper (q-2).
+vi.mock('../code/LazyCodePanel', () => ({
+  LazyCodePanel: () => <div data-testid="CodePanel">code</div>,
+  preloadCodePanel: () => Promise.resolve(),
 }))
 vi.mock('../palette', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -326,6 +332,34 @@ describe('StatsList (§10.5)', () => {
     expect(get().doc.world.boards[1].stats.length).toBe(2)
     expect(get().doc.world.boards[1].elements[tileIndex(5, 5)]).toBe(E.EMPTY)
   })
+
+  it('Expert Alt+↑/↓ moves a stat in the real stat order (one undo step, never stat 0); Basic ignores it (ux-9, ba-3)', () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c).world
+    world = place(world, 1, 9, 3, E.BEAR, 0x06).world
+    resetStore(world)
+    act(() => get().editor.switchBoard(1))
+    render(<StatsList />)
+    const grid = screen.getByRole('grid')
+    const order = () => get().doc.world.boards[1].stats.map((s) => `${s.x},${s.y}`)
+    const bearRow = within(grid).getByText('Bear').closest('[role="row"]') as HTMLElement
+    fireEvent.click(bearRow)
+    // Basic: nothing moves.
+    fireEvent.keyDown(grid, { key: 'ArrowUp', altKey: true })
+    expect(order().slice(1)).toEqual(['5,5', '9,3'])
+    act(() => get().prefs.set('experience', 'expert'))
+    fireEvent.click(within(grid).getByText('Bear').closest('[role="row"]') as HTMLElement)
+    fireEvent.keyDown(grid, { key: 'ArrowUp', altKey: true })
+    expect(order().slice(1)).toEqual(['9,3', '5,5'])
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 9, y: 3, statIndex: 1 })
+    expect(get().history.past.at(-1)?.label).toBe('Move stat #2 up')
+    // Stat 1 can't move above the player (stat 0).
+    fireEvent.keyDown(grid, { key: 'ArrowUp', altKey: true })
+    expect(order().slice(1)).toEqual(['9,3', '5,5'])
+    act(() => {
+      get().history.undo()
+    })
+    expect(order().slice(1)).toEqual(['5,5', '9,3'])
+  })
 })
 
 describe('RightDock', () => {
@@ -342,5 +376,70 @@ describe('RightDock', () => {
     act(() => get().code.closePanel())
     fireEvent.click(screen.getByRole('button', { name: 'Collapse the inspector' }))
     expect(screen.getByRole('button', { name: 'Show the inspector' })).toBeTruthy()
+  })
+})
+
+describe('focus after closing (§4.3 return focus)', () => {
+  it('the colour picker returns focus to its field button on Esc', () => {
+    render(<ColourField value={0x0e} onChange={() => undefined} />)
+    const trigger = screen.getByRole('button', { name: /^Colour: / })
+    act(() => trigger.focus())
+    fireEvent.click(trigger)
+    const checked = screen.getByRole('radio', { name: /^Foreground 14/ })
+    expect(document.activeElement).toBe(checked)
+    fireEvent.keyDown(checked, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it("answering the reverse-exit question puts focus back on that side's exit picker", () => {
+    act(() => get().editor.switchBoard(1))
+    render(<ExitCompass boardIndex={1} />)
+    fireEvent.click(screen.getByRole('button', { name: 'North exit: none' }))
+    const search = screen.getByRole('combobox', { name: 'North exit: search' })
+    fireEvent.change(search, { target: { value: '2' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(get().doc.world.boards[1].info.exits[EXIT_NORTH]).toBe(2)
+    const yes = within(screen.getByRole('group', { name: 'Reverse exit' })).getByRole('button', { name: 'Yes' })
+    act(() => yes.focus())
+    fireEvent.click(yes)
+    expect(get().doc.world.boards[2].info.exits[EXIT_SOUTH]).toBe(1)
+    expect(screen.queryByRole('group', { name: 'Reverse exit' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^North exit: board 2/ }))
+  })
+})
+
+describe('Program templates (§10.1 [Templates ▾])', () => {
+  it('fills an empty program, opens it, and replaces a non-empty one with an Undo toast', () => {
+    const { world, stat } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+    resetStore(world)
+    inspect(1, 6, 6)
+    render(<TileInspector />)
+    const talker = CODE_TEMPLATES.find((t) => t.id === 'talker')!
+    const walker = CODE_TEMPLATES.find((t) => t.id === 'walker')!
+    fireEvent.click(screen.getByRole('button', { name: /^Templates/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Talker' }))
+    expect(resolveCode(get().doc.world.boards[1], stat)).toBe(textToCode(talker.text).code)
+    expect(get().history.past.at(-1)?.label).toBe('Program from template: Talker')
+    expect(get().code.panelOpen).toBe(true)
+    expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+    act(() => get().code.closePanel())
+
+    fireEvent.click(screen.getByRole('button', { name: /^Templates/ }))
+    expect(screen.getByText('Replaces the current program')).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Walker' }))
+    expect(resolveCode(get().doc.world.boards[1], stat)).toBe(textToCode(walker.text).code)
+    expect(get().history.past.at(-1)?.label).toBe('Replace program with template: Walker')
+    expect(get().view.toasts.at(-1)?.actions?.[0]).toMatchObject({ label: 'Undo', commandId: 'edit.undo' })
+    act(() => get().history.undo())
+    expect(resolveCode(get().doc.world.boards[1], stat)).toBe(textToCode(talker.text).code)
+  })
+
+  it('scrolls have no Templates menu', () => {
+    const { world } = place(makeWorld(2), 1, 6, 6, E.SCROLL, 0x0f)
+    resetStore(world)
+    inspect(1, 6, 6)
+    render(<TileInspector />)
+    expect(screen.getAllByRole('button', { name: /Edit text/ }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /^Templates/ })).toBeNull()
   })
 })

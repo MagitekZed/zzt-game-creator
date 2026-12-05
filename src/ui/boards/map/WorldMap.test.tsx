@@ -117,6 +117,40 @@ describe('WorldMap', () => {
     expect(get().doc.world.boards).toHaveLength(3)
   })
 
+  it('a handle drag that is cancelled, or outlives the map, never links or creates boards (q-7)', () => {
+    const handle = (board: number) => document.getElementById(`map-node-${board}`)!.querySelector<HTMLElement>('[title^="Drag to link east"]')!
+    const up = () => window.dispatchEvent(new MouseEvent('pointerup', { clientX: 900, clientY: 700 }))
+    // Board 3 has no east exit: dropping its east handle on empty space would make a new linked board.
+    const first = render(<WorldMap />)
+    fireEvent.pointerDown(handle(3), { button: 0, clientX: 10, clientY: 10 })
+    act(() => {
+      window.dispatchEvent(new Event('pointercancel'))
+    })
+    act(() => up())
+    expect(get().doc.world.boards).toHaveLength(4)
+    // Unmounted mid-drag (Shift+M back to the board): a later release elsewhere does nothing.
+    fireEvent.pointerDown(handle(3), { button: 0, clientX: 10, clientY: 10 })
+    first.unmount()
+    act(() => up())
+    expect(get().doc.world.boards).toHaveLength(4)
+    // A real drag still works.
+    render(<WorldMap />)
+    fireEvent.pointerDown(handle(3), { button: 0, clientX: 10, clientY: 10 })
+    act(() => up())
+    expect(get().doc.world.boards).toHaveLength(5)
+  })
+
+  it('board 0 menu offers "Use another board as title screen…" (§13.1)', () => {
+    render(<WorldMap />)
+    fireEvent.contextMenu(document.getElementById('map-node-0')!)
+    fireEvent.click(screen.getByRole('menuitem', { name: /Use another board as title screen/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Use another board as title screen' })
+    expect(within(dialog).getByText(/Exits can never lead to board 0/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make it the title screen' }))
+    expect(get().doc.world.boards[0].title).not.toBe(linked().boards[0].title)
+    expect(get().view.toasts.at(-1)?.message).toMatch(/is now the title screen \(board 0\)/)
+  })
+
   it('describes nodes for screen readers', () => {
     expect(describeNode(linked(), 1)).toBe('Board 1, Board 1. starting board. exits south to 3, east to 2. 0 of 150 stats')
   })

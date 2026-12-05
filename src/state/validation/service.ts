@@ -25,6 +25,7 @@ import { MAX_BOARD_BYTES } from '../../core/model'
 import type { AppStore, RootState } from '../store'
 import type { Meters, UiDiagnostic } from '../types'
 import { AnalysisCache, analyseBoard, analyseBoardLint, analyseWorldLevel, flagCount, flagsKeyOf, oopKeyBoard, worldBytesOf } from './analyse'
+import { boardSuppressionKey } from './suppressions'
 import { boardBytes, computeMeters, sameMeters } from './meters'
 import { boardTitle } from './mapping'
 import { optionsKey, validateOptionsFor } from './options'
@@ -85,6 +86,8 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
   let resetPending = false
   /** Board objects as of the last board pass, by index. */
   let validated: readonly Board[] = []
+  /** doc.meta.suppressions as of the last board pass (lint leaves suppressed findings out). */
+  let validatedSuppressions: readonly string[] | null = null
   let lastOptsKey = ''
   /** Board bytes seen by the over-limit guard, by index (undefined after a load: no toast). */
   let guardBytes: (number | undefined)[] = []
@@ -113,6 +116,7 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       if (reset) {
         cache.clear()
         validated = []
+        validatedSuppressions = null
         lastFlags = flagCount(s.doc.world)
         lastWorldBytes = worldBytesOf(s.doc.world)
       }
@@ -174,16 +178,19 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       const key = optionsKey(vopts)
       const optsChanged = key !== lastOptsKey
       const flagsKey = flagsKeyOf(world)
+      const suppressions = s.doc.meta.suppressions
+      const prevSuppressions = validatedSuppressions
       const boards: Record<number, readonly UiDiagnostic[]> = {}
       const oop: Record<string, readonly UiDiagnostic[]> = {}
       const oopBoards: number[] = []
       let changed = false
       for (let i = 0; i < world.boards.length; i++) {
-        if (!optsChanged && validated[i] === world.boards[i]) continue
+        const suppressionsChanged = prevSuppressions !== suppressions && (prevSuppressions === null || boardSuppressionKey(prevSuppressions, i) !== boardSuppressionKey(suppressions, i))
+        if (!optsChanged && validated[i] === world.boards[i] && !suppressionsChanged) continue
         const list = analyseBoard(world, i, vopts, cache)
         boards[i] = list
         if (list !== s.validation.byBoard[i]) changed = true
-        const lint = analyseBoardLint(world, i, flagsKey, cache)
+        const lint = analyseBoardLint(world, i, flagsKey, cache, suppressions)
         Object.assign(oop, lint)
         oopBoards.push(i)
         if (!sameRecordValues(lint, oopEntriesOf(s.validation.oop, i))) changed = true
@@ -191,6 +198,7 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       const n = world.boards.length
       if (Object.keys(s.validation.byBoard).some((k) => Number(k) >= n)) changed = true
       validated = world.boards.slice()
+      validatedSuppressions = suppressions
       lastOptsKey = key
       overLimitGuard(s, world)
       if (!changed) return
@@ -215,10 +223,11 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       const all: number[] = []
       for (let i = 0; i < world.boards.length; i++) {
         boards[i] = analyseBoard(world, i, vopts, cache)
-        Object.assign(oop, analyseBoardLint(world, i, flagsKey, cache))
+        Object.assign(oop, analyseBoardLint(world, i, flagsKey, cache, s.doc.meta.suppressions))
         all.push(i)
       }
       validated = world.boards.slice()
+      validatedSuppressions = s.doc.meta.suppressions
       lastOptsKey = optionsKey(vopts)
       lastFlags = flagCount(world)
       lastWorldBytes = worldBytesOf(world)
@@ -254,7 +263,9 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       s.prefs.meterThresholds !== prev.prefs.meterThresholds ||
       s.prefs.memoryProfile !== prev.prefs.memoryProfile ||
       s.doc.meta.origin !== prev.doc.meta.origin
-    if (!loaded && !worldChanged && !boardSwitched && !optsChanged) return
+    // "Ignore on this line" in the Code panel: the lint of that board drops (or brings back) the finding.
+    const suppressionsChanged = s.doc.meta.suppressions !== prev.doc.meta.suppressions
+    if (!loaded && !worldChanged && !boardSwitched && !optsChanged && !suppressionsChanged) return
     if (loaded) {
       resetPending = true
       // A loaded world records its sizes silently; only later edits that cross the limit toast.
@@ -263,7 +274,7 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
     }
     queueQuick()
     if (loaded) schedule(0, 0)
-    else if (worldChanged || optsChanged) schedule(boardDelay, worldDelay)
+    else if (worldChanged || optsChanged || suppressionsChanged) schedule(boardDelay, worldDelay)
   })
 
   return {

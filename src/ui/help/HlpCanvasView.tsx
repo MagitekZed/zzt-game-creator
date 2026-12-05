@@ -5,6 +5,7 @@
  * click follows a ► link, as in ZZT.
  */
 
+import { canUseCanvas } from '../../render/support'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react'
 import { EGA_8X14_CELL_H, EGA_8X14_CELL_W, blitCells } from '../../render'
 import { deviceScaleFor, useDevicePixelRatio } from '../primitives'
@@ -22,9 +23,6 @@ export interface HlpCanvasViewProps {
   readonly initialLine?: number
 }
 
-function canDraw(): boolean {
-  return typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent)
-}
 
 export function HlpCanvasView({ file, title, lines, onNavigate, initialLine = 0 }: HlpCanvasViewProps): ReactElement {
   const ref = useRef<HTMLCanvasElement | null>(null)
@@ -41,7 +39,7 @@ export function HlpCanvasView({ file, title, lines, onNavigate, initialLine = 0 
 
   useLayoutEffect(() => {
     const canvas = ref.current
-    if (!canvas || !canDraw()) return
+    if (!canvas || !canUseCanvas()) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const off = document.createElement('canvas')

@@ -5,20 +5,23 @@
  *   (none) / '>'  commands (+ settings toggles); empty input = recent commands
  *   '#'           boards            '@'  objects (whole world)
  *   ':'           labels (board)    '!'  problems
- *   '?'           help commands     '='  go to cell "=12,7"
+ *   '?'           help topics + Help commands     '='  go to cell "=12,7"
  *   '/'           elements ("Brush: Lion")
  *   go-to base mode (Ctrl+P): an unprefixed query searches boards, @objects and :labels together.
  */
 
 import type { CommandRegistry, KeySpec } from '../../state/commands'
 import type { RootState } from '../../state/store'
-import type { KeymapPreset, LocateTarget, UiDiagnostic } from '../../state/types'
+import type { KeymapPreset, LocateTarget, Screen, UiDiagnostic } from '../../state/types'
 import type { World } from '../../core/model'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
 import { bstrToUnicode } from '../../core/cp437'
 import { CATEGORY_CREATURE, CATEGORY_ITEM, CATEGORY_TERRAIN, E, ELEMENTS, isTextElement } from '../../core/elements'
 import { boardPrograms } from '../../core/oop'
 import { selectAllDiagnostics } from '../../state/selectors'
+import { locateTargetFor } from '../../state/validation/locate'
+import type { PageId } from '../help/topics'
+import { helpSearchApi, loadHelpSearch } from './helpSearch'
 import type { PaletteBaseMode } from './shellStore'
 
 export type PaletteMode = 'commands' | 'goto' | 'boards' | 'objects' | 'labels' | 'problems' | 'help' | 'cell' | 'elements'
@@ -111,6 +114,8 @@ export type PaletteAction =
   | { readonly type: 'board'; readonly index: number }
   | { readonly type: 'locate'; readonly target: LocateTarget }
   | { readonly type: 'element'; readonly id: number }
+  /** Open the Help drawer at a topic (view.openHelp). */
+  | { readonly type: 'help'; readonly topic: string }
   | { readonly type: 'none' }
 
 export type PaletteIcon = 'command' | 'board' | 'object' | 'label' | 'problem' | 'cell' | 'element' | 'help' | 'setting'
@@ -226,7 +231,8 @@ export function objectItems(world: World, term: string): PaletteItem[] {
       if (p.statIndex === 0 || p.name === null || p.name === '') continue
       const name = `@${p.name.toLowerCase()}`
       const score = term === '' ? -bi : bestScore(term.replace(/^@/, ''), [p.name.toLowerCase(), name])
-      if (score < 0) continue
+      // An empty term lists every object; the negative score only orders them by board.
+      if (score < 0 && term !== '') continue
       const st = p.stat
       out.push({
         key: `obj:${bi}:${p.statIndex}`,
@@ -318,17 +324,10 @@ export function problemItems(state: RootState, term: string): PaletteItem[] {
   for (const d of selectAllDiagnostics(state)) {
     const where = d.location.board !== undefined ? `Board ${d.location.board}${d.location.x !== undefined ? ` (${d.location.x}, ${d.location.y})` : ''}` : 'World'
     const score = term === '' ? -LEVEL_ORDER[d.level] : bestScore(term, [d.title, d.rule, where])
-    if (score < 0) continue
-    const b = d.codeRef?.board ?? d.location.board
-    const target: LocateTarget | null =
-      b === undefined
-        ? null
-        : {
-            boardIndex: b,
-            ...(d.location.x !== undefined && d.location.y !== undefined ? { x: d.location.x, y: d.location.y } : {}),
-            ...(d.location.stat !== undefined ? { statIndex: d.location.stat } : {}),
-            ...(d.codeRef ? { code: { statIndex: d.codeRef.stat, line: d.codeRef.line, col: d.codeRef.col } } : {}),
-          }
+    // A bare '!' lists every problem, most severe first (the negative score is the order).
+    if (score < 0 && term !== '') continue
+    // The same target as the Problems drawer (codeRef.col is 0-based; the code reveal is 1-based).
+    const target: LocateTarget | null = locateTargetFor(d, state.doc.world)
     out.push({
       key: `problem:${d.id}`,
       title: d.title,
@@ -353,7 +352,8 @@ export function elementItems(state: RootState, term: string): PaletteItem[] {
     const name = def.displayName
     const category = CATEGORY_LABEL[def.editorCategory] ?? (isTextElement(def.id) ? 'Text' : 'Other')
     const score = term === '' ? -def.id : bestScore(term, [name, def.name, category])
-    if (score < 0) continue
+    // A bare '/' lists every element in id order.
+    if (score < 0 && term !== '') continue
     out.push({
       key: `el:${def.id}`,
       title: `Brush: ${name}`,
@@ -367,15 +367,60 @@ export function elementItems(state: RootState, term: string): PaletteItem[] {
   return sortItems(out)
 }
 
+/** The help pages a bare '?' lists, in the Help drawer's order (§18.1). */
+const HELP_HOME_PAGES: readonly PageId[] = ['start', 'tools', 'keys', 'elements', 'oop:tutorial', 'oop:reference', 'oop:commands', 'limits', 'quirks', 'rules', 'glossary', 'about']
+
+/** Help topics rank between strong command matches (prefix/substring, 780+) and loose ones. */
+const HELP_TOPIC_BASE = 700
+
+/**
+ * '?' help topics (UI-SPEC §16): help pages and their sections, searched
+ * like the Help drawer's own search; running one opens the Help drawer
+ * there. The Help commands (Restart tutorial, Keyboard shortcuts, …) are
+ * listed too. A bare '?' lists the Help commands and the main pages.
+ */
+export function helpItems(env: PaletteEnv, term: string): PaletteItem[] {
+  const commands = commandItems(env, term, (c) => c === 'Help')
+  // The help search is a separate chunk (q-2): until it has loaded, only the Help commands are listed.
+  const help = helpSearchApi()
+  if (!help) {
+    void loadHelpSearch().catch(() => undefined)
+    return commands
+  }
+  if (term === '') {
+    const pages: PaletteItem[] = HELP_HOME_PAGES.map((id, i) => ({
+      key: `help:page:${id}`,
+      title: help.pageTitle(id),
+      detail: 'Help',
+      icon: 'help',
+      action: { type: 'help', topic: id },
+      score: -1 - i,
+    }))
+    return [...commands, ...pages]
+  }
+  const topics: PaletteItem[] = help.search(term, MAX_RESULTS).map((hit, i) => ({
+    key: `help:${i}:${hit.topic}`,
+    title: hit.title,
+    detail: hit.section,
+    icon: 'help',
+    action: { type: 'help', topic: hit.topic },
+    // searchHelp is already best first; keep its order.
+    score: HELP_TOPIC_BASE + hit.score - i / 1000,
+  }))
+  return sortItems([...commands, ...topics])
+}
+
 /** Every item for a query in a base mode. */
 export function paletteItems(env: PaletteEnv, query: string, base: PaletteBaseMode): { mode: PaletteMode; items: PaletteItem[] } {
   const { mode, term } = parseQuery(query, base)
   const s = env.state
+  // Home (xp-4): no world is open, so only commands (the registry disables editor ones there) and help topics.
+  if (!worldModeAvailable(mode, s.view.screen)) return { mode, items: [] }
   switch (mode) {
     case 'commands':
       return { mode, items: commandItems(env, term) }
     case 'help':
-      return { mode, items: commandItems(env, term, (c) => c === 'Help') }
+      return { mode, items: helpItems(env, term) }
     case 'boards':
       return { mode, items: boardItems(s.doc.world, term, s.editor.boardIndex) }
     case 'objects':
@@ -399,13 +444,20 @@ export function paletteItems(env: PaletteEnv, query: string, base: PaletteBaseMo
   }
 }
 
+/** Whether a palette mode applies on a screen: the world's boards, objects, labels, problems, cells and elements only in the editor. */
+export function worldModeAvailable(mode: PaletteMode, screen: Screen): boolean {
+  return screen === 'editor' || mode === 'commands' || mode === 'help'
+}
+
 /** "No commands match 'xyz'." and friends (§19). */
-export function emptyMessage(mode: PaletteMode, term: string): string {
+export function emptyMessage(mode: PaletteMode, term: string, screen: Screen = 'editor'): string {
+  if (!worldModeAvailable(mode, screen)) return 'Open a world first: there is nothing to search here on Home.'
   const q = term === '' ? '' : ` match '${term}'`
   switch (mode) {
     case 'commands':
-    case 'help':
       return term === '' ? 'No recent commands yet. Type to search every command.' : `No commands${q}.`
+    case 'help':
+      return term === '' ? 'Type to search help topics.' : `No help topics${q}.`
     case 'boards':
       return `No boards${q}.`
     case 'objects':

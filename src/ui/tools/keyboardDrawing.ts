@@ -285,8 +285,28 @@ export function inspectAtCursor(get: GetState, preset: KeymapPreset = get().pref
   s.editor.inspect({ boardIndex: bi, x, y, ...(si >= 0 ? { statIndex: si } : {}) })
   get().view.setLayout({ rightTab: 'tile', rightCollapsed: false })
   if (preset === 'zzt' || preset === 'kevedit') get().editor.pickTile(x, y, { source: 'pickup' })
-  openCodeAt(get, x, y)
+  // An Object/Scroll opens its code; anything else: focus the Tile panel's first field (§7.10,
+  // like ZZT's Enter opening the stat editor). Esc returns focus to the board.
+  if (!openCodeAt(get, x, y)) focusInspectorFirstField()
   return true
+}
+
+/** The Tile panel's first editable control (the selector StatsList's double-click uses). */
+export const INSPECTOR_FIRST_FIELD_SELECTOR =
+  '[data-inspector-panel="tile"] [role="slider"], [data-inspector-panel="tile"] input, [data-inspector-panel="tile"] [role="radio"][tabindex="0"]'
+
+/**
+ * Move focus to the Tile panel's first field once the Inspector has rendered
+ * the inspected cell (next frame; one retry when the dock is still opening).
+ * No-op without a DOM (tests, workers).
+ */
+export function focusInspectorFirstField(attempts = 2): void {
+  if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return
+  requestAnimationFrame(() => {
+    const first = document.querySelector<HTMLElement>(INSPECTOR_FIRST_FIELD_SELECTOR)
+    if (first) first.focus()
+    else if (attempts > 1) focusInspectorFirstField(attempts - 1)
+  })
 }
 
 /** Insert: pick up the cursor tile into the brush (all presets). */

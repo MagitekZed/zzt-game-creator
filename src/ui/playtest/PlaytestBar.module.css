@@ -1,7 +1,12 @@
-/* 44 h bar on --bg-panel (§17.2). Three columns: title · status · actions. */
+/*
+ * 44 h bar on --bg-panel (§17.2). Three columns: title · status · actions.
+ * The status chip stays centred while both sides fit in equal halves; when
+ * the actions need more (≈1280 px), their column keeps its max-content width
+ * and the title column gives way (it ellipsizes), so nothing overlaps.
+ */
 .bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--sp-5);
   height: var(--size-topbar);

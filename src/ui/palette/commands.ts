@@ -32,6 +32,7 @@ import { PATTERN_COUNT } from '../../state/types'
 import { appStore } from '../../state/store'
 import { elementLabel } from './catalog'
 import { paletteStore } from './paletteStore'
+import { revealLeftDock } from '../shell/dockAccess'
 import { installRecentTracker, isFavourite, toggleFavourite } from './placement'
 
 /** Unified chip index for a digit key: 1–5 → patterns 0..4, 6–9 → slots 5..8, 0 → slot 9 (§6.4). */
@@ -47,10 +48,13 @@ function slotTitle(d: number): string {
   return `Brush: slot ${d}`
 }
 
-/** Make sure the LeftDock is visible (palette.focusSearch, matrix without a host). */
+/**
+ * Make sure the LeftDock is visible (palette.focusSearch, matrix without a
+ * host): un-collapsed, out of Focus mode, and as the left flyout when it
+ * can't be laid out (Code panel squeeze or < 1280 px; ux-3).
+ */
 function showDock(ctx: CommandContext): void {
-  const l = ctx.get().view.layout
-  if (l.leftCollapsed || l.focusMode) ctx.get().view.setLayout({ leftCollapsed: false, focusMode: false })
+  revealLeftDock(ctx.get)
 }
 
 export function paletteCommands(): Command[] {

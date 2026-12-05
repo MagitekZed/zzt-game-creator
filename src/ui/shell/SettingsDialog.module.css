@@ -120,3 +120,52 @@
 .seg [role='radio'] {
   flex: 0 0 auto;
 }
+
+/* §21 Storage: stored worlds (name · size · boards · Delete…). */
+.empty {
+  font: var(--t-body);
+  color: var(--text-3);
+}
+
+.worlds {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.world {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--sp-5);
+  min-height: var(--size-row);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-5);
+}
+
+.world + .world {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.worldName {
+  font: var(--t-mono);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worldSize {
+  font: var(--t-mono);
+  color: var(--text-2);
+  text-align: right;
+}
+
+.worldMeta {
+  font: var(--t-caption);
+  color: var(--text-3);
+  white-space: nowrap;
+}

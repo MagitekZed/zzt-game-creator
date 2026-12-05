@@ -1,7 +1,8 @@
 /**
  * App-level preference wiring (WP1): persist prefs in localStorage, apply
  * them at start-up (prefs.layout → view.layout, default overlays, blink,
- * rulers) and keep the DOM in sync (reduced-motion override on <html>).
+ * rulers, Stats under tiles in Expert) and keep the DOM in sync
+ * (reduced-motion override and the UI scale on <html>).
  * Dock sizes the user changes (view.layout) flow back into prefs.layout.
  *
  * `ensureAppPersistence()` runs once for the app store when the shell module
@@ -23,10 +24,22 @@ export function motionReduced(p: Pick<PrefsState, 'reducedMotion'>): boolean {
   return prefersReducedMotion()
 }
 
-/** Overlay flags implied by prefs: the defaults, rulers, and blink (Still under reduced motion). */
+/**
+ * Overlay flags implied by prefs: the defaults, rulers, blink (Still under
+ * reduced motion), and Stats under tiles, which is on in Expert mode unless
+ * the user chose a default for it (§5.3 "Off (On in Expert)").
+ */
 export function overlaysFromPrefs(p: PrefsState): Partial<OverlayFlags> {
   const blink: OverlayFlags['blink'] = p.defaultOverlays.blink ?? (p.blink === 'still' || motionReduced(p) ? 'still' : 'animate')
-  return { ...p.defaultOverlays, rulers: p.defaultOverlays.rulers ?? p.rulers, blink }
+  return { ...p.defaultOverlays, rulers: p.defaultOverlays.rulers ?? p.rulers, blink, statsUnder: p.defaultOverlays.statsUnder ?? p.experience === 'expert' }
+}
+
+/** §21 UI scale: the font tokens multiply by --ui-scale on <html> (board zoom is independent). */
+export function applyUiScale(p: Pick<PrefsState, 'uiScale'>): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  if (p.uiScale === 1) root.style.removeProperty('--ui-scale')
+  else root.style.setProperty('--ui-scale', String(p.uiScale))
 }
 
 /** prefs.layout → view.layout (start-up). */
@@ -56,6 +69,7 @@ export function applyMotionAttribute(p: Pick<PrefsState, 'reducedMotion'>): void
 export function installShellPersistence(store: AppStore, opts: PrefsPersistenceOptions = {}): () => void {
   const stopPrefs = installPrefsPersistence(store, opts)
   applyMotionAttribute(store.getState().prefs)
+  applyUiScale(store.getState().prefs)
   applyLayoutPrefs(store)
   store.getState().view.setOverlays(overlaysFromPrefs(store.getState().prefs))
 
@@ -76,8 +90,8 @@ export function installShellPersistence(store: AppStore, opts: PrefsPersistenceO
   )
   // Settings that change overlays now (not only at the next start).
   const stopOverlays = store.subscribe(
-    (s) => [s.prefs.rulers, s.prefs.blink, s.prefs.reducedMotion, s.prefs.defaultOverlays] as const,
-    ([rulers, blink, reducedMotion, defaults], [pRulers, pBlink, pReduced, pDefaults]) => {
+    (s) => [s.prefs.rulers, s.prefs.blink, s.prefs.reducedMotion, s.prefs.defaultOverlays, s.prefs.experience] as const,
+    ([rulers, blink, reducedMotion, defaults, experience], [pRulers, pBlink, pReduced, pDefaults, pExperience]) => {
       applyMotionAttribute({ reducedMotion })
       const v = store.getState().view
       const patch: { -readonly [K in keyof OverlayFlags]?: OverlayFlags[K] } = {}
@@ -88,11 +102,18 @@ export function installShellPersistence(store: AppStore, opts: PrefsPersistenceO
           if (defaults[k] !== pDefaults[k]) (patch as Record<string, unknown>)[k] = defaults[k]
         }
       }
+      // Switching Expert on or off follows with Stats under tiles, unless the user set a default for it.
+      if (experience !== pExperience && defaults.statsUnder === undefined) patch.statsUnder = experience === 'expert'
       if (Object.keys(patch).length > 0) v.setOverlays(patch)
     },
-    { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] },
+    { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && a[4] === b[4] },
+  )
+  const stopScale = store.subscribe(
+    (s) => s.prefs.uiScale,
+    (uiScale) => applyUiScale({ uiScale }),
   )
   return () => {
+    stopScale()
     stopOverlays()
     stopLayout()
     stopPrefs()

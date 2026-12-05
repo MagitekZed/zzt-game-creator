@@ -44,8 +44,18 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Home + the Help drawer (which overlays it at the right, as in the editor). */
+.homeBody {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .home {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
 }
@@ -157,6 +167,28 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/*
+ * Short windows below XL (§2.2): the view controls join the TopBar, the tool
+ * options (§7) keep this slim row so every option stays reachable.
+ */
+.optionsRow {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--sp-5);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.optionsRow > * {
+  flex: none;
+}
+
 .well {
   position: relative;
   display: flex;
@@ -243,6 +275,7 @@
 .left:has(:focus-visible),
 .right:has(:focus-visible),
 .centerHeader:has(:focus-visible),
+.optionsRow:has(:focus-visible),
 .status:has(:focus-visible),
 .help:has(:focus-visible) {
   box-shadow: inset 0 0 0 1px var(--accent);

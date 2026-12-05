@@ -6,7 +6,8 @@
  * 1. Take the 5-minute tutorial (default) → creates MYFIRST and starts the tour.
  * 2. I've used ZZT or KevEdit → keymap preset (Modern / ZZT 3.2 / KevEdit with
  *    their differences) and experience level (Basic / Expert). Choosing ZZT 3.2
- *    also sets Placement prompts to Always.
+ *    also sets Placement prompts to Always and turns on "Open code after
+ *    placing an object or scroll".
  * 3. Open a .ZZT file.
  * Link "Skip — just let me draw" (opens New world).
  */
@@ -18,8 +19,11 @@ import { appStore, useStore } from '../../../state/store'
 import type { DialogState, ExperienceLevel, KeymapPreset } from '../../../state/types'
 import { BookIcon, FolderOpenIcon, KeyboardIcon } from '../../icons'
 import { Button, Dialog, Kbd, Segmented, cx } from '../../primitives'
-import { startTourState, tutorialStore, updateOnboarding } from './tutorialStore'
+import { TUTORIAL_WORLD_NAME, startTourState, tutorialStore, updateOnboarding } from './tutorialStore'
 import styles from './Onboarding.module.css'
+
+/** World created for the tutorial (UI-SPEC §18.3). */
+export { TUTORIAL_WORLD_NAME }
 
 export interface WelcomeSheetProps {
   readonly dialog: DialogState
@@ -27,9 +31,6 @@ export interface WelcomeSheetProps {
 }
 
 type Choice = 'tutorial' | 'veteran' | 'open'
-
-/** World created for the tutorial (UI-SPEC §18.3). */
-export const TUTORIAL_WORLD_NAME = 'MYFIRST'
 
 function markWelcomeDone(): void {
   updateOnboarding(appStore, (o) => (o.welcomeDone ? o : { ...o, welcomeDone: true }))
@@ -67,6 +68,8 @@ export function WelcomeSheet({ onClose }: WelcomeSheetProps): ReactElement {
     s.prefs.set('experience', level)
     s.prefs.set('keymap', preset)
     s.prefs.set('placementPrompts', keymapPresetInfo(preset).placementPrompts)
+    // §21 Editing: "Open code after placing object/scroll" is on in the ZZT preset (F2 O opens ZZT's program editor).
+    if (preset === 'zzt') s.prefs.set('openCodeAfterPlacing', true)
     close()
   }
 

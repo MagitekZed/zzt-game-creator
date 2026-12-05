@@ -6,7 +6,8 @@ import { bindStats, setExit, setStatCode } from '../../../core/ops'
 import { validateBoard } from '../../../core/validate'
 import { makeWorld, place } from '../testUtils'
 import { colourName, cycleHelp, directionOf, hex2, isNonStandard, passageColourWord, swatchLabel } from './format'
-import { SLIDER_MAX, paramSpecs, promptLabel, sliderEnds, sliderStored, sliderWrite } from './params'
+import { SLIDER_MAX, duplicatorRateHelp, paramSpecs, promptLabel, sliderEnds, sliderStored, sliderWrite } from './params'
+import { elementDescription } from './descriptions'
 import type { SliderSpec } from './params'
 import { addMatchingPassage, nearestEmptyCell, passageArrival } from './passage'
 import { BOARD_TITLE_MAX, addLinkedBoard, doorwayCells, exitStatus, makeBoardExitsTwoWay, mapBoard, setBoardInfo, setBoardTitle } from './worldEdit'
@@ -95,6 +96,27 @@ describe('params (UI-SPEC §10.2)', () => {
     expect(bear.help(12)).toMatch(/never moves/)
     const dir = paramSpecs(E.DUPLICATOR)[1]
     expect(dir.kind === 'direction' && dir.meaning('north')).toBe('Copies the tile to the north and places the copy to the south.')
+  })
+
+  it('times the duplicator like ElementDuplicatorTick: six turns of (9 − rate) × 3 ticks per copy', () => {
+    const rate = paramSpecs(E.DUPLICATOR)[0] as SliderSpec
+    expect(rate.help(4)).toMatch(/^Copies about once every 90 ticks/) // default rate: 6 × 15
+    expect(rate.help(0)).toMatch(/every 162 ticks/)
+    expect(rate.help(8)).toMatch(/every 18 ticks/)
+    expect(duplicatorRateHelp(9)).toMatch(/speed to \(9 − 9\) × 3 = 0.*never copies/)
+    expect(duplicatorRateHelp(10)).toMatch(/= -3\. A negative speed still acts every 3 ticks, so it copies about once every 18 ticks/)
+  })
+
+  it('tiger intelligence is the lion chase; spinning gun intelligence is aiming', () => {
+    expect((paramSpecs(E.TIGER)[0] as SliderSpec).help(4)).toBe('5 of 9. Higher = chases you more.')
+    expect((paramSpecs(E.SPINNING_GUN)[0] as SliderSpec).help(4)).toBe('5 of 9. Higher = aims at you more often.')
+  })
+
+  it('describes element 46 as the harmless nameless wall it is', () => {
+    expect(elementDescription(46)).toMatch(/^An invisible solid tile with no name/)
+    expect(elementDescription(46)).not.toMatch(/crash/)
+    expect(elementDescription(E.MESSAGE_TIMER)).toMatch(/inert invisible wall/)
+    expect(elementDescription(60)).toMatch(/may crash/)
   })
 })
 

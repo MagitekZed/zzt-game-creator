@@ -13,6 +13,7 @@ import { programCode, withProgramCode } from './session'
 import { CommandRegistry } from '../../state/commands'
 import { InputDispatcher } from '../input'
 import { registerCommands } from './commands'
+import { parseTopic } from '../help/topics'
 
 const GUARD = '@guard\r#end\r:touch\r#send door:open\rHello there\r#end\r'
 const DOOR = '@door\r#end\r:open\r#die\r'
@@ -69,6 +70,12 @@ describe('CodePanel', () => {
     expect(screen.getByTestId('CodeStatusLine').textContent).toMatch(/Board [\d,]+ \/ 20,000 B/)
     expect(screen.getByTestId('CodeStatusLine').textContent).toContain('CR ✓')
     expect(getActiveCodeEditor()?.controller.text()).toBe('@guard\n#end\n:touch\n#send door:open\nHello there\n#end')
+    // The text-width counter shows only on lines a text window shows.
+    expect(screen.getByTestId('CodeStatusLine').textContent).not.toMatch(/line \d/)
+    act(() => {
+      getActiveCodeEditor()?.controller.reveal({ line: 5, col: 3, flash: false })
+    })
+    expect(screen.getByTestId('CodeStatusLine').textContent).toMatch(/Ln 5, Col 3·line 11\/42/)
   })
 
   it('switches buffers from the chips and shows the Locked chip for P2 ≠ 0', () => {
@@ -160,6 +167,28 @@ describe('CodePanel', () => {
     })
     expect(s().code.buffers[s().code.active]).toEqual(door)
     expect(s().editor.cursor).toEqual({ x: 12, y: 5 })
+  })
+
+  it('F1 (help on the command at the caret) opens Commands A–Z at that command', () => {
+    act(() => s().code.openCode(guard))
+    render(<CodePanel />)
+    const api = getActiveCodeEditor()
+    act(() => {
+      api?.controller.reveal({ line: 4, col: 3, flash: false })
+    })
+    act(() => {
+      api?.helpOnToken()
+    })
+    expect(s().view.layout.helpTopic).toBe('oop:command:send')
+    expect(parseTopic(s().view.layout.helpTopic)).toEqual({ kind: 'page', page: 'oop:commands', anchor: 'send' })
+    // Not on a command: the ZZT-OOP pages.
+    act(() => {
+      api?.controller.reveal({ line: 5, col: 2, flash: false })
+    })
+    act(() => {
+      api?.helpOnToken()
+    })
+    expect(s().view.layout.helpTopic).toBe('zzt-oop')
   })
 
   it('maximises over the canvas column with a live board', () => {

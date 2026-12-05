@@ -21,9 +21,11 @@ import {
   makeExitsTwoWay,
   makeNewBoard,
   moveBoardTo,
+  moveBoardToTitle,
   renameBoard,
   setStartingBoard,
   unlinkExit,
+  useAsTitleScreen,
 } from './boardOps'
 import { boardTitleText } from './names'
 
@@ -273,5 +275,107 @@ describe('.BRD transfer', () => {
     const out = importBrdBytes(get, new Uint8Array([1]), 'add')
     expect(out.ok).toBe(false)
     expect(get().doc.world.boards).toHaveLength(2)
+  })
+})
+
+describe('useAsTitleScreen (board 0 menu, §13.1)', () => {
+  it('moves the chosen board to 0, the old title screen to 1, and every link follows its board', () => {
+    // Boards: 0 title, 1, 2, 3. Board 1 east → 3 (exit to the chosen board), board 3 west → 2, board 2 passage → 0 (title).
+    let w = worldWithBoards(4)
+    w = link(w, 1, EXIT_EAST, 3)
+    w = link(w, 3, EXIT_WEST, 2)
+    w = withPassage(w, 2, 10, 10, 0)
+    w = withPassage(w, 1, 12, 12, 3)
+    w = { ...w, info: { ...w.info, currentBoard: 2 } }
+    const r = moveBoardToTitle(w, 3)
+    const after = r.world
+    expect(after.boards.map((b) => boardTitleText(b))).toEqual(['Board 3', 'Title screen', 'Board 1', 'Board 2'])
+    // Exits can't lead to board 0: the exit to the chosen board becomes "no exit".
+    expect(after.boards[2].info.exits[EXIT_EAST]).toBe(0)
+    expect(r.plan.exitsCleared).toHaveLength(1)
+    // Other exits follow their boards.
+    expect(after.boards[0].info.exits[EXIT_WEST]).toBe(3)
+    // A passage to the old title screen now leads to it as board 1; one to the chosen board leads to 0.
+    expect(after.boards[3].stats.at(-1)?.p3).toBe(1)
+    expect(after.boards[2].stats.at(-1)?.p3).toBe(0)
+    // The starting board follows its board.
+    expect(after.info.currentBoard).toBe(3)
+    expect(r.plan.startsOnTitle).toBe(false)
+  })
+
+  it('is one undoable change with metadata, editor and a toast; it says when play would start on the title screen', () => {
+    let w = worldWithBoards(3)
+    w = { ...w, info: { ...w.info, currentBoard: 2 } }
+    const { store, get } = setup(w, 2)
+    store.getState().doc.setMeta((m) => ({ ...m, atlasPositions: { 0: { x: 0, y: 0 }, 2: { x: 5, y: 5 } }, ignoredDiagnostics: ['v|S-POS-1|warn|2|4|10,5'] }))
+    const before = get().doc.world
+    const out = useAsTitleScreen(get, 2)
+    expect(out.ok).toBe(true)
+    expect(boardTitleText(get().doc.world.boards[0])).toBe('Board 2')
+    expect(get().doc.world.info.currentBoard).toBe(0)
+    expect(get().doc.meta.atlasPositions).toEqual({ 0: { x: 5, y: 5 }, 1: { x: 0, y: 0 } })
+    expect(get().doc.meta.ignoredDiagnostics).toEqual(['v|S-POS-1|warn|0|4|10,5'])
+    expect(get().editor.boardIndex).toBe(0)
+    expect(get().view.toasts.at(-1)?.message).toMatch(/'Board 2' is now the title screen .* the world now starts on the title screen/)
+    get().history.undo()
+    expect(get().doc.world).toBe(before)
+    expect(useAsTitleScreen(get, 0).ok).toBe(false)
+  })
+})
+
+describe('editor board references follow board operations (xp-6, st-3)', () => {
+  it('delete below the current board: current, inspected and last board keep their boards, also through undo and redo', () => {
+    const { get } = setup(worldWithBoards(5), 1)
+    get().editor.switchBoard(3)
+    get().editor.inspect({ boardIndex: 3, x: 10, y: 10 })
+    const b3 = get().doc.world.boards[3]
+    const b1 = get().doc.world.boards[1]
+    expect(get().editor.lastBoardIndex).toBe(1)
+    expect(deleteBoardAt(get, 2).ok).toBe(true)
+    const w = get().doc.world
+    expect(w.boards[get().editor.boardIndex].title).toBe(b3.title)
+    expect(get().editor.boardIndex).toBe(2)
+    expect(get().editor.inspected).toEqual({ boardIndex: 2, x: 10, y: 10 })
+    expect(get().editor.lastBoardIndex).toBe(1)
+    expect(w.boards[1]).toBe(b1)
+    get().history.undo()
+    expect(get().editor.boardIndex).toBe(3)
+    expect(get().doc.world.boards[3]).toBe(b3)
+    expect(get().editor.inspected?.boardIndex).toBe(3)
+    get().history.redo()
+    expect(get().editor.boardIndex).toBe(2)
+    expect(get().doc.world.boards[2].title).toBe(b3.title)
+    expect(get().editor.inspected?.boardIndex).toBe(2)
+  })
+
+  it('deleting the inspected (and current) board clears the inspection and shows the board before it', () => {
+    const { get } = setup(worldWithBoards(4), 1)
+    get().editor.switchBoard(2)
+    get().editor.inspect({ boardIndex: 2, x: 5, y: 5 })
+    expect(deleteBoardAt(get, 2).ok).toBe(true)
+    expect(get().editor.boardIndex).toBe(1)
+    expect(get().editor.inspected).toBeNull()
+    // The last board (1) is now the current board: nothing to go back to.
+    expect(get().editor.lastBoardIndex).toBeNull()
+  })
+
+  it('insert and move renumber the inspected cell and the last board', () => {
+    const { get } = setup(worldWithBoards(4), 3)
+    get().editor.switchBoard(2)
+    get().editor.inspect({ boardIndex: 3, x: 7, y: 8, statIndex: 0 })
+    const b2 = get().doc.world.boards[2]
+    const b3 = get().doc.world.boards[3]
+    expect(addNewBoard(get, { after: 0 }).ok).toBe(true)
+    // The new board (1) is shown; the board we came from (old 2, now 3) is the last board.
+    expect(get().editor.boardIndex).toBe(1)
+    expect(get().doc.world.boards[get().editor.lastBoardIndex ?? -1]).toBe(b2)
+    expect(get().doc.world.boards[get().editor.inspected?.boardIndex ?? -1]).toBe(b3)
+    get().editor.switchBoard(4)
+    expect(moveBoardTo(get, 4, 1).ok).toBe(true)
+    expect(get().doc.world.boards[get().editor.boardIndex]).toBe(b3)
+    expect(get().doc.world.boards[get().editor.inspected?.boardIndex ?? -1]).toBe(b3)
+    get().history.undo()
+    expect(get().doc.world.boards[get().editor.inspected?.boardIndex ?? -1]).toBe(b3)
+    expect(get().editor.inspected?.boardIndex).toBe(4)
   })
 })

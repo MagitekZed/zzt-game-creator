@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('App (jsdom)', () => {
-  it('renders every region from the real packages, with no placeholder left', () => {
+  it('renders every region from the real packages, with no placeholder left', async () => {
     const { container, stop } = mountApp()
     expect(screen.getByTestId('AppShell').getAttribute('data-bp')).toBe('xl')
     for (const id of ['TopBar', 'ToolRail', 'LeftDock', 'CenterHeader', 'BoardViewport', 'RightDock', 'StatusBar', 'ElementPalette', 'BrushPanel']) {
@@ -53,7 +53,8 @@ describe('App (jsdom)', () => {
 
     // Home and the world map render too.
     act(() => appStore.getState().view.setCenterMode('map'))
-    expect(screen.getByTestId('WorldMap')).toBeTruthy()
+    // The world map is its own chunk (React.lazy, q-2).
+    expect(await screen.findByTestId('WorldMap', undefined, { timeout: 15_000 })).toBeTruthy()
     act(() => appStore.getState().view.setCenterMode('board'))
     act(() => appStore.getState().view.setScreen('home'))
     expect(screen.getByTestId('HomeScreen')).toBeTruthy()
@@ -69,7 +70,7 @@ describe('App (jsdom)', () => {
     stop()
   })
 
-  it('routes keys through the InputDispatcher; the Code panel replaces the inspector', () => {
+  it('routes keys through the InputDispatcher; the Code panel replaces the inspector', async () => {
     const { stop } = mountApp()
     const board = screen.getByTestId('BoardViewport')
     act(() => board.focus())
@@ -94,7 +95,8 @@ describe('App (jsdom)', () => {
     })
     const stats = appStore.getState().doc.world.boards[0].stats
     act(() => appStore.getState().code.openCode({ boardIndex: 0, statIndex: stats.length - 1 }))
-    expect(screen.getByTestId('CodePanel')).toBeTruthy()
+    // The Code panel (and CodeMirror) is its own chunk (React.lazy, q-2).
+    expect(await screen.findByTestId('CodePanel', undefined, { timeout: 15_000 })).toBeTruthy()
     act(() => appStore.getState().code.closePanel())
     expect(screen.queryByTestId('CodePanel')).toBeNull()
     expect(screen.getByTestId('RightDock')).toBeTruthy()

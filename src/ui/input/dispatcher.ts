@@ -52,6 +52,8 @@ export function resolveEventTarget(env: DispatchEnv, ev: DispatchEvent): Resolve
     domScopes: info.domScopes,
     editable: info.editable,
     layerScopes: layerScopes(),
+    // Home: the closed world must not be edited invisibly by board keys (Delete, arrows, tool letters).
+    noBoard: s.view.screen !== 'editor',
   })
   return { ...info, scope }
 }

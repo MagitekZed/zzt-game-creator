@@ -48,16 +48,60 @@ describe('ElementPalette (UI-SPEC §9.1)', () => {
     expect(s().editor.brush.stat).toMatchObject({ cycle: 2, p1: 4 })
   })
 
-  it('searches the current tab and offers all elements when nothing matches', () => {
+  it('searches every category from any tab; the empty state suggests words (§9.1, §19)', () => {
     render(<ElementPalette />)
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search elements' }), { target: { value: 'lion' } })
-    expect(screen.getByText('No “lion” in Items.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Search all elements (1)' }))
-    expect(paletteStore.getState().category).toBe('all')
-    expect(option(/^Lion/)).toBeTruthy()
+    const search = screen.getByRole('searchbox', { name: 'Search elements' })
+    fireEvent.change(search, { target: { value: 'teleport' } })
+    const results = list('Matching elements')
+    expect(within(results).getAllByRole('option').map((o) => o.getAttribute('data-element'))).toEqual([String(E.DOOR), String(E.PASSAGE), String(E.TRANSPORTER)])
+    expect(within(results).getByText('Items')).toBeTruthy()
+    expect(within(results).getByText('Terrain')).toBeTruthy()
+    expect(paletteStore.getState().category).toBe('items')
     // Enter in the search field chooses the first match.
-    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search elements' }), { key: 'Enter' })
-    expect(s().editor.brush.element).toBe(E.LION)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(s().editor.brush.element).toBe(E.DOOR)
+
+    fireEvent.change(search, { target: { value: 'xyzzy' } })
+    expect(screen.getByText("No element matches 'xyzzy'.")).toBeTruthy()
+    expect(screen.getByText('Try:')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Search for creature' }))
+    expect(paletteStore.getState().query).toBe('creature')
+    expect(document.activeElement).toBe(search)
+    expect(option(/^Lion/, list('Matching elements'))).toBeTruthy()
+  })
+
+  it('marks the category tabs as the F-menu anchor (data-palette-tabs)', () => {
+    render(<ElementPalette />)
+    const anchor = document.querySelector('[data-palette-tabs]')
+    expect(anchor).not.toBeNull()
+    expect(anchor?.contains(screen.getByRole('radiogroup', { name: 'Element categories' }))).toBe(true)
+  })
+
+  it('grid view: 6-column tiles with the same options and 2-D arrow keys (§9.1)', () => {
+    render(<ElementPalette />)
+    const toggle = screen.getByRole('button', { name: 'Grid view' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(toggle)
+    expect(paletteStore.getState().view).toBe('grid')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    const lb = list('Items elements')
+    expect(lb.getAttribute('data-view')).toBe('grid')
+    expect(within(lb).getAllByRole('option')).toHaveLength(13)
+    act(() => lb.focus())
+    expect(lb.getAttribute('aria-activedescendant')).toBe(option(/^Player/, lb).id)
+    fireEvent.keyDown(lb, { key: 'ArrowDown' })
+    expect(lb.getAttribute('aria-activedescendant')).toBe(option(/^Scroll/, lb).id)
+    fireEvent.keyDown(lb, { key: 'ArrowDown' })
+    expect(lb.getAttribute('aria-activedescendant')).toBe(option(/^Clockwise/, lb).id)
+    fireEvent.keyDown(lb, { key: 'ArrowUp' })
+    expect(lb.getAttribute('aria-activedescendant')).toBe(option(/^Scroll/, lb).id)
+    fireEvent.keyDown(lb, { key: 'ArrowRight' })
+    expect(lb.getAttribute('aria-activedescendant')).toBe(option(/^Passage/, lb).id)
+    expect(paletteStore.getState().category).toBe('items')
+    fireEvent.keyDown(lb, { key: 'Enter' })
+    expect(s().editor.brush.element).toBe(E.PASSAGE)
+    fireEvent.click(toggle)
+    expect(list('Items elements').getAttribute('data-view')).toBe('list')
   })
 
   it('is keyboard operable: arrows, shortcut letters, Enter, Shift+Enter, * and ←/→', () => {
@@ -87,6 +131,15 @@ describe('ElementPalette (UI-SPEC §9.1)', () => {
     expect(s().history.past[0].label).toBe('Place Torch')
   })
 
+  it('double-clicking Passage opens the Essentials destination prompt, like the F-menu (§10.4)', () => {
+    s().editor.setCursor(12, 7)
+    render(<ElementPalette />)
+    fireEvent.doubleClick(option(/^Passage/))
+    expect(s().editor.placementPrompt).toMatchObject({ element: E.PASSAGE, ref: { x: 12, y: 7 } })
+    act(() => s().editor.acceptPrompt())
+    expect(tileAt(s().doc.world, 0, 12, 7).element).toBe(E.PASSAGE)
+  })
+
   it("discloses elements ZZT's editor can't place; Unsafe ones need Expert and a confirmation", () => {
     render(<ElementPalette />)
     fireEvent.click(screen.getByRole('radio', { name: 'Terrain' }))
@@ -102,6 +155,7 @@ describe('ElementPalette (UI-SPEC §9.1)', () => {
     fireEvent.click(monitor)
     expect(s().editor.brush.element).toBe(E.SOLID)
     const dialog = screen.getByRole('dialog', { name: 'Use Monitor?' })
+    expect(within(dialog).getByText(/can end the game when keys such as P, S or Esc are pressed\. Place anyway\?/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Place anyway' }))
     expect(s().editor.brush.element).toBe(E.MONITOR)
   })

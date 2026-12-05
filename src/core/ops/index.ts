@@ -16,13 +16,14 @@ export {
   freeStatSlots,
   moveStat,
   removeStat,
+  reorderStat,
   setStatCode,
   statAt,
   statTemplate,
   unbindStat,
   updateStat,
 } from './stats'
-export type { StatPatch, StatTemplate } from './stats'
+export type { StatPatch, StatReorderReport, StatReorderResult, StatTemplate } from './stats'
 export {
   clearBoard,
   drawLine,
@@ -51,6 +52,7 @@ export {
   oppositeExit,
   passageStats,
   setExit,
+  swapTitleBoard,
 } from './boards'
 export type { BoardOpReport, BoardOpResult, BoardRef, BoardRefKind, ExitResult, ImportReport, ImportResult } from './boards'
 export { WORLD_NAME_MAX, setFlags, setStartBoard, setWorldName } from './world'

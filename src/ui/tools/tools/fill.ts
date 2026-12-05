@@ -19,15 +19,16 @@
 import type { Board } from '../../../core/model'
 import { BOARD_TILES, tileIndex } from '../../../core/model'
 import { E } from '../../../core/elements'
-import { floodFill } from '../../../core/ops'
+import { floodFill, freeStatSlots } from '../../../core/ops'
 import type { EditResult } from '../../../core/ops'
 import { floodMask } from '../../../state/slices/editor'
 import type { Brush, CellPos } from '../../../state/types'
-import type { GetState } from '../shared'
+import type { Budget, GetState } from '../shared'
 import {
   HUD_PLAYER,
   HUD_PLAYER_BRUSH,
   announceBudgetRefusal,
+  brushUsesStat,
   budgetOf,
   clearPreview,
   currentBoard,
@@ -68,6 +69,36 @@ export function fillRegion(board: Board, at: CellPos, mode: FillMode, global: bo
   return mask
 }
 
+/**
+ * The stat budget of a fill. Core floodFill spreads only from cells it
+ * changed, so once the stat table is full the refusals cover just the
+ * frontier and `budgetOf` would understate the requirement ("Needs 200" for
+ * a 1,335-cell area). For a refused stat-brush fill the need is therefore
+ * counted from the region itself: every region cell the brush would change
+ * gets a new stat, and every non-player stat on those cells is freed
+ * (§7.0.6 "Needs N stats · M free").
+ */
+export function fillBudget(board: Board, region: Uint8Array, brush: Brush, res: EditResult): Budget {
+  const b = budgetOf(board, res)
+  if (b.short === 0 || !brushUsesStat(brush)) return b
+  const statCells = new Uint8Array(BOARD_TILES)
+  for (let k = 1; k < board.stats.length; k++) {
+    const i = tileIndex(board.stats[k].x, board.stats[k].y)
+    if (i >= 0) statCells[i] = 1
+  }
+  let need = 0
+  let freed = 0
+  for (let i = 0; i < BOARD_TILES; i++) {
+    if (!region[i]) continue
+    if (board.elements[i] === E.PLAYER) continue
+    if (board.elements[i] === brush.element && board.colors[i] === brush.colour) continue
+    need++
+    if (statCells[i]) freed++
+  }
+  const free = freeStatSlots(board) + freed
+  return { ...b, need: Math.max(b.need, need), free, short: Math.max(b.short, need - free) }
+}
+
 /** Fill at a cell with the brush (one undo step). Returns true when the board changed. */
 export function fillAt(get: GetState, at: CellPos, opts: { global?: boolean } = {}): boolean {
   if (refuseIfReadOnly(get)) return false
@@ -83,8 +114,10 @@ export function fillAt(get: GetState, at: CellPos, opts: { global?: boolean } = 
     return false
   }
   const bi = s.editor.boardIndex
-  const res = fillResult(board, at, brush, s.editor.toolOptions.fillMode, opts.global === true)
-  const budget = budgetOf(board, res)
+  const mode = s.editor.toolOptions.fillMode
+  const global = opts.global === true
+  const res = fillResult(board, at, brush, mode, global)
+  const budget = fillBudget(board, fillRegion(board, at, mode, global), brush, res)
   if (budget.short > 0) {
     announceBudgetRefusal(get, budget)
     return false
@@ -106,9 +139,10 @@ export function publishFillPreview(get: GetState, at: CellPos, global: boolean):
     return
   }
   const mode = s.editor.toolOptions.fillMode
-  const region = maskCells(fillRegion(board, at, mode, global))
+  const mask = fillRegion(board, at, mode, global)
+  const region = maskCells(mask)
   const res = fillResult(board, at, brush, mode, global)
-  const b = budgetOf(board, res)
+  const b = fillBudget(board, mask, brush, res)
   const blocked = b.short > 0
   let label = plural(region.length, 'tile')
   if (blocked) label += ` · ${statNeedMessage(b.need, b.free)}`

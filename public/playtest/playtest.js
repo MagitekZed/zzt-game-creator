@@ -60,6 +60,8 @@
   /** GAME.PAS › GamePlayLoop writes this at (64, 5) while play is paused; play always starts paused. */
   var PAUSE_MARKER = { x: 64, y: 5, text: 'Pausing...' };
   var PROBE_INTERVAL_MS = 100;
+  /** Wall-clock interval of the paused-state watcher (zgc:paused). */
+  var PAUSE_WATCH_MS = 250;
   /** Emulated time to wait for the title screen, then for "Pausing..." after P. */
   var TITLE_WAIT_MS = 10000;
   var PLAY_WAIT_MS = 10000;
@@ -160,6 +162,64 @@
   }
 
   // -------------------------------------------------------------------------
+  // Emulator console chatter
+  // -------------------------------------------------------------------------
+
+  /**
+   * Known-harmless lines the emulator prints on every run. They are moved to
+   * console.debug (devtools "Verbose"), so real errors stay visible in the
+   * editor's console (this same-origin iframe shares the tab's devtools).
+   */
+  var EMULATOR_NOISE = [
+    // Zeta's trace of every video BIOS call, about 25 per boot
+    // ("int 0x10 AX=0F00 AH=0F AL=00 BX=0000 BL=00").
+    /^int 0x10 AX=[0-9A-F]{4}\b/i,
+    // ZZT looking for the world's high-score file before one exists.
+    /^open: file not found: [^\s]+\.HI$/i,
+    // The boot banners (ZetaInitialize's ASCII-art "zeta" logo with its
+    // version; the native "zeta 1.2.0 (emsdk …)") and the command line.
+    /^ *_ *\n _______\| \|_ __ _/,
+    /^zeta \d+\.\d+/i,
+    /^executing /i
+  ];
+
+  function isEmulatorNoise(args) {
+    var first = args[0];
+    if (typeof first !== 'string') return false;
+    for (var i = 0; i < EMULATOR_NOISE.length; i++) {
+      if (EMULATOR_NOISE[i].test(first)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Wraps `con.log` and `con.error` so EMULATOR_NOISE goes to `con.debug`;
+   * everything else (including Zeta's real errors, such as unimplemented
+   * DOS calls) is passed through unchanged. Zeta's native code prints its
+   * stdout and stderr through `console.log.bind(console)` and
+   * `console.error.bind(console)`, bound when ZetaInitialize instantiates it,
+   * and zeta.min.js calls console.log directly, so wrapping this window's
+   * console before boot reroutes them without touching the vendored files.
+   * The iframe has its own console object; the editor's is unaffected.
+   * Idempotent.
+   */
+  function routeEmulatorChatter(con) {
+    if (!con || typeof con.debug !== 'function') return;
+    var debug = con.debug.bind(con);
+    ['log', 'error'].forEach(function (level) {
+      var original = con[level];
+      if (typeof original !== 'function' || original.zgcRouted) return;
+      var pass = original.bind(con);
+      var routed = function () {
+        if (isEmulatorNoise(arguments)) return debug.apply(null, arguments);
+        return pass.apply(null, arguments);
+      };
+      routed.zgcRouted = true;
+      con[level] = routed;
+    });
+  }
+
+  // -------------------------------------------------------------------------
   // Page controller (DOM-free; the bootstrap below wires it to the document)
   // -------------------------------------------------------------------------
 
@@ -182,10 +242,15 @@
     var keyQueue = [];
     var keyBusy = false;
     var lastFocused = null;
+    /** Last paused state reported with zgc:paused (null = none reported yet). */
+    var lastPaused = null;
+    /** zgc:started has been posted (auto play): paused-state reports follow it, never precede it. */
+    var startedPosted = false;
     var watchdog = null;
     var keyInjectionReported = false;
 
     function post(message) {
+      if (message.type === 'zgc:started') startedPosted = true;
       if (!env.parent || env.parent === env.self) return; // top-level (demo) page: no host
       env.parent.postMessage(message, env.origin);
     }
@@ -456,6 +521,7 @@
       });
       notifyFocusChange();
       pumpKeys();
+      watchPaused();
       if (options.autoPlay) scheduleAutoPlay(options.pDelayMs);
     }
 
@@ -509,6 +575,33 @@
       } catch (err) {
         fail('Zeta could not start ZZT: ' + describeError(err));
       }
+    }
+
+    // --- Paused state --------------------------------------------------------------
+
+    /**
+     * Reports ZZT's paused state whenever it changes (zgc:paused). GAME.PAS ›
+     * GamePlayLoop writes "Pausing..." at (64, 5) on every pass while
+     * GamePaused is set and clears the line when a direction unpauses it, so
+     * the marker also catches what host-side key events cannot see: P during
+     * play, a passage or the zap restart (GAME.PAS, ELEMENTS.PAS set
+     * GamePaused). Runs only while the screen can be read.
+     */
+    function watchPaused() {
+      if (state !== 'running') return;
+      if (readScreenText(PAUSE_MARKER.x, PAUSE_MARKER.y, PAUSE_MARKER.text.length) === null) return;
+      if (options.autoPlay && !startedPosted) {
+        // Auto play confirms the start itself (zgc:started); report the paused state after it.
+        env.setTimeout(watchPaused, PAUSE_WATCH_MS);
+        return;
+      }
+      var paused = screenShows(PAUSE_MARKER);
+      if (paused !== lastPaused) {
+        // Nothing to report until the game has been paused once (the title screen is not "unpaused play").
+        if (lastPaused !== null || paused) post({ type: 'zgc:paused', paused: paused });
+        lastPaused = paused;
+      }
+      env.setTimeout(watchPaused, PAUSE_WATCH_MS);
     }
 
     // --- Focus -----------------------------------------------------------------
@@ -616,6 +709,9 @@
     var canvas = doc.getElementById('screen');
     var statusEl = doc.getElementById('status');
     var errorEl = doc.getElementById('error');
+
+    // Before boot: Zeta binds the console when it starts.
+    routeEmulatorChatter(win.console);
 
     // Zeta requests pointer lock on every mousedown on the canvas. ZZT runs in
     // keyboard mode here (skip_kc answers K), so the mouse is unused, and a
@@ -752,6 +848,7 @@
   root.ZgcPlaytest = {
     createPlaytestPage: createPlaytestPage,
     hotkeyAction: hotkeyAction,
+    routeEmulatorChatter: routeEmulatorChatter,
     constants: {
       KEY_P: KEY_P,
       KEYUP_DELAY_MS: KEYUP_DELAY_MS,
@@ -763,6 +860,7 @@
       TITLE_MARKER: TITLE_MARKER,
       PAUSE_MARKER: PAUSE_MARKER,
       PROBE_INTERVAL_MS: PROBE_INTERVAL_MS,
+      PAUSE_WATCH_MS: PAUSE_WATCH_MS,
       TITLE_WAIT_MS: TITLE_WAIT_MS,
       PLAY_WAIT_MS: PLAY_WAIT_MS,
       TITLE_SETTLE_MS: TITLE_SETTLE_MS,

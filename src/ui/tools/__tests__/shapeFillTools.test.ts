@@ -166,12 +166,26 @@ describe('Fill (UI-SPEC §7.5)', () => {
     vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 1)
     const p = toolPreviewStore.getState().preview
     expect(p?.blocked).toBe(true)
-    expect(p?.label).toMatch(/Needs \d+ stats · 102 free/)
+    expect(p?.label).toMatch(/Needs [\d,]+ stats · 102 free/)
     tool('fill').onPointerDown(pev({ x: 30, y: 20 }), env.ctx)
     expect(env.get().history.past.length).toBe(0)
     expect(env.get().view.hud?.kind).toBe('refusal')
   })
 
+  it('reports the whole region as the need, not just the refused frontier (ZZT default board, Lion brush)', () => {
+    vi.useFakeTimers()
+    env = syntheticSetup()
+    env.get().editor.setElement(E.LION, 'palette')
+    // ZZT's BoardCreate: 58×23 interior, minus the player = 1,333 Empty cells in one region.
+    const empties = board(env).elements.filter((e, i) => e === E.EMPTY && i % 60 > 0 && i % 60 < 59 && i >= 60 && i < 24 * 60).length
+    expect(empties).toBe(1333)
+    tool('fill').onPointerDown(pev({ x: 10, y: 10 }), env.ctx)
+    expect(env.get().view.hud).toMatchObject({ text: `Needs 1,333 stats · ${MAX_STAT} free`, kind: 'refusal' })
+    expect(env.get().history.past.length).toBe(0)
+    tool('fill').onPointerMove(move({ x: 10, y: 10 }, { buttons: 0 }), env.ctx)
+    vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 1)
+    expect(toolPreviewStore.getState().preview?.label).toBe(`1333 tiles · Needs 1,333 stats · ${MAX_STAT} free`)
+  })
   it('refuses a Player brush and a start on the player', () => {
     env = syntheticSetup()
     const p = board(env).stats[0]

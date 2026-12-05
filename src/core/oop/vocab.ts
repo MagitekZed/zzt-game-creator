@@ -131,6 +131,9 @@ export const CONDITION_NEAR_MISSES: ReadonlyMap<string, string> = new Map([
   ['ALIGN', 'ALLIGNED'],
   ['ALLIGN', 'ALLIGNED'],
   ['ENERGISED', 'ENERGIZED'],
+  // The built-in label is :energize, but OopCheckCondition only knows ENERGIZED.
+  ['ENERGIZE', 'ENERGIZED'],
+  ['ENERGISE', 'ENERGIZED'],
   ['CONTACTS', 'CONTACT'],
   ['BLOCK', 'BLOCKED'],
 ])

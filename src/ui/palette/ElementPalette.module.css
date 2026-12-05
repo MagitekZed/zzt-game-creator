@@ -28,6 +28,24 @@
   color: var(--text-1);
 }
 
+/* Category tabs + the list/grid view toggle (data-palette-tabs: F-menu anchor in mouse modality). */
+.tabsRow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.tabsRow .categories {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.viewToggle {
+  flex: none;
+}
+
 /* Category tabs: six segments in a 240 px dock — tighter than the default segment padding. */
 .categories {
   flex: none;
@@ -78,6 +96,90 @@
   font: var(--t-overline);
   text-transform: uppercase;
   letter-spacing: var(--tracking-caps);
+}
+
+/* Grid view (§9.1): 36×44 tiles, 6 columns; each group is its own grid, headers span it. */
+.gridGroup {
+  display: grid;
+  grid-template-columns: repeat(6, 36px);
+  gap: 2px;
+  justify-content: start;
+}
+
+.gridGroup > .groupHeader {
+  grid-column: 1 / -1;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 36px;
+  height: 44px;
+  padding-top: 3px;
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  cursor: default;
+  user-select: none;
+}
+
+.tile:hover {
+  background: var(--bg-hover);
+}
+
+.tile .glyphBox {
+  margin-right: 0;
+}
+
+.tileKey {
+  height: 12px;
+  color: var(--text-3);
+  font: var(--t-caption);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* Corner dots: stat use (top right) and NS / Trick / Unsafe (top left); the names are in aria-label and the card. */
+.tileStat,
+.tileBadge {
+  position: absolute;
+  top: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.tileStat {
+  right: 3px;
+  background: var(--accent);
+}
+
+.tileBadge {
+  left: 3px;
+}
+
+.tileBadge_ns {
+  background: var(--info);
+}
+
+.tileBadge_trick {
+  background: var(--warn);
+}
+
+.tileBadge_unsafe {
+  background: var(--block);
+}
+
+.tileFav {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+}
+
+.tile:hover .fav {
+  opacity: 1;
 }
 
 /* Rows 32 h: 20×28 glyph box, 8 px gap, name, badges, keycap. */
@@ -308,4 +410,35 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-4);
+}
+
+/* Search: results span every category; the empty state suggests words (§19). */
+.searchCaption {
+  margin: 0 0 var(--sp-2);
+  padding: 0 var(--sp-3);
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.tryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+}
+
+.tryLabel {
+  color: var(--text-3);
+  font: var(--t-caption);
+}
+
+.tryItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.trySep {
+  color: var(--text-3);
 }

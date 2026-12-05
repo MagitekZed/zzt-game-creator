@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { E } from '../../core/elements'
-import { bindStats } from '../../core/ops'
+import { bindStats, removeStat } from '../../core/ops'
 import type { World } from '../../core/model'
 import { storeWith, withStat, withTile, worldWithBoards } from '../../state/testUtils'
 import { CodeSession, programCode, programDisplayName, sessionLabel, withProgramCode } from './session'
@@ -114,6 +114,95 @@ describe('session: editor changes become one undoable transaction (§11.11)', ()
     session.push({ boardIndex: 1, statIndex: 2 }, '@new\r')
     expect(store.getState().doc.txn).toBe(txn)
     expect(programCode(store.getState().doc.world, { boardIndex: 1, statIndex: 2 })).toBe('@new\r')
+  })
+
+  it('never seals a stroke in progress: the code is queued and becomes its own entry after the stroke (st-8)', () => {
+    const store = storeWith(world())
+    let dragging = true
+    const session = new CodeSession(store.getState, { subscribe: (l) => store.subscribe(l), gestureActive: () => dragging })
+    const doc = () => store.getState().doc
+    doc().begin('Erase 0 tiles', undefined, { boardIndex: 1 })
+    const stroke = doc().txn
+    doc().update((w) => withTile(w, 1, 1, 1, E.SOLID, 0x0e))
+    expect(session.push(guard, "@guard\r#end\r'typed\r")).toBe('ok')
+    // The stroke's transaction stays open and untouched by the code.
+    expect(doc().txn).toBe(stroke)
+    expect(session.pending).toBe(true)
+    expect(programCode(doc().world, guard)).toBe('@guard\r#end\r')
+    doc().update((w) => withTile(w, 1, 2, 1, E.SOLID, 0x0e))
+    doc().update((w) => withTile(w, 1, 3, 1, E.SOLID, 0x0e))
+    dragging = false
+    doc().relabel('Erase 3 tiles')
+    doc().commit()
+    expect(session.pending).toBe(false)
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Erase 3 tiles', 'Edit program: @guard'])
+    expect(programCode(doc().world, guard)).toBe("@guard\r#end\r'typed\r")
+    // Undoing the program edit leaves the stroke; undoing again removes the whole stroke.
+    store.getState().history.undo()
+    expect(programCode(doc().world, guard)).toBe('@guard\r#end\r')
+    expect(doc().world.boards[1].elements[2]).toBe(E.SOLID)
+    store.getState().history.undo()
+    expect(doc().world.boards[1].elements[0]).not.toBe(E.SOLID)
+  })
+
+  it('keeps queued code when the stroke is cancelled, and follows a stat index shift', () => {
+    let w = world()
+    w = withTile(w, 1, 20, 5, E.OBJECT, 0x0f)
+    w = withStat(w, 1, { x: 20, y: 5, code: '@last\r' })
+    const store = storeWith(w)
+    const last = { boardIndex: 1, statIndex: 4 }
+    let dragging = true
+    const session = new CodeSession(store.getState, { subscribe: (l) => store.subscribe(l), gestureActive: () => dragging })
+    const doc = () => store.getState().doc
+    doc().begin('Erase', undefined, { boardIndex: 1 })
+    session.push(last, '@last\rmoved\r')
+    // The stroke erases stat 1: @last becomes stat 3.
+    doc().update((x) => {
+      const boards = x.boards.slice()
+      boards[1] = removeStat(boards[1], 1).board
+      return { ...x, boards }
+    })
+    dragging = false
+    doc().commit()
+    expect(programCode(doc().world, { boardIndex: 1, statIndex: 3 })).toBe('@last\rmoved\r')
+    // A cancelled stroke: the code is still written.
+    dragging = true
+    doc().begin('Erase', undefined, { boardIndex: 1 })
+    doc().update((x) => withTile(x, 1, 1, 1, E.SOLID, 0x0e))
+    session.push({ boardIndex: 1, statIndex: 3 }, '@last\ragain\r')
+    dragging = false
+    doc().cancel()
+    expect(programCode(doc().world, { boardIndex: 1, statIndex: 3 })).toBe('@last\ragain\r')
+    expect(doc().world.boards[1].elements[0]).not.toBe(E.SOLID)
+  })
+
+  it('without a subscription, queued code is written by the next push or seal; typing undone drops it', () => {
+    const store = storeWith(world())
+    let dragging = true
+    const session = new CodeSession(store.getState, { gestureActive: () => dragging })
+    const doc = () => store.getState().doc
+    doc().begin('Draw', undefined, { boardIndex: 1 })
+    session.push(guard, '@guard\rX\r')
+    expect(session.push(guard, '@guard\r#end\r')).toBe('unchanged')
+    expect(session.pending).toBe(false)
+    session.push(guard, '@guard\rY\r')
+    dragging = false
+    doc().commit()
+    expect(programCode(doc().world, guard)).toBe('@guard\r#end\r')
+    session.seal()
+    expect(programCode(doc().world, guard)).toBe('@guard\rY\r')
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Edit program: @guard'])
+  })
+
+  it('outside a pointer gesture, a push still seals what is open (a float is committed)', () => {
+    const store = storeWith(world())
+    const session = new CodeSession(store.getState, { gestureActive: () => false })
+    store.getState().doc.begin('Move selection')
+    store.getState().doc.update((w) => withTile(w, 1, 1, 1, E.SOLID, 0x0e))
+    session.push(guard, '@guard\rZ\r')
+    expect(session.open).toBe(true)
+    session.seal()
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Move selection', 'Edit program: @guard'])
   })
 
   it('names programs', () => {

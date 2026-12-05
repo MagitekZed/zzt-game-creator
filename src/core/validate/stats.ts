@@ -43,6 +43,19 @@ export const STEP_USERS: ReadonlySet<number> = new Set([
   E.CENTIPEDE_HEAD,
   E.CENTIPEDE_SEGMENT,
 ])
+/**
+ * STEP_USERS that index the board with their step (Tiles[X + StepX][Y + StepY]
+ * or a walk along it), so a step outside -1..1 can reach past the one-tile
+ * edge ring (04 S-STEP-1 BLOCK). Not the Transporter: ElementTransporterMove
+ * (ELEMENTS.PAS L596–644) only compares its step with the entering mover's
+ * delta (`(deltaX = StepX) and (deltaY = StepY)`, and `StepX = -deltaX` for the
+ * transporter at the far end) and walks with the mover's delta; its step is
+ * otherwise read only by ElementTransporterDraw (L659–667), as a glyph index
+ * into its own string constant. A large transporter step therefore never
+ * matches and the transporter is inert, but nothing outside the board is
+ * read or written (04 lists it as a BLOCK; the source wins).
+ */
+const STEP_INDEXERS: ReadonlySet<number> = new Set([...STEP_USERS].filter((e) => e !== E.TRANSPORTER))
 /** Elements that do nothing with Step (0,0) (04 S-STEP-3). */
 const STEP_REQUIRED: ReadonlySet<number> = new Set([E.TRANSPORTER, E.PUSHER, E.DUPLICATOR, E.BLINK_WALL])
 
@@ -98,7 +111,7 @@ export function checkPlayer(bi: number, s: Stat, tileOf: (x: number, y: number) 
       'S-CYC-2',
       expertSeverity,
       `The player stat has a negative cycle (${s.cycle}).`,
-      'Turbo Pascal\'s mod with a negative divisor behaves like its absolute value, so the player ticks every |cycle| ticks; ZZT never writes negative cycles.',
+      'Turbo Pascal\'s mod with a negative divisor behaves like its absolute value, so the player ticks every |cycle| ticks; ZZT\'s editor never writes negative cycles (a duplicator with rate 10 or more does).',
       loc,
       'player-cycle',
     )
@@ -226,7 +239,7 @@ export function checkStatPosition(
       'S-CYC-2',
       expertSeverity,
       `Stat ${i} (${elementLabel(e)}) has a negative cycle (${s.cycle}).`,
-      'Turbo Pascal\'s mod with a negative divisor behaves like its absolute value, so the stat ticks every |cycle| ticks. ZZT never writes negative cycles. The fix sets the element\'s default.',
+      'Turbo Pascal\'s mod with a negative divisor behaves like its absolute value, so the stat ticks every |cycle| ticks. ZZT\'s editor never writes negative cycles (a duplicator with rate 10 or more does). The fix sets the element\'s default.',
       loc,
       'stat-cycle-default',
     )
@@ -291,7 +304,16 @@ function checkStep(s: Stat, i: number, e: number, add: Add): void {
   const big = Math.abs(s.stepX) > 1 || Math.abs(s.stepY) > 1
   // S-STEP-1: only the one-tile edge ring stops movement; larger steps jump over it (04 §5.9).
   if (big) {
-    if (STEP_USERS.has(e)) {
+    if (e === E.TRANSPORTER) {
+      add(
+        'S-STEP-1',
+        'warn',
+        `The transporter at ${at(s.x, s.y)} has step ${s.stepX},${s.stepY} and never transports.`,
+        'A transporter works only when the direction of whatever enters it equals its own step, and things enter one tile at a time, so a step larger than 1 never matches (ElementTransporterMove). Its picture is also looked up past its 8-character table, so it animates with wrong or blank characters. Nothing outside the board is touched. The fix keeps the direction with steps of 1, which makes the transporter work.',
+        loc,
+        'stat-step-clamp',
+      )
+    } else if (STEP_INDEXERS.has(e)) {
       add(
         'S-STEP-1',
         'block',
@@ -350,7 +372,7 @@ function checkParams(s: Stat, i: number, e: number, expertSeverity: Severity, ad
           `The duplicator at ${at(s.x, s.y)} has rate ${s.p2} (the editor allows 0..8).`,
           s.p2 === 9
             ? 'Each tick sets cycle = (9 - rate) x 3. Rate 9 gives cycle 0, so the duplicator stops forever after its first tick.'
-            : 'Each tick sets cycle = (9 - rate) x 3. A rate above 9 gives a negative cycle, which ZZT never uses.',
+            : "Each tick sets cycle = (9 - rate) x 3. A rate above 9 gives a negative cycle; Turbo Pascal's mod with a negative divisor behaves like its absolute value, so the duplicator keeps acting every |cycle| ticks.",
           loc,
           'duplicator-rate-max',
         )

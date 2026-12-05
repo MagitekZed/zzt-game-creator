@@ -35,6 +35,7 @@ import type { KeyStroke, PlaytestStartPayload } from '../../playtest/protocol'
 import type { RootState, SliceCreator } from '../store'
 import type { CoreDiagnostic, PlaytestOptions, PlaytestOverrides } from '../types'
 import { guardPlaytest } from '../validation/gate'
+import { flushPendingInput } from '../pendingInput'
 
 export type PlaytestStatus = 'idle' | 'building' | 'booting' | 'running' | 'error'
 export type PlaytestKind = 'world' | 'board' | 'cursor'
@@ -94,8 +95,19 @@ export interface PlaytestState {
   readonly pressPAt: number | null
   /** The game canvas lost keyboard focus (focus veil). */
   readonly focusLost: boolean
-  /** A key was pressed inside the game during this run (first-run coach chip). */
+  /**
+   * A direction key was pressed inside the game during this run: ZZT starts
+   * paused and only a direction unpauses it (GAME.PAS › GamePlayLoop, paused
+   * branch), so this is the best key-level sign that the game runs (first-run
+   * coach chip, cheat sheet "Type it").
+   */
   readonly gameKeyPressed: boolean
+  /**
+   * ZZT's paused state as the page reads it from the screen ("Pausing..." on
+   * the sidebar, zgc:paused; bb-4), or null when unknown (no report yet, or
+   * the screen can't be read): then `gameKeyPressed` is the best guess.
+   */
+  readonly gamePaused: boolean | null
   /** Non-fatal problem reported after the engine started (e.g. keys cannot be injected). */
   readonly warning: string | null
   /** stop() is collecting saved games and closing (the overlay fades out). */
@@ -134,6 +146,8 @@ export interface PlaytestActions {
    * screen (step 'title') P starts play: the step becomes 'playing'.
    */
   markGameKey(runId: number, key?: string): void
+  /** ZZT's paused state changed (session event 'paused'); unpausing also counts as the first game key. */
+  setGamePaused(runId: number, paused: boolean): void
 }
 
 export type PlaytestSlice = PlaytestState & PlaytestActions
@@ -301,6 +315,15 @@ export function playerCell(s: RootState, boardIndex: number): { x: number; y: nu
   return p ? { x: p.x, y: p.y } : null
 }
 
+/**
+ * Keys ZZT reads as a direction (INPUT.PAS › InputUpdate: the arrow keys and
+ * 8 / 4 / 6 / 2). In the paused branch of GamePlayLoop only a direction (or
+ * Esc) does anything; every other key is ignored.
+ */
+export function isDirectionKey(key: string | undefined): boolean {
+  return key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight' || key === '8' || key === '4' || key === '6' || key === '2'
+}
+
 /** "Play from cursor" is pointless on the player's own cell (§17.1). */
 export function cursorOnPlayer(s: RootState): boolean {
   const p = playerCell(s, s.editor.boardIndex)
@@ -321,6 +344,7 @@ const RUN_RESET = {
   pressPAt: null,
   focusLost: false,
   gameKeyPressed: false,
+  gamePaused: null,
   warning: null,
   stopping: false,
   cheat: null,
@@ -358,13 +382,27 @@ export const createPlaytestSlice: SliceCreator<PlaytestSlice> = (set, get) => {
 
     start(kind, opts = {}) {
       if (pt().status !== 'idle') return 'busy'
+      // Pending input (the code editor's last ≤300 ms of typing) belongs in the test copy (st-9).
+      flushPendingInput()
       const allowBlocked = opts.allowBlocked === true
       if (!allowBlocked) {
         // Soft gate (§17.1): WP9's PreflightSheet ("Fix first" / "Play anyway") for the world's Blockers.
         let clear = true
         try {
+          const g = get()
+          const gOrigin = originFor(g, kind)
+          const gOptions = opts.options ?? effectivePlaytestOptions(g)
+          const gExpert = g.prefs.experience === 'expert'
           clear = guardPlaytest(get, {
             kind: opts.from === 'playWith' ? 'with' : kind,
+            // The exact "Play anyway" answer (xp-15): does the forced build start? Evaluated only when something blocks.
+            canPlayAnyway: () => {
+              try {
+                return buildPlaytest(get().doc.world, coreBuildOptions(gOrigin, gOptions, gExpert, true)).blocked === undefined
+              } catch {
+                return false
+              }
+            },
             onPlay: () => {
               get().playtest.start(kind, { ...opts, allowBlocked: true })
             },
@@ -558,7 +596,16 @@ export const createPlaytestSlice: SliceCreator<PlaytestSlice> = (set, get) => {
         return
       }
       if (cur.step !== 'playing' || cur.gameKeyPressed) return
+      // Any other key leaves a paused game paused (bb-4): cheats typed now would be ignored.
+      if (!isDirectionKey(key)) return
       setPlaytest({ gameKeyPressed: true })
+    },
+
+    setGamePaused(runId, paused) {
+      if (!isCurrent(runId)) return
+      const cur = pt()
+      if (cur.gamePaused === paused && (paused || cur.gameKeyPressed)) return
+      setPlaytest(paused ? { gamePaused: true } : { gamePaused: false, gameKeyPressed: true })
     },
   }
 }

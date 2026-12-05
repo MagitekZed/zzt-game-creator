@@ -39,7 +39,26 @@ export function currentRegion(): Region | null {
   return el.closest('[data-region]')?.getAttribute('data-region') ?? null
 }
 
-/** Move focus into a region: the region element if focusable, else its first focusable descendant. */
+/** Marks a region's preferred F6 landing spot (e.g. a drawer's tab list) when it is not its first control. */
+export const REGION_ENTRY_ATTR = 'data-region-entry'
+
+/**
+ * Where F6 lands inside `root` (§4.1): the [data-region-entry] element (or
+ * its first stop) when marked, else the first control Tab would reach,
+ * skipping resize handles (role=separator: arrows there resize the panel)
+ * and roving items taken out of the tab order (tabindex=-1, e.g. the
+ * unselected tabs). Null when nothing inside is focusable.
+ */
+export function regionEntry(root: Element): HTMLElement | null {
+  const entry = root.querySelector<HTMLElement>(`[${REGION_ENTRY_ATTR}]`)
+  const scope = entry ?? root
+  if (entry?.matches(FOCUSABLE)) return entry
+  const all = Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE))
+  const stop = all.find((el) => el.getAttribute('tabindex') !== '-1' && el.getAttribute('role') !== 'separator')
+  return stop ?? all.find((el) => el.getAttribute('role') !== 'separator') ?? all[0] ?? entry ?? null
+}
+
+/** Move focus into a region: the region element if focusable, else its entry (see regionEntry). */
 export function focusRegion(r: Region): boolean {
   const d = doc()
   if (!d) return false
@@ -47,7 +66,7 @@ export function focusRegion(r: Region): boolean {
   if (!root) return false
   let target: HTMLElement = root
   if (!root.matches(FOCUSABLE) && !root.hasAttribute('tabindex')) {
-    target = root.querySelector<HTMLElement>(FOCUSABLE) ?? root
+    target = regionEntry(root) ?? root
     if (target === root) root.setAttribute('tabindex', '-1')
   }
   target.focus({ preventScroll: true })

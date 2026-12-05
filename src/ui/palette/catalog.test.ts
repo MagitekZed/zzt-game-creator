@@ -92,11 +92,27 @@ describe('element search', () => {
     expect(names('blink')[0]).toBe('Blink wall')
   })
 
-  it('filters inside a category and counts all matches', () => {
-    expect(ids(paletteGroups('items', { ...base, query: 'lion' }))).toEqual([])
-    expect(ids(paletteGroups('creatures', { ...base, query: 'lion' }))).toEqual([E.LION])
+  it('searches every category from any tab, grouped by category, and counts all matches', () => {
+    expect(ids(paletteGroups('items', { ...base, query: 'lion' }))).toEqual([E.LION])
+    expect(ids(paletteGroups('favourites', { ...base, query: 'lion' }))).toEqual([E.LION])
+    const teleport = paletteGroups('items', { ...base, query: 'teleport' })
+    expect(teleport.map((g) => g.label)).toEqual(['Items', 'Terrain'])
+    expect(ids(teleport)).toEqual([E.DOOR, E.PASSAGE, E.TRANSPORTER])
+    expect(ids(paletteGroups('items', { ...base, query: 'enemy' }))).toEqual(expect.arrayContaining([E.LION, E.TIGER, E.BEAR]))
     expect(countMatches('lion', false)).toBe(1)
     expect(countMatches('', false)).toBe(CATALOGUE.filter((e) => !e.expertOnly).length)
+  })
+
+  it('ranks best matches first; ties prefer the active tab; non-standard rows form one trailing group', () => {
+    expect(paletteGroups('terrain', { ...base, query: 'b' })[0].label).toBe('Terrain')
+    expect(paletteGroups('items', { ...base, query: 'b' })[0].label).toBe('Items')
+    const ray = paletteGroups('creatures', { ...base, query: 'ray' })
+    expect(ray[ray.length - 1]).toMatchObject({ label: NON_STANDARD_GROUP, nonStandard: true })
+    expect(ids(ray.filter((g) => g.nonStandard))).toEqual([E.BLINK_RAY_EW, E.BLINK_RAY_NS])
+    expect(ids(ray.filter((g) => !g.nonStandard))).toEqual([E.BLINK_WALL])
+    // Expert-only rows stay hidden in Basic.
+    expect(ids(paletteGroups('items', { ...base, query: 'monitor' }))).toEqual([])
+    expect(ids(paletteGroups('items', { ...base, expert: true, query: 'monitor' }))).toEqual([E.MONITOR])
   })
 })
 

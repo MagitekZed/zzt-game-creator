@@ -17,16 +17,17 @@ import type { World } from '../../../core/model'
 import { PALETTE_RGB } from '../../../core/elements'
 import { oppositeExit } from '../../../core/ops'
 import { getState, useStore } from '../../../state/store'
+import { selectBoardSummaries } from '../../../state/validation/guards'
 import { focusRegion } from '../../input/focus'
 import { Badge, Button, ConfirmDialog, ContextMenu, IconButton, Tooltip, cx } from '../../primitives'
 import type { MenuEntry, Point } from '../../primitives'
 import { DarkIcon, FitIcon, LEVEL_ICONS, MapIcon, MinusIcon, PlusIcon, RestartIcon } from '../../icons'
 import { BoardThumbnail } from '../BoardThumbnail'
-import { BoardLinksDialog, addBoardAndRename, boardMenuItems, openBoard } from '../BoardMenu'
+import { BoardLinksDialog, TitleScreenDialog, addBoardAndRename, boardMenuItems, openBoard } from '../BoardMenu'
 import { DIR_NAMES, addLinkedBoard, linkBoards, unlinkExit } from '../boardOps'
 import { boardLabel, formatBytes } from '../names'
 import { boardBudget } from '../../../core/validate'
-import { problemSummary, problemText } from '../problems'
+import { problemText } from '../problems'
 import type { ProblemSummary } from '../problems'
 import {
   LABEL_H,
@@ -115,8 +116,8 @@ export function WorldMap() {
   const worldId = useStore((s) => s.doc.worldId)
   const positions = useStore((s) => s.doc.meta.atlasPositions)
   const current = useStore((s) => s.editor.boardIndex)
-  const byBoard = useStore((s) => s.validation.byBoard)
-  const ignored = useStore((s) => s.doc.meta.ignoredDiagnostics)
+  // Every finding per board (validator, located world findings, code lint), ignored ones excluded (§13.4, §14.1).
+  const summaries = useStore(selectBoardSummaries)
   const [toggles, setToggles] = useState<Toggles>({ exits: true, passages: true, labels: true, problems: true })
   const [view, setView] = useState<ViewState>(() => savedViews.get(worldId) ?? { zoom: 1, panX: 24, panY: 24 })
   const [nodeDrag, setNodeDrag] = useState<{ board: number; x: number; y: number } | null>(null)
@@ -126,7 +127,10 @@ export function WorldMap() {
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null)
   const [menu, setMenu] = useState<{ index: number; at: Point } | null>(null)
   const [links, setLinks] = useState<number | null>(null)
+  const [titleDialog, setTitleDialog] = useState(false)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  /** Ends the pointer gesture in progress without committing anything (pointercancel, unmount, a new press). */
+  const abortGesture = useRef<(() => void) | null>(null)
   const viewRef = useRef(view)
   viewRef.current = view
 
@@ -143,6 +147,35 @@ export function WorldMap() {
   useEffect(() => {
     savedViews.set(worldId, view)
   }, [worldId, view])
+
+  // A gesture never outlives the map: leaving it mid-drag (Shift+M) removes the window listeners, committing nothing.
+  useEffect(() => () => abortGesture.current?.(), [])
+
+  /**
+   * Runs one pointer gesture on window listeners: `up` commits on pointerup;
+   * pointercancel, another press or unmount call `abort` instead.
+   */
+  const trackGesture = useCallback((move: (ev: PointerEvent) => void, up: (ev: PointerEvent) => void, abort: () => void = () => {}) => {
+    abortGesture.current?.()
+    const stop = (): void => {
+      if (abortGesture.current === cancel) abortGesture.current = null
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', cancel)
+    }
+    const onUp = (ev: PointerEvent): void => {
+      stop()
+      up(ev)
+    }
+    const cancel = (): void => {
+      stop()
+      abort()
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', cancel)
+    abortGesture.current = cancel
+  }, [])
 
   // Fit the first time this world's map is shown.
   useLayoutEffect(() => {
@@ -268,12 +301,7 @@ export function WorldMap() {
     setSelectedEdge(null)
     const start = { x: e.clientX, y: e.clientY, panX: viewRef.current.panX, panY: viewRef.current.panY }
     const move = (ev: PointerEvent) => setView((v) => ({ ...v, panX: start.panX + ev.clientX - start.x, panY: start.panY + ev.clientY - start.y }))
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    trackGesture(move, () => {})
   }
 
   const onNodePointerDown = useCallback(
@@ -295,17 +323,14 @@ export function WorldMap() {
         setNodeDrag({ board, ...last })
       }
       const up = () => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
         if (moved) {
           getState().doc.setMeta((m) => ({ ...m, atlasPositions: { ...m.atlasPositions, [board]: last } }))
           setNodeDrag(null)
         } else selectBoard(board)
       }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', up)
+      trackGesture(move, up, () => setNodeDrag(null))
     },
-    [selectBoard],
+    [selectBoard, trackGesture],
   )
 
   const onHandlePointerDown = useCallback(
@@ -318,8 +343,6 @@ export function WorldMap() {
       setLinkDrag({ from: board, dir, to: anchor(node, dir) })
       const move = (ev: PointerEvent) => setLinkDrag({ from: board, dir, to: toMap(ev.clientX, ev.clientY) })
       const up = (ev: PointerEvent) => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
         setLinkDrag(null)
         const p = toMap(ev.clientX, ev.clientY)
         if (Math.hypot(p.x - anchor(node, dir).x, p.y - anchor(node, dir).y) < 12) return
@@ -328,12 +351,11 @@ export function WorldMap() {
         if (target !== null) requestLink(board, dir, target, !ev.altKey)
         else exitToward(board, dir, p)
       }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', up)
+      trackGesture(move, up, () => setLinkDrag(null))
     },
     // exitToward/requestLink read refs and the store only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toMap, requestLink],
+    [toMap, requestLink, trackGesture],
   )
 
   const onNodeContextMenu = useCallback((e: ReactMouseEvent, board: number) => {
@@ -431,7 +453,9 @@ export function WorldMap() {
     setMenu({ index: current, at: r ? { x: r.left + 16, y: r.top + 16 } : { x: 0, y: 0 } })
   }
 
-  const menuItems: MenuEntry[] = menu ? boardMenuItems({ index: menu.index, onFindLinks: () => setLinks(menu.index) }) : []
+  const menuItems: MenuEntry[] = menu
+    ? boardMenuItems({ index: menu.index, onFindLinks: () => setLinks(menu.index), onUseAsTitle: () => setTitleDialog(true) })
+    : []
   const onePlayBoard = world.boards.length <= 2 && exits.length === 0 && passages.length === 0
   const selected = world.boards[current]
   const status = pendingE
@@ -507,7 +531,7 @@ export function WorldMap() {
               selected={n.board === current}
               dragging={nodeDrag?.board === n.board}
               showLabel={toggles.labels}
-              problems={toggles.problems ? problemSummary(byBoard[n.board], ignored) : null}
+              problems={toggles.problems ? (summaries[n.board] ?? null) : null}
               isStart={world.info.currentBoard === n.board}
               onPointerDown={onNodePointerDown}
               onHandlePointerDown={onHandlePointerDown}
@@ -533,6 +557,7 @@ export function WorldMap() {
       </div>
       <ContextMenu items={menuItems} position={menu?.at ?? null} onClose={() => setMenu(null)} aria-label={menu ? `Board ${menu.index} menu` : 'Board menu'} />
       {links !== null && <BoardLinksDialog index={links} onClose={() => setLinks(null)} />}
+      {titleDialog && <TitleScreenDialog onClose={() => setTitleDialog(false)} />}
       {confirm && (
         <ConfirmDialog
           open

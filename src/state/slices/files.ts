@@ -42,6 +42,7 @@ import {
   writeToHandle,
 } from '../persistence/fileAccess'
 import type { FsFileHandle } from '../persistence/fileAccess'
+import { flushPendingInput } from '../pendingInput'
 
 export type HandleState = 'none' | 'granted' | 'prompt'
 export type AutosaveState = 'idle' | 'pending' | 'writing' | 'error'
@@ -127,6 +128,13 @@ export interface FilesState {
   readonly saveMode: SaveMode
   /** doc.rev at the last file write; null = never written; -1 = written in an earlier session, changed since. */
   readonly savedRev: number | null
+  /**
+   * The World the file holds (written by the last save, or loaded unchanged
+   * from it); null when unknown. Whenever the document is this very object
+   * again (undo / redo back to it), the persistence runtime moves `savedRev`
+   * to the current doc.rev, so "saved" follows the undo position.
+   */
+  readonly savedWorld: World | null
   readonly savedAt: number | null
   readonly autosave: { readonly state: AutosaveState; readonly at: number | null }
   readonly recent: readonly RecentEntry[]
@@ -233,6 +241,9 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 }
 
+/** The sticky "rename DEMO (1).ZZT" hint after a download (one toast, updated in place). */
+export const RENAME_HINT_TOAST_ID = 'files-rename-hint'
+
 /** S-POS-2 (message timer stat) and S-CODE-4 (program positions) tidy-ups offered when opening a .SAV as a world. */
 export const SAV_TIDY_RULES: readonly string[] = ['S-POS-2', 'S-CODE-4']
 
@@ -269,6 +280,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     handleState: 'none',
     saveMode: 'clean',
     savedRev: null,
+    savedWorld: null,
     savedAt: null,
     autosave: { state: 'idle', at: null },
     recent: [],
@@ -430,6 +442,9 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     async save(opts = {}) {
       const s = get()
       if (s.view.screen !== 'editor') return { status: 'cancelled' }
+      if (helpers.refuseReadOnly()) return { status: 'blocked', message: 'readonly' }
+      // The code editor's last ≤300 ms of typing belongs in the file (st-9).
+      flushPendingInput()
       s.editor.settleFloat()
       const name = worldDisplayName(get().doc.world)
       if (!checkWorldName(name).ok) {
@@ -450,10 +465,13 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     async saveAs(opts) {
       const s = get()
       if (s.view.screen !== 'editor') return { status: 'cancelled' }
+      if (helpers.refuseReadOnly()) return { status: 'blocked', message: 'readonly' }
       if (!opts || (opts.name === undefined && opts.destination === undefined && opts.mode === undefined)) {
         s.view.openDialog({ kind: 'saveAs', props: { purpose: 'saveAs' } })
         return { status: 'dialog' }
       }
+      // The code editor's last ≤300 ms of typing belongs in the file (st-9).
+      flushPendingInput()
       s.editor.settleFloat()
       const name = upcase(opts.name ?? worldDisplayName(get().doc.world))
       const check = checkWorldName(name)
@@ -465,10 +483,13 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     async exportClean(opts) {
       const s = get()
       if (s.view.screen !== 'editor') return { status: 'cancelled' }
+      if (helpers.refuseReadOnly()) return { status: 'blocked', message: 'readonly' }
       if (!opts) {
         s.view.openDialog({ kind: 'saveAs', props: { purpose: 'exportClean' } })
         return { status: 'dialog' }
       }
+      // The code editor's last ≤300 ms of typing belongs in the file (st-9).
+      flushPendingInput()
       s.editor.settleFloat()
       const name = upcase(opts.name ?? worldDisplayName(get().doc.world))
       const check = checkWorldName(name)
@@ -636,7 +657,12 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       setFiles({ recovery: null })
       const rt = getPersistence()
       const repo = rt ? await rt.repo() : null
-      if (!repo) return
+      if (!rt || !repo) return
+      // A tab that is still alive (e.g. a throttled background tab) owns this world: never overwrite it from here.
+      if (await rt.lock.probe(r.key, rt.probeMs)) {
+        get().view.toast({ kind: 'info', message: `${r.name || 'The world'} is open in another tab, so nothing was discarded. Its changes are still there.` })
+        return
+      }
       const last = await repo.lastSavedSnapshot(r.key)
       if (!last) return
       const [doc, lastWorld, summary] = await Promise.all([repo.loadDoc(r.key), repo.getSnapshotWorld(last.id), repo.getSummary(r.key)])
@@ -666,15 +692,17 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       }
       await rt.lock.take()
       const repo = await rt.repo()
-      const doc = repo ? await repo.loadDoc(key) : null
+      // The other tab flushed before yielding: its stored record (world + summary) is the latest state.
+      const [doc, summary] = repo ? await Promise.all([repo.loadDoc(key), repo.getSummary(key)]) : [null, null]
       if (get().files.currentKey !== key) return
       if (doc) {
         const f = get().files
         helpers.adopt(doc.world, doc.meta, doc.meta.origin, {
           key,
-          saveMode: f.saveMode,
-          saved: f.savedRev !== null && f.savedRev === get().doc.rev,
-          savedAt: f.savedAt,
+          saveMode: summary?.saveMode ?? f.saveMode,
+          // Saved or not comes from the stored summary, not from this tab's stale revision pair.
+          saved: summary ? !summary.unsaved : false,
+          savedAt: summary ? summary.savedAt : f.savedAt,
           handle: f.handle,
           fileName: doc.meta.origin.fileName,
           store: false,
@@ -847,6 +875,7 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
       handleState: init.handle ? 'granted' : 'none',
       saveMode: init.saveMode,
       savedRev: init.saved ? rev : init.savedAt !== null ? -1 : null,
+      savedWorld: init.saved ? get().doc.world : null,
       savedAt: init.savedAt,
       lock: 'owner',
       snapshots: [],
@@ -912,6 +941,19 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
     if (r.ok) s.doc.apply('Rename world', () => r.world)
   }
 
+  /** A read-only tab (the world is open for editing in another tab) never writes files or the shared version history. */
+  const refuseReadOnly = (): boolean => {
+    const s = get()
+    if (s.files.lock !== 'readonly') return false
+    const name = worldDisplayName(s.doc.world) || 'This world'
+    s.view.toast({
+      kind: 'warning',
+      message: `${name} is open in another tab, so this tab can't save it. Choose Edit here instead to save from this tab.`,
+      actions: [{ label: 'Edit here instead', run: () => void get().files.takeLock() }],
+    })
+    return true
+  }
+
   const openGate = (req: WriteRequest, blocking: readonly Diagnostic[]): void => {
     const s = get()
     s.view.openDialog({
@@ -931,13 +973,29 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
     })
   }
 
-  const markSaved = (req: WriteRequest, fileName: string, bytes: Uint8Array, rewritten: number | null, via: 'file' | 'download', handle: FsFileHandle | null): void => {
+  /**
+   * Records a finished file write. `saved.world` is the World the bytes were
+   * made from (after this flow's own rename); `saved.current` says whether the
+   * document still is that World. Edits made while the write was in flight
+   * keep the world marked as changed.
+   */
+  const markSaved = (
+    req: WriteRequest,
+    fileName: string,
+    bytes: Uint8Array,
+    rewritten: number | null,
+    via: 'file' | 'download',
+    handle: FsFileHandle | null,
+    saved: { readonly world: World; readonly current: boolean },
+  ): void => {
     const now = Date.now()
     const rt = getPersistence()
     const key = get().files.currentKey
     if (req.action !== 'exportClean') {
       setFiles((f) => ({
-        savedRev: get().doc.rev,
+        // -1: written to a file, but the document has changed since.
+        savedRev: saved.current ? get().doc.rev : -1,
+        savedWorld: saved.world,
         savedAt: now,
         saveMode: req.mode,
         ...(handle ? { handle, handleState: 'granted' as const } : {}),
@@ -948,20 +1006,25 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
         if (handle) void rt.repo().then((repo) => repo?.setHandle(key, handle as unknown as FileSystemFileHandle).catch(() => undefined))
         void rt.autosave.flush()
         void rt.autosave.refreshSummary()
-        void rt.autosave.snapshot(`Saved ${fileName}`, undefined, { savedToFile: true })
+        void rt.autosave.snapshot(`Saved ${fileName}`, saved.world, { savedToFile: true })
       }
     }
     const detail =
       req.mode === 'preserve' ? `preserve mode, ${rewritten === null ? '' : `${plural(rewritten, 'board')} rewritten`}`.replace(/, $/, '') : 'clean mode'
     const verb = req.action === 'exportClean' ? (via === 'download' ? 'Downloaded a clean copy:' : 'Exported a clean copy:') : via === 'download' ? 'Downloaded' : 'Saved'
     get().view.toast({ kind: 'success', message: `${verb} ${fileName} · ${formatSize(bytes.length)} (${detail})` })
-    if (via === 'download' && !get().files.downloadedOnce) {
-      setFiles({ downloadedOnce: true })
-      get().view.toast({
-        kind: 'info',
-        durationMs: null,
-        message: `If your browser saves it as '${stemOf(fileName)} (1).ZZT', rename it to ${fileName}. ZZT loads worlds by name.`,
-      })
+    if (via === 'download') {
+      // §15.4: the rename hint appears with the first download; while it is still showing, it follows the latest file name.
+      const showing = get().view.toasts.some((t) => t.id === RENAME_HINT_TOAST_ID)
+      if (!get().files.downloadedOnce || showing) {
+        setFiles({ downloadedOnce: true })
+        get().view.toast({
+          id: RENAME_HINT_TOAST_ID,
+          kind: 'info',
+          durationMs: null,
+          message: `If your browser saves it as '${stemOf(fileName)} (1).ZZT', rename it to ${fileName}. ZZT loads worlds by name.`,
+        })
+      }
     }
   }
 
@@ -970,7 +1033,9 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
     try {
       // Save as / export write the requested name into the bytes; the document is renamed only once the write succeeded.
       const renameCopy = req.action !== 'save'
-      const prepared = prepareSave(get().doc.world, { mode: req.mode, stem: req.name, force: req.force, renameCopy })
+      // The World the bytes are made from: what the file will hold (st-10: never the document as it is when the write finishes).
+      let base = get().doc.world
+      const prepared = prepareSave(base, { mode: req.mode, stem: req.name, force: req.force, renameCopy })
       if (!prepared.ok) {
         if (prepared.reason === 'blocked') {
           openGate(req, prepared.blocking)
@@ -981,8 +1046,16 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
       }
       let finalName = req.name
       const done = (fileName: string, bytes: Uint8Array, via: 'file' | 'download', handle: FsFileHandle | null): SaveOutcome => {
+        // Unchanged since the bytes were made: after this flow's own rename the document is exactly what the file holds.
+        const current = get().doc.world === base
         if (req.action === 'saveAs' && worldDisplayName(get().doc.world) !== finalName) renameWorld(finalName)
-        markSaved(req, fileName, bytes, prepared.rewritten, via, req.action === 'exportClean' ? null : handle)
+        // What the file holds: the document after the rename, or (changed meanwhile) the prepared World under the file's name.
+        let written = current ? get().doc.world : base
+        if (!current && req.action === 'saveAs' && worldDisplayName(base) !== finalName) {
+          const r = setWorldName(base, finalName)
+          if (r.ok) written = r.world
+        }
+        markSaved(req, fileName, bytes, prepared.rewritten, via, req.action === 'exportClean' ? null : handle, { world: written, current })
         if (prepared.tidied.length > 0) {
           get().view.toast({
             kind: 'info',
@@ -996,7 +1069,16 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
         get().view.toast({
           kind: 'error',
           message,
-          actions: [{ label: 'Download instead', run: () => void done(fileName, bytes, 'download', null) }],
+          actions: [
+            {
+              label: 'Download instead',
+              run: () => {
+                // st-1: really download the prepared bytes, then record the save (for the state the bytes came from).
+                downloadBytes(bytes, fileName)
+                done(fileName, bytes, 'download', null)
+              },
+            },
+          ],
         })
       }
 
@@ -1020,12 +1102,14 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
         if (!isValidStem(stem)) return { status: 'invalidName', fileName: handle.name }
         if (stem !== req.name) {
           // Renamed in the OS dialog: a valid 8.3 stem becomes the name (ZZT loads worlds by file name).
-          const again = prepareSave(get().doc.world, { mode: req.mode, stem, force: req.force, renameCopy: true })
+          const againBase = get().doc.world
+          const again = prepareSave(againBase, { mode: req.mode, stem, force: req.force, renameCopy: true })
           if (!again.ok) {
             if (again.reason === 'blocked') openGate({ ...req, name: stem }, again.blocking)
             else get().view.toast({ kind: 'error', message: again.message })
             return { status: again.reason === 'blocked' ? 'blocked' : 'failed' }
           }
+          base = againBase
           bytes = again.bytes
           finalName = stem
           if (req.action === 'saveAs') get().view.toast({ kind: 'info', message: `World name changed to ${stem} to match the file.` })
@@ -1051,5 +1135,5 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
 
   const writeWorld = (req: WriteRequest): Promise<SaveOutcome> => write(req)
 
-  return { adopt, finishOpen, offerBrd, renameWorld, writeWorld, storeNew }
+  return { adopt, finishOpen, offerBrd, renameWorld, writeWorld, storeNew, refuseReadOnly }
 }

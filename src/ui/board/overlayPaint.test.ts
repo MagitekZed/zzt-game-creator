@@ -4,8 +4,9 @@ import { placeElement } from '../../core/ops'
 import { rectSelection } from '../../state/slices/editor'
 import { DEFAULT_OVERLAYS } from '../../state/slices/view'
 import { worldWithBoards, withTile } from '../../state/testUtils'
+import { CHROME_COLORS, OVERLAY_TOKENS } from '../styles/tokens'
 import type { OverlayInput, Paint2D } from './overlayPaint'
-import { NO_EFFECTS, drawPill, liveEffects, locateDuration, paintOverlay, pillSize } from './overlayPaint'
+import { NO_EFFECTS, drawPill, liveEffects, locateDuration, paintOverlay, pillSize, previewLabelAnchor } from './overlayPaint'
 
 /** A 2D context that records calls (jsdom/node have no canvas). */
 function recorder(): Paint2D & { calls: string[] } {
@@ -150,5 +151,110 @@ describe('paintOverlay', () => {
     expect(pillSize(ctx, '@guard', 1)).toEqual({ w: 44, h: 14 })
     drawPill(ctx, '→ 4', 0, 0, 1, true)
     expect(ctx.calls).toContain('setLineDash(object)')
+  })
+})
+
+/** A recorder that notes the fill/stroke style of every fillRect/strokeRect/stroke call. */
+function styledRecorder(): Paint2D & { calls: string[] } {
+  const ctx = recorder()
+  const wrap = (name: 'fillRect' | 'strokeRect' | 'stroke' | 'fill', styleKey: 'fillStyle' | 'strokeStyle'): void => {
+    const orig = ctx[name] as (...a: unknown[]) => void
+    ;(ctx as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+      ctx.calls.push(`${name}[${String(ctx[styleKey])}]`)
+      orig(...args)
+    }
+  }
+  wrap('fillRect', 'fillStyle')
+  wrap('strokeRect', 'strokeStyle')
+  wrap('stroke', 'strokeStyle')
+  wrap('fill', 'fillStyle')
+  return ctx
+}
+
+describe('tool previews: blocked and labelAt (§7.0.6, WP3 contract)', () => {
+  const ghost = [{ x: 3, y: 3 }, { x: 4, y: 3 }]
+
+  it('draws a refused-as-a-whole preview in --block, a normal one in the accent', () => {
+    const normal = styledRecorder()
+    paintOverlay(normal, input({ preview: { ghost, label: '2 tiles' } }), NO_EFFECTS, 0, () => null, SIZE)
+    expect(normal.calls).toContain(`fillRect[${OVERLAY_TOKENS.fillPreview}]`)
+    expect(normal.calls).toContain(`stroke[${OVERLAY_TOKENS.fillPreviewEdge}]`)
+    expect(normal.calls.some((c) => c.includes(CHROME_COLORS.block))).toBe(false)
+
+    const blocked = styledRecorder()
+    paintOverlay(blocked, input({ preview: { ghost, label: 'Needs 2 stats · 1 free', blocked: true } }), NO_EFFECTS, 0, () => null, SIZE)
+    expect(blocked.calls).toContain(`fillRect[${CHROME_COLORS.block}]`)
+    expect(blocked.calls).toContain(`stroke[${CHROME_COLORS.block}]`)
+    expect(blocked.calls).not.toContain(`fillRect[${OVERLAY_TOKENS.fillPreview}]`)
+  })
+
+  it('tints glyph ghosts and turns the shape outline --block when blocked', () => {
+    const ctx = styledRecorder()
+    paintOverlay(
+      ctx,
+      input({ preview: { ghost: [{ x: 3, y: 3, char: 234, attr: 0x0c }], outline: { x: 3, y: 3, w: 4, h: 2 }, blocked: true } }),
+      NO_EFFECTS,
+      0,
+      () => ({}) as CanvasImageSource,
+      SIZE,
+    )
+    expect(ctx.calls.filter((c) => c === `fillRect[${CHROME_COLORS.block}]`).length).toBeGreaterThanOrEqual(1)
+    expect(ctx.calls.filter((c) => c === `stroke[${CHROME_COLORS.block}]`).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('anchors the label at labelAt, else the hover cell, else the cursor', () => {
+    const p = { label: '5×4' }
+    expect(previewLabelAnchor({ ...p, labelAt: { x: 7, y: 9 } }, { x: 40, y: 20 }, { x: 1, y: 1 })).toEqual({ x: 7, y: 9 })
+    expect(previewLabelAnchor(p, { x: 40, y: 20 }, { x: 1, y: 1 })).toEqual({ x: 40, y: 20 })
+    expect(previewLabelAnchor(p, null, { x: 1, y: 1 })).toEqual({ x: 1, y: 1 })
+  })
+
+  it('draws the label pill beside labelAt (keyboard shape) even while the mouse hovers elsewhere', () => {
+    const ctx = recorder()
+    // labelAt (10,10) at step 2: pill x = 32 + 9·16 + 16 + 12 = 204; hover (50,20) would give 844.
+    paintOverlay(ctx, input({ modality: 'mouse', hover: { x: 50, y: 20 }, preview: { outline: { x: 5, y: 5, w: 6, h: 6 }, label: '6×6', labelAt: { x: 10, y: 10 } } }), NO_EFFECTS, 0, () => null, SIZE)
+    const text = ctx.calls.filter((c) => c.startsWith('fillText(string'))
+    expect(text.length).toBe(1)
+    // fillText(text, x + w/2, …): w = 3·6 + 8 = 26 → centre 204 + 13 = 217.
+    expect(text[0]).toMatch(/^fillText\(string,217,/)
+  })
+
+  it('renders a blocked label as a refusal pill (solid --block border)', () => {
+    const ctx = styledRecorder()
+    drawPill(ctx, 'Needs 9 stats · 1 free', 0, 0, 1, 'block')
+    expect(ctx.calls).toContain(`stroke[${CHROME_COLORS.block}]`)
+    const warn = styledRecorder()
+    drawPill(warn, '→ 4', 0, 0, 1, true)
+    expect(warn.calls).toContain(`stroke[${CHROME_COLORS.warn}]`)
+  })
+})
+
+describe('blink wall ray preview (§10.2)', () => {
+  function blinkWorld(stepX: number, stepY: number) {
+    let w = worldWithBoards(2)
+    const boards = w.boards.slice()
+    let b = placeElement(boards[1], 10, 5, E.BLINK_WALL, 0x0e, { exactColor: true, template: { stepX, stepY, p1: 4, p2: 4, p3: 0 } }).board
+    b = placeElement(b, 15, 5, E.GEM, 0x0b, { exactColor: true }).board
+    b = placeElement(b, 18, 5, E.SOLID, 0x0f, { exactColor: true }).board
+    boards[1] = b
+    w = { ...w, boards }
+    return w
+  }
+
+  it('draws dashed --accent cells from the inspected wall to the first blocking tile', () => {
+    const w = blinkWorld(1, 0)
+    const ctx = styledRecorder()
+    paintOverlay(ctx, input({ world: w, board: w.boards[1], inspected: { x: 10, y: 5 } }), NO_EFFECTS, 0, () => null, SIZE)
+    // Cells 11..17 (the gem at 15 is destroyed by the ray; the solid wall at 18 stops it).
+    expect(ctx.calls.filter((c) => c === `strokeRect[${CHROME_COLORS.accent}]`).length).toBe(7)
+  })
+
+  it('draws nothing when the inspected cell is not a blink wall or nothing is inspected', () => {
+    const w = blinkWorld(1, 0)
+    for (const inspected of [null, { x: 15, y: 5 }]) {
+      const ctx = styledRecorder()
+      paintOverlay(ctx, input({ world: w, board: w.boards[1], inspected }), NO_EFFECTS, 0, () => null, SIZE)
+      expect(ctx.calls.filter((c) => c === `strokeRect[${CHROME_COLORS.accent}]`).length).toBe(0)
+    }
   })
 })

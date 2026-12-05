@@ -18,6 +18,7 @@ import { pointerStore } from '../../state/slices/pointer'
 import { toolPreviewStore } from '../tools/types'
 import { textModeStore } from '../tools'
 import type { CellPos } from '../../state/types'
+import { boardDiagnostics } from '../../state/validation'
 import { prefersReducedMotion } from '../styles/tokens'
 import { context2d, glyphSprite } from './canvasSupport'
 import { BOARD_PX_H, BOARD_PX_W } from './geometry'
@@ -47,6 +48,55 @@ function cellKey(c: CellPos): string {
   return `${c.x},${c.y}`
 }
 
+/** The inspected cell when it is on the shown board (Blink wall ray preview, §10.2). */
+export function inspectedHere(s: RootState): CellPos | null {
+  const r = s.editor.inspected
+  return r && r.boardIndex === s.editor.boardIndex ? { x: r.x, y: r.y } : null
+}
+
+export interface OverlayViewProps {
+  readonly scale: number
+  readonly dpr: number
+  readonly margin: number
+  readonly cells: Uint16Array | null
+  readonly float: FloatOutline | null
+  readonly reducedMotion: boolean
+}
+
+/** Everything the painter needs from the stores (null when the board does not exist). */
+export function overlayInputFor(s: RootState, v: OverlayViewProps): OverlayInput | null {
+  const board: Board | undefined = s.doc.world.boards[s.editor.boardIndex]
+  if (!board) return null
+  return {
+    world: s.doc.world,
+    boardIndex: s.editor.boardIndex,
+    board,
+    cells: v.cells,
+    overlays: s.view.overlays,
+    expert: s.prefs.experience === 'expert',
+    step: v.scale,
+    dpr: v.dpr,
+    margin: v.margin,
+    cursor: s.editor.cursor,
+    mode: s.editor.mode,
+    modality: s.editor.modality,
+    zztCursor: s.prefs.zztCursor,
+    textCaret: s.editor.textCaret,
+    shapeAnchor: s.editor.shapeAnchor,
+    hover: pointerStore.getState().hover,
+    selection: s.editor.selection,
+    float: v.float,
+    preview: toolPreviewStore.getState().preview,
+    // Validator findings, world findings located here and code lint (WP9 boardDiagnostics, §5.3 `O M`).
+    diagnostics: boardDiagnostics(s, s.editor.boardIndex),
+    ignored: s.doc.meta.ignoredDiagnostics,
+    readOnly: board.parseError !== undefined,
+    reducedMotion: v.reducedMotion,
+    showHandles: s.editor.tool === 'select',
+    inspected: inspectedHere(s),
+  }
+}
+
 function OverlayCanvasImpl({ scale, dpr, margin, cellsRef, float = null }: OverlayCanvasProps) {
   const ref = useRef<HTMLCanvasElement | null>(null)
   const m = margin ?? overlayMargin(dpr)
@@ -66,37 +116,11 @@ function OverlayCanvasImpl({ scale, dpr, margin, cellsRef, float = null }: Overl
     if (!canvas || !ctx) return
     const p = props.current
     const s: RootState = appStore.getState()
-    const board: Board | undefined = s.doc.world.boards[s.editor.boardIndex]
-    if (!board) return
     const now = performance.now()
     const reduced = prefersReducedMotion()
+    const input = overlayInputFor(s, { scale: p.scale, dpr: p.dpr, margin: p.m, cells: p.cellsRef?.current ?? null, float: p.float, reducedMotion: reduced })
+    if (!input) return
     effects.current = liveEffects(effects.current, now, reduced)
-    const input: OverlayInput = {
-      world: s.doc.world,
-      boardIndex: s.editor.boardIndex,
-      board,
-      cells: p.cellsRef?.current ?? null,
-      overlays: s.view.overlays,
-      expert: s.prefs.experience === 'expert',
-      step: p.scale,
-      dpr: p.dpr,
-      margin: p.m,
-      cursor: s.editor.cursor,
-      mode: s.editor.mode,
-      modality: s.editor.modality,
-      zztCursor: s.prefs.zztCursor,
-      textCaret: s.editor.textCaret,
-      shapeAnchor: s.editor.shapeAnchor,
-      hover: pointerStore.getState().hover,
-      selection: s.editor.selection,
-      float: p.float,
-      preview: toolPreviewStore.getState().preview,
-      diagnostics: s.validation.byBoard[s.editor.boardIndex] ?? [],
-      ignored: s.doc.meta.ignoredDiagnostics,
-      readOnly: board.parseError !== undefined,
-      reducedMotion: reduced,
-      showHandles: s.editor.tool === 'select',
-    }
     const next = paintOverlay(ctx, input, effects.current, now, (ch, attr) => glyphSprite(ch, attr), { width: canvas.width, height: canvas.height })
     if (next !== null) scheduleRef.current(next)
   }
@@ -172,7 +196,7 @@ function OverlayCanvasImpl({ scale, dpr, margin, cellsRef, float = null }: Overl
         s.view.overlays !== p.view.overlays ||
         s.view.flash !== p.view.flash ||
         s.view.hud !== p.view.hud ||
-        s.validation.byBoard !== p.validation.byBoard ||
+        s.validation !== p.validation ||
         s.prefs.zztCursor !== p.prefs.zztCursor ||
         s.prefs.experience !== p.prefs.experience ||
         s.doc.meta.ignoredDiagnostics !== p.doc.meta.ignoredDiagnostics

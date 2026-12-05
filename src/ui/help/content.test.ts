@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { COLOR_WHITE_ON_CHOICE, E, ELEMENTS, getElement } from '../../core/elements'
-import { COMMAND_ENTRIES } from '../../core/oop'
+import { COMMAND_ENTRIES, OOP_RULE_LIST } from '../../core/oop'
 import { behaviourFlags, colourRule, elementNote, findElement, kindWord, menuKeys, sampleGlyph } from './content/elements'
 import { GLOSSARY, glossaryEntry } from './content/glossary'
 import { LIMITS, QUIRKS } from './content/limits'
 import { NOTICES_MD } from './content/notices'
-import { RULES, findRule, isRuleId } from './content/rules'
+import { LF_GLYPH, NUL_GLYPH } from '../code/codeText'
+import { problemsFor } from '../code/problems'
+import { RULES, findRule, isRuleId, ruleCovers } from './content/rules'
 import { hlpDoc, hlpHeadingSection, hlpLabelSection } from './hlp'
 import { parseInline, parseMarkdown } from './markdown'
 import { searchHelp, staticSearchIndex } from './search'
@@ -20,6 +22,12 @@ describe('element facts', () => {
       if (note.hlp?.heading) expect(hlpHeadingSection(hlpDoc(note.hlp.file), note.hlp.heading).length, def.displayName).toBeGreaterThan(0)
       for (const r of note.rules ?? []) expect(findRule(r), `${def.displayName} → ${r}`).toBeDefined()
     }
+  })
+
+  it('a board edge inside the playfield is an exit for the player, not just a wall (ELEMENTS.PAS ElementBoardEdgeTouch)', () => {
+    const quirks = (elementNote(E.BOARD_EDGE).quirks ?? []).join(' ')
+    expect(quirks).toMatch(/exit in that direction/)
+    expect(quirks).not.toMatch(/invisible, impassable/)
   })
 
   it('derives engine values from src/core/elements', () => {
@@ -86,6 +94,55 @@ describe('glossary, limits, rules', () => {
     expect(isRuleId('keys')).toBe(false)
     expect(findRule('S-CENT-2')?.id).toBe('S-CENT-1/2/3')
     expect(findRule('O-NAME-3')?.id).toBe('O-NAME-1..4')
+    // A combined entry beats the family's first entry (xp-11).
+    expect(findRule('S-STEP-2')?.id).toBe('S-STEP-2/3')
+    expect(findRule('S-STEP-3')?.id).toBe('S-STEP-2/3')
+    expect(findRule('o-name-1')?.id).toBe('O-NAME-1..4')
+    expect(findRule('S-PARAM-DUP')?.id).toBe('S-PARAM')
+  })
+
+  it('explains every rule the validator emits and the tools cite, by its own or a combined entry (xp-11)', () => {
+    // Every ID in src/core/validate (and the tools' HUD "why" S-PLR-1).
+    const emitted = [
+      'B-INFO-1', 'B-INFO-3', 'B-INFO-6', 'B-INFO-7', 'B-INFO-8', 'B-INFO-9', 'B-RLE-2', 'B-SIZE-1', 'B-SIZE-2',
+      'E-ID-1', 'E-ID-2', 'E-KEY-1', 'O-CODE-1', 'O-CODE-2', 'O-CODE-3', 'O-CODE-4', 'O-FLAG-2', 'O-FLAG-3', 'O-NAME-1',
+      'P-EXIT-1', 'P-EXIT-2', 'P-PASS-1', 'P-PASS-2', 'P-PASS-3', 'P-PASS-4', 'P-PASS-5', 'P-PASS-6', 'R-DARK-2', 'R-TITLE-3',
+      'S-CENT-1', 'S-CENT-2', 'S-CENT-3', 'S-CENT-4', 'S-CNT-1', 'S-CNT-2', 'S-CNT-3', 'S-CNT-4', 'S-CODE-2', 'S-CODE-3',
+      'S-CODE-4', 'S-CODE-5', 'S-CYC-1', 'S-CYC-2', 'S-CYC-3', 'S-CYC-6', 'S-ORPHAN-1', 'S-ORPHAN-2', 'S-PLR-1', 'S-PLR-2',
+      'S-PLR-3', 'S-PLR-4', 'S-PLR-5', 'S-PLR-DUP', 'S-POS-1', 'S-POS-2', 'S-STACK-1', 'S-STEP-1', 'S-STEP-2', 'S-STEP-3',
+      'S-UNDER-1', 'S-UNDER-2', 'S-UNDER-3', 'W-BC-1', 'W-BC-3', 'W-HDR-1', 'W-HDR-2', 'W-HDR-3', 'W-HDR-5', 'W-HDR-6',
+      'W-HDR-7', 'W-HDR-8', 'W-HDR-9', 'W-MEM-1', 'W-NAME-1', 'W-NAME-2', 'W-NAME-3',
+    ]
+    const ids = new Set(RULES.map((r) => r.id))
+    for (const id of emitted) {
+      const r = findRule(id)
+      expect(r, id).toBeDefined()
+      expect(ids.has(id) || ruleCovers(r?.id ?? '', id), `${id} → ${r?.id}`).toBe(true)
+    }
+  })
+})
+
+describe('Code panel lint IDs (rg-4)', () => {
+  it('"Why?" on every Code panel lint ID opens an Engine rules entry (byte-level L-codes map to the validator rules)', () => {
+    // LF, NUL and a character outside CP437: the Code panel's own byte-level findings.
+    const text = `@thing${LF_GLYPH}#end${NUL_GLYPH}
+😀`
+    const ids = new Set(problemsFor(text, {}).map((p) => p.rule))
+    expect([...ids].sort()).toEqual(expect.arrayContaining(['CP437', 'L01', 'L02']))
+    for (const r of OOP_RULE_LIST) ids.add(r.id)
+    ids.add('L03')
+    ids.add('L112')
+    for (const id of ids) {
+      const route = parseTopic(`rule:${id}`)
+      expect(route.kind, id).toBe('page')
+      const anchor = route.kind === 'page' ? route.anchor : undefined
+      expect(anchor !== undefined && RULES.some((r) => r.id === anchor), `${id} → ${anchor}`).toBe(true)
+    }
+    expect(findRule('L01')?.id).toBe('O-CODE-1')
+    expect(findRule('L02')?.id).toBe('O-CODE-4')
+    expect(findRule('L03')?.id).toBe('O-CODE-2')
+    expect(findRule('L112')?.id).toBe('B-SIZE-1')
+    expect(findRule('cp437')?.title).toBe('Character not in CP437')
   })
 })
 
@@ -104,6 +161,12 @@ describe('topics', () => {
     expect(parseTopic('hlp:editor')).toEqual({ kind: 'page', page: 'hlp:EDITOR' })
     expect(parseTopic('B-SIZE-1')).toEqual({ kind: 'page', page: 'rules', anchor: 'B-SIZE-1' })
     expect(parseTopic('rule:l30')).toEqual({ kind: 'page', page: 'rules', anchor: 'L30' })
+    // Rule anchors land on the catalogue entry that explains the rule (xp-11).
+    expect(parseTopic('S-STEP-2')).toEqual({ kind: 'page', page: 'rules', anchor: 'S-STEP-2/3' })
+    expect(parseTopic('rule:s-cent-2')).toEqual({ kind: 'page', page: 'rules', anchor: 'S-CENT-1/2/3' })
+    expect(parseTopic('rules#O-NAME-3')).toEqual({ kind: 'page', page: 'rules', anchor: 'O-NAME-1..4' })
+    expect(parseTopic('W-HDR-8')).toEqual({ kind: 'page', page: 'rules', anchor: 'W-HDR-8' })
+    expect(parseTopic('S-PLR-1')).toEqual({ kind: 'page', page: 'rules', anchor: 'S-PLR-1' })
     expect(parseTopic('glossary:Speed')).toEqual({ kind: 'page', page: 'glossary', anchor: 'cycle' })
     expect(parseTopic('search:torch')).toEqual({ kind: 'search', query: 'torch' })
     expect(parseTopic('what is a duplicator')).toEqual({ kind: 'search', query: 'what is a duplicator' })

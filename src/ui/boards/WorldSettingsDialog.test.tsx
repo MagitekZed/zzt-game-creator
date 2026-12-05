@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { World } from '../../core/model'
 import { bstrToUnicode } from '../../core/cp437'
 import { appStore } from '../../state/store'
 import { worldWithBoards } from '../../state/testUtils'
 import type { DialogState } from '../../state/types'
-import { WorldSettingsDialog } from './WorldSettingsDialog'
+import { WorldSettingsDialog, sectionFor } from './WorldSettingsDialog'
 import { applyDraft, checkDraft, draftFromWorld } from './worldSettings'
 
 function load(world: World): void {
@@ -83,6 +83,32 @@ describe('WorldSettingsDialog', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: 'Discard' }))
     expect(onClose).toHaveBeenCalled()
     expect(get().doc.world.info.currentBoard).toBe(1)
+  })
+
+  it('honours props.focus: flags / inventory open their section, name and startBoard get focus (xp-12)', async () => {
+    expect(sectionFor({ focus: 'flags' })).toBe('flags')
+    expect(sectionFor({ focus: 'inventory' })).toBe('inventory')
+    expect(sectionFor({ focus: 'name' })).toBe('general')
+    expect(sectionFor({ focus: 'startBoard' })).toBe('general')
+    expect(sectionFor({ section: 'inventory', focus: 'flags' })).toBe('inventory')
+    expect(sectionFor(undefined)).toBe('general')
+    const focusDialog = (focus: string): DialogState => ({ id: 'w1', kind: 'worldSettings', modal: true, props: { focus } })
+    const a = render(<WorldSettingsDialog dialog={focusDialog('flags')} onClose={() => {}} />)
+    expect(screen.getByRole('tab', { name: 'Flags' }).getAttribute('aria-selected')).toBe('true')
+    a.unmount()
+    const b = render(<WorldSettingsDialog dialog={focusDialog('startBoard')} onClose={() => {}} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Starting board/ })))
+    b.unmount()
+    render(<WorldSettingsDialog dialog={focusDialog('name')} onClose={() => {}} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: /World name/ })))
+  })
+
+  it('a pasted flag keeps 20 valid characters: stripped characters do not count (ba-15)', () => {
+    render(<WorldSettingsDialog dialog={dialog('flags')} onClose={() => {}} />)
+    const input = screen.getByRole('textbox', { name: 'Flag 1' }) as HTMLInputElement
+    expect(input.maxLength).toBe(-1)
+    fireEvent.change(input, { target: { value: 'door open! very long flag name here' } })
+    expect((screen.getByRole('textbox', { name: 'Flag 1' }) as HTMLInputElement).value).toBe('DOOROPENVERYLONGFLAG')
   })
 
   it('shows Advanced only in Expert mode', () => {

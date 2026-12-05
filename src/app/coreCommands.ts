@@ -25,6 +25,14 @@ import { cycleRegion, defaultEscapeEnv, runEscapeCascade } from '../ui/input'
 
 type Dir = 'Up' | 'Down' | 'Left' | 'Right'
 
+/**
+ * Undo / redo / history jumps act on the world in the editor only: on Home the
+ * world kept in memory is detached from storage, so they are disabled there.
+ */
+function inEditor(ctx: CommandContext): boolean {
+  return ctx.get().view.screen === 'editor'
+}
+
 const DIRS: readonly { readonly dir: Dir; readonly dx: number; readonly dy: number; readonly numpad: string; readonly exit: number; readonly name: string }[] = [
   { dir: 'Up', dx: 0, dy: -1, numpad: 'Numpad8', exit: EXIT_NORTH, name: 'north' },
   { dir: 'Down', dx: 0, dy: 1, numpad: 'Numpad2', exit: EXIT_SOUTH, name: 'south' },
@@ -132,7 +140,7 @@ export function coreCommands(): Command[] {
       scope: 'global',
       keys: { modern: keys('Ctrl+Z') },
       repeat: true,
-      enabled: (ctx) => canUndo(ctx.get()),
+      enabled: (ctx) => inEditor(ctx) && canUndo(ctx.get()),
       run: (ctx) => ctx.get().history.undo(),
     },
     {
@@ -142,7 +150,7 @@ export function coreCommands(): Command[] {
       scope: 'global',
       keys: { modern: keys('Ctrl+Shift+Z', 'Ctrl+Y') },
       repeat: true,
-      enabled: (ctx) => canRedo(ctx.get()),
+      enabled: (ctx) => inEditor(ctx) && canRedo(ctx.get()),
       run: (ctx) => ctx.get().history.redo(),
     },
     {
@@ -153,6 +161,7 @@ export function coreCommands(): Command[] {
       keys: {},
       palette: false,
       description: 'args: number of applied changes to move to (History drawer row k → k).',
+      enabled: (ctx) => inEditor(ctx),
       run: (ctx) => (typeof ctx.args === 'number' ? ctx.get().history.jumpTo(ctx.args) : false),
     },
     {

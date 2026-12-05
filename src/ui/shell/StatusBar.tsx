@@ -154,8 +154,10 @@ export function StatusHint() {
       const s = appStore.getState()
       const hud = s.view.hud
       const text = hud ? hud.text : toolPreviewStore.getState().hint || DEFAULT_HINTS[s.editor.tool]
-      el.textContent = text
-      el.dataset.kind = hud ? hud.kind : 'hint'
+      const kind = hud ? hud.kind : 'hint'
+      // The tool preview notifies on every hovered cell: touch the DOM only when the hint changes (BUILD-PLAN §3).
+      if (el.textContent !== text) el.textContent = text
+      if (el.dataset.kind !== kind) el.dataset.kind = kind
     }
     draw()
     const offs = [

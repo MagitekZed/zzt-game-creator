@@ -16,8 +16,8 @@
 
 import type { ByteString } from '../../core/model'
 import { CP437_TO_UNICODE } from '../../core/cp437'
-import { fromByteString, toByteString } from '../../editor/zztOop'
-import type { UnmappableChar } from '../../editor/zztOop'
+import { fromByteString, toByteString } from '../../editor/byteString'
+import type { UnmappableChar } from '../../editor/byteString'
 
 /** The editor text for a stored program. */
 export function codeToText(code: ByteString): string {

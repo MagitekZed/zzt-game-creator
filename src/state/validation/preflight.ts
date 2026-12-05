@@ -15,6 +15,8 @@ export interface PreflightRequest {
   readonly kind: PreflightKind
   readonly blockers: readonly UiDiagnostic[]
   readonly onPlay: () => void
+  /** False when ZZT can't start this test even with the blockers (W-BC-1, W-HDR-2 for the world): only "Fix first" is offered. Default true. */
+  readonly canPlayAnyway?: boolean
 }
 
 export interface PreflightState {

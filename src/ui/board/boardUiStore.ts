@@ -42,10 +42,20 @@ export interface ContextMenuRequest {
   readonly cell: CellPos
 }
 
+/** A palette row dropped on the canvas that needs the Unsafe confirmation first (§9.1). */
+export interface DropConfirmRequest {
+  readonly element: number
+  readonly cell: CellPos
+  readonly clientX: number
+  readonly clientY: number
+}
+
 export interface BoardUiState {
   readonly elementMenu: { readonly category: MenuCategory; readonly seq: number } | null
   readonly findOpen: boolean
   readonly contextMenu: ContextMenuRequest | null
+  /** "Place anyway?" popover for an Unsafe element dropped on the canvas. */
+  readonly dropConfirm: DropConfirmRequest | null
   readonly geometry: BoardGeometry | null
   readonly zoomAnchor: ZoomAnchor | null
   /** Space is held (mouse modality: Space+drag pans, §4.6). */
@@ -56,6 +66,8 @@ export interface BoardUiState {
   closeFind(): void
   openContextMenu(req: ContextMenuRequest): void
   closeContextMenu(): void
+  openDropConfirm(req: DropConfirmRequest): void
+  closeDropConfirm(): void
   setGeometry(g: BoardGeometry | null): void
   setZoomAnchor(a: ZoomAnchor | null): void
   setSpaceHeld(b: boolean): void
@@ -69,6 +81,7 @@ export function createBoardUiStore() {
       elementMenu: null,
       findOpen: false,
       contextMenu: null,
+      dropConfirm: null,
       geometry: null,
       zoomAnchor: null,
       spaceHeld: false,
@@ -90,6 +103,12 @@ export function createBoardUiStore() {
       },
       closeContextMenu() {
         if (get().contextMenu) set({ contextMenu: null })
+      },
+      openDropConfirm(req) {
+        set({ dropConfirm: req, elementMenu: null, contextMenu: null })
+      },
+      closeDropConfirm() {
+        if (get().dropConfirm) set({ dropConfirm: null })
       },
       setGeometry(g) {
         set({ geometry: g })

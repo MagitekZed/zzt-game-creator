@@ -79,6 +79,35 @@ describe('WP6 commands', () => {
     expect(store.getState().view.hud?.text).toMatch(/Select an object or scroll/)
   })
 
+  it('code.findReferences with stat args works with the Code panel closed (context menu, Inspector)', () => {
+    const { store, registry } = setup()
+    expect(store.getState().code.panelOpen).toBe(false)
+    const init = { source: 'menu' as const, args: { boardIndex: 1, statIndex: 1, name: 'guard' } }
+    expect(registry.isEnabled('code.findReferences', init)).toBe(true)
+    expect(registry.run('code.findReferences', init)).toBe(true)
+    expect(store.getState().code.references).toEqual({ kind: 'name', word: 'GUARD', boardIndex: 1, scope: 'board' })
+    expect(store.getState().code.referencesBack).toBeNull()
+    expect(store.getState().view.layout.drawer).toMatchObject({ open: true, tab: 'references' })
+    // The Inspector passes no name: it comes from the stat's own @name.
+    store.getState().code.showReferences({ kind: 'label', word: 'X', boardIndex: 1, scope: 'board' })
+    expect(registry.run('code.findReferences', { args: { boardIndex: 1, statIndex: 1 } })).toBe(true)
+    expect(store.getState().code.references?.word).toBe('GUARD')
+  })
+
+  it('code.findReferences with stat args explains an unnamed object, and is disabled for a missing stat', () => {
+    let w = worldWithBoards(2)
+    w = withTile(w, 1, 10, 5, E.OBJECT, 0x0f)
+    w = withStat(w, 1, { x: 10, y: 5, code: '#end\r' })
+    const store = storeWith(w)
+    const registry = new CommandRegistry({ getState: store.getState, platform: 'other' })
+    registerCommands(registry)
+    expect(registry.isEnabled('code.findReferences', { args: { boardIndex: 1, statIndex: 9 } })).toBe(false)
+    expect(registry.isEnabled('code.findReferences', { args: { boardIndex: 7, statIndex: 1 } })).toBe(false)
+    expect(registry.run('code.findReferences', { args: { boardIndex: 1, statIndex: 1 } })).toBe(false)
+    expect(store.getState().code.references).toBeNull()
+    expect(store.getState().view.hud?.text).toMatch(/no @name/)
+  })
+
   it('code-scope commands are disabled without a mounted editor', () => {
     const { registry } = setup()
     expect(registry.isEnabled('code.playMusic')).toBe(false)

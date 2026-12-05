@@ -152,3 +152,44 @@ describe('document clipboard listeners (§8.5)', () => {
     expect((env.get().editor.float?.clip as unknown as { elements: Uint8Array }).elements.includes(E.LION)).toBe(true)
   })
 })
+
+describe('Enter focuses the Tile panel (§7.10)', () => {
+  function tilePanel(): { input: HTMLInputElement } {
+    const panel = document.createElement('div')
+    panel.setAttribute('data-inspector-panel', 'tile')
+    const input = document.createElement('input')
+    panel.appendChild(input)
+    document.body.appendChild(panel)
+    return { input }
+  }
+  const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
+
+  it('moves focus to the first field after inspecting a non-program tile', async () => {
+    env = setup({ boardIndex: 9 })
+    const el = boardEl()
+    el.focus()
+    const { input } = tilePanel()
+    const lion = env.get().doc.world.boards[9].stats.find((s, i) => i > 0 && env!.get().doc.world.boards[9].elements[(s.y - 1) * 60 + (s.x - 1)] === E.LION)
+    expect(lion).toBeDefined()
+    env.get().editor.setCursor(lion!.x, lion!.y)
+    env.registry.run('draw.inspectAtCursor', { source: 'key', preset: 'modern' })
+    await frame()
+    await frame()
+    expect(document.activeElement).toBe(input)
+    expect(env.get().view.layout.rightTab).toBe('tile')
+  })
+
+  it('leaves focus alone when an Object opens its code', async () => {
+    env = setup({ boardIndex: 11 })
+    const el = boardEl()
+    el.focus()
+    tilePanel()
+    const obj = env.get().doc.world.boards[11].stats[2]
+    env.get().editor.setCursor(obj.x, obj.y)
+    env.registry.run('draw.inspectAtCursor', { source: 'key', preset: 'modern' })
+    await frame()
+    await frame()
+    expect(document.activeElement).toBe(el)
+    expect(env.get().code.panelOpen).toBe(true)
+  })
+})

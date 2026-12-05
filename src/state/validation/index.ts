@@ -6,7 +6,8 @@
  * vanilla store).
  *
  * For other packages:
- * - Export gate (WP8): `if (!passExportGate(getState, { action: 'save', fileName, proceed })) return`.
+ * - Export gate (WP8): `if (!passExportGate(getState, { action: 'save', fileName, retry, exportAnyway })) return`
+ *   (`proceed` / `proceedCommand` still work as the fallback for both).
  * - Playtest pre-flight (WP1/WP10): `if (guardPlaytest(getState, { kind: 'board', onPlay })) onPlay()`.
  * - Canvas markers (WP2): `selectBoardMarkers(s, boardIndex)`.
  * - Board dots (WP7): `selectBoardSummaries(s)`; Inspector strip / Stats rows
@@ -33,6 +34,8 @@ export {
   applyCoreFix,
   addMatchingPassage,
   passageForFinding,
+  strandedPassage,
+  passageToThisBoard,
   nearestFreeCell,
   worldSettingsFocusFor,
 } from './fixes'
@@ -63,6 +66,24 @@ export {
   signature,
   worldBytesOf,
 } from './analyse'
+export {
+  lineHash,
+  suppressionKey,
+  suppressionsFor,
+  boardSuppressionKey,
+  codeSuppressions,
+  programEditorText,
+  parseLintId,
+  ignoredLintSuppressions,
+  ignoredIdsOnLine,
+} from './suppressions'
+export {
+  inspectorRequestStore,
+  requestInspectorField,
+  hasInspectorFieldRequest,
+  takeInspectorFieldRequest,
+} from './inspectorRequest'
+export type { InspectorField, InspectorFieldRequest, InspectorRequestState } from './inspectorRequest'
 export { createValidationService } from './service'
 export type { ValidationService, ValidationServiceOptions, ValidationTimers } from './service'
 export {
@@ -78,7 +99,7 @@ export {
 } from './problems'
 export type { ProblemsFilter, ProblemsScope, ProblemGroup, ProblemsModel, ProblemsModelOptions, ValidationLists } from './problems'
 export { exitEdge, locateDiagnostic, locateTargetFor } from './locate'
-export { checkBlockers, checkStateBlockers, worldBlockers, passExportGate, guardPlaytest, readExportGateProps } from './gate'
+export { checkBlockers, checkStateBlockers, worldBlockers, passExportGate, guardPlaytest, playableAnyway, readExportGateProps, gateContinuation, gateOverride } from './gate'
 export type { GateCheck, ExportAction, ExportGateProps, PlaytestGuardRequest } from './gate'
 export { preflightStore } from './preflight'
 export type { PreflightKind, PreflightRequest, PreflightState } from './preflight'

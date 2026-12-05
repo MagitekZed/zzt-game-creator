@@ -29,6 +29,17 @@ import {
   selectEditGuards,
   stepProblem,
   validateOptionsFor,
+  analyseBoardLint,
+  AnalysisCache,
+  flagsKeyOf,
+  suppressionKey,
+  parseLintId,
+  ignoredLintSuppressions,
+  ignoredIdsOnLine,
+  programEditorText,
+  inspectorRequestStore,
+  takeInspectorFieldRequest,
+  isDirectFix,
 } from './index'
 
 const DEMO = new Uint8Array(readFileSync(new URL('../../core/__fixtures__/DEMO.ZZT', import.meta.url)))
@@ -197,6 +208,43 @@ describe('the analyser', () => {
   })
 })
 
+describe('hidden lint findings (shared with the Code panel)', () => {
+  const CODE = '@guard\r#end\r:touch\r#send nowhere\r'
+
+  it("'Ignore on this line' keys hide a lint finding from the feed; removing them brings it back", async () => {
+    vi.useFakeTimers()
+    const store = storeWith(withObject(oneWayWorld(), 1, 10, 10, CODE))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.getState().validation.oop['1:1']?.map((d) => d.rule)).toEqual(['L65'])
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L65', '#send nowhere')] }))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.getState().validation.oop['1:1']).toBeUndefined()
+    // A key of another board leaves this one alone.
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(2, 1, 'L65', '#send nowhere')] }))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.getState().validation.oop['1:1']?.map((d) => d.rule)).toEqual(['L65'])
+  })
+
+  it('never hides lint errors', () => {
+    const w = withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#fly\r')
+    const lint = analyseBoardLint(w, 1, flagsKeyOf(w), new AnalysisCache(), [suppressionKey(1, 1, 'L30', '#fly')])
+    expect(lint['1:1']?.some((d) => d.rule === 'L30')).toBe(true)
+  })
+
+  it('turns Problems IDs back into line suppressions for the Code panel', async () => {
+    const store = storeWith(withObject(oneWayWorld(), 1, 10, 10, CODE))
+    await store.getState().validation.validateNow()
+    const d = store.getState().validation.oop['1:1']![0]
+    expect(parseLintId(d.id)).toMatchObject({ rule: 'L65', board: 1, stat: 1, x: 10, y: 10 })
+    expect(ignoredLintSuppressions(CODE, [d.id], 1, 1, 10, 10)).toEqual([{ rule: 'L65', line: 3 }])
+    // Another stat, position or board: not this program's.
+    expect(ignoredLintSuppressions(CODE, [d.id], 1, 1, 11, 10)).toEqual([])
+    expect(ignoredLintSuppressions(CODE, [d.id], 2, 1, 10, 10)).toEqual([])
+    expect(ignoredIdsOnLine([d.id, 'v|X|warn|1|-|-,-'], 1, 1, '#send nowhere')).toEqual([d.id])
+    expect(programEditorText(CODE)).toBe('@guard\n#end\n:touch\n#send nowhere')
+  })
+})
+
 describe('fixes', () => {
   it('Make two-way fixes a one-way exit in one undoable step', async () => {
     const store = storeWith(oneWayWorld())
@@ -208,6 +256,40 @@ describe('fixes', () => {
     expect(store.getState().history.past.at(-1)?.label).toBe('Fix: Make two-way')
     store.getState().history.undo()
     expect(store.getState().doc.world.boards[2].info.exits[2]).toBe(0)
+  })
+
+  it('P-PASS-2 offers Choose destination (opens the Leads to picker) and Lead to this board', async () => {
+    let w = worldWithBoards(6)
+    w = { ...w, info: { ...w.info, currentBoard: 1, name: 'TEST' } }
+    w = withStat(withTile(w, 1, 29, 10, E.PASSAGE, 0x1e), 1, { x: 29, y: 10, p3: 50, cycle: 0 })
+    const store = storeWith(w)
+    await store.getState().validation.validateNow()
+    const d = store.getState().validation.byBoard[1].find((x) => x.rule === 'P-PASS-2')!
+    expect(d.fixes).toEqual([
+      { id: 'ui.choosePassageDestination', label: 'Choose destination…' },
+      { id: 'ui.passageToThisBoard', label: 'Lead to this board' },
+    ])
+    // Choose destination: inspects the passage and asks the Inspector to open its Leads to picker; nothing changes yet.
+    store.getState().editor.switchBoard(2)
+    store.getState().view.setLayout({ rightTab: 'stats' })
+    const rev = store.getState().doc.rev
+    expect(store.getState().validation.applyFix(d.id, 'ui.choosePassageDestination')).toBe(true)
+    expect(store.getState().doc.rev).toBe(rev)
+    expect(store.getState().editor.boardIndex).toBe(1)
+    expect(store.getState().editor.cursor).toEqual({ x: 29, y: 10 })
+    expect(store.getState().editor.inspected).toMatchObject({ boardIndex: 1, x: 29, y: 10, statIndex: 1 })
+    expect(store.getState().view.layout.rightTab).toBe('tile')
+    expect(inspectorRequestStore.getState().request).toMatchObject({ boardIndex: 1, statIndex: 1, field: 'p3' })
+    expect(takeInspectorFieldRequest(1, 1, 'p3')).toBe(true)
+    expect(takeInspectorFieldRequest(1, 1, 'p3')).toBe(false)
+    // Lead to this board: what ZZT does now (it re-opens the current board), one undoable step.
+    expect(store.getState().validation.applyFix(d.id, 'ui.passageToThisBoard')).toBe(true)
+    expect(store.getState().doc.world.boards[1].stats[1].p3).toBe(1)
+    expect(store.getState().history.past.at(-1)?.label).toBe('Passage leads to board 1')
+    await store.getState().validation.validateNow()
+    expect(all(store).some((x) => x.rule === 'P-PASS-2')).toBe(false)
+    expect(isDirectFix('ui.passageToThisBoard')).toBe(true)
+    expect(isDirectFix('ui.choosePassageDestination')).toBe(false)
   })
 
   it('Add matching passage places a same-colour passage leading back', async () => {
@@ -273,7 +355,8 @@ describe('Problems model, ignore and F8', () => {
     expect(store.getState().editor.boardIndex).toBe(1)
     expect(store.getState().editor.cursor).toEqual({ x: 10, y: 10 })
     expect(store.getState().validation.focus?.id).toBe(d?.id)
-    expect(store.getState().code.reveal).toEqual({ line: 1, col: 1 })
+    // L30 flags 'fly' (offset 1): the caret lands on its first character, 1-based column 2.
+    expect(store.getState().code.reveal).toEqual({ line: 1, col: 2 })
     expect(stepProblem([d!], d!.id, 1)).toBe(d)
   })
 
@@ -283,6 +366,16 @@ describe('Problems model, ignore and F8', () => {
     const s = store.getState()
     const exit = s.validation.byBoard[1].find((d) => d.rule === 'P-EXIT-2')!
     expect(locateTargetFor(exit, s.doc.world)).toEqual({ boardIndex: 1, rect: { x: 60, y: 1, w: 1, h: 25 } })
+  })
+
+  it('locates a code finding at its 1-based line and column (the first character of the token)', async () => {
+    const store = storeWith(withObject(oneWayWorld(), 1, 10, 10, '@guard\r#end\r:touch\r#send nowhere\r'))
+    await store.getState().validation.validateNow()
+    const s = store.getState()
+    const d = s.validation.oop['1:1']!.find((x) => x.rule === 'L65')!
+    // '#send nowhere': the label starts at offset 6 of line 4.
+    expect(d.codeRef).toEqual({ board: 1, stat: 1, line: 4, col: 6 })
+    expect(locateTargetFor(d, s.doc.world)?.code).toEqual({ statIndex: 1, line: 4, col: 7 })
   })
 })
 

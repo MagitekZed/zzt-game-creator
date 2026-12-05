@@ -71,6 +71,22 @@ function slider(element: number, field: SliderField, label: string, help: (store
 const intelligence = (what: string) => (v: number) =>
   v > SLIDER_MAX ? `Custom value ${v}: outside the 1–9 range of ZZT's editor.` : `${shown(v)} of 9. Higher = ${what}.`
 
+/**
+ * Duplicator rate (P2) in game ticks (ELEMENTS.PAS ElementDuplicatorTick): each
+ * turn either animates (P1 0→5, five turns) or copies (the sixth, P1 back to 0),
+ * and every turn ends with `Cycle := (9 - P2) * 3`. So one copy takes six turns
+ * of (9 − rate) × 3 ticks. Rate 9 makes Cycle 0 after the first turn, and
+ * GamePlayLoop skips Cycle 0 stats (`if (Cycle <> 0) and …`), so it never acts
+ * again. Rates ≥ 10 give a negative Cycle; Pascal's `mod` takes the dividend's
+ * sign, so `CurrentTick mod Cycle` still makes it act every |Cycle| ticks.
+ */
+export function duplicatorRateHelp(v: number): string {
+  const cycle = (9 - v) * 3
+  if (v <= SLIDER_MAX) return `Copies about once every ${6 * cycle} ticks: it animates for five turns of ${cycle} ticks, then copies on the sixth.`
+  if (v === 9) return 'Rate 9: after its first turn ZZT sets its speed to (9 − 9) × 3 = 0, so it freezes and never copies (unless its P1 counter is already 5 or more, which makes that first turn a copy).'
+  return `Rate ${v}: ZZT sets its speed to (9 − ${v}) × 3 = ${cycle}. A negative speed still acts every ${-cycle} ticks, so it copies about once every ${-6 * cycle} ticks.`
+}
+
 function dirWord(dir: DirectionName | null): string {
   return dir === null ? 'in a custom direction' : dir === 'idle' ? 'nowhere' : dir
 }
@@ -105,8 +121,10 @@ export function paramSpecs(element: number): readonly ParamSpec[] {
       ]
     case E.SPINNING_GUN:
     case E.TIGER:
+      // Spinning gun: P1 decides whether a shot aims at you (`Random(9) <= P1`). Tiger: the
+      // shot needs you within 2 rows/columns; P1 is the Lion's seek-vs-random move (ElementTigerTick → ElementLionTick).
       return [
-        slider(element, 'p1', 'Intelligence', intelligence('aims at you more often')),
+        slider(element, 'p1', 'Intelligence', intelligence(element === E.TIGER ? 'chases you more' : 'aims at you more often')),
         slider(element, 'p2', 'Firing rate', (v) => (v > SLIDER_MAX ? `Custom value ${v}: fires very often.` : `${shown(v)} of 9. Higher = shoots more often.`), 0x7f),
         { kind: 'bulletType', label: 'Fires', prompt: def.paramBulletTypeName },
       ]
@@ -117,11 +135,7 @@ export function paramSpecs(element: number): readonly ParamSpec[] {
       ]
     case E.DUPLICATOR:
       return [
-        slider(element, 'p2', 'Speed', (v) =>
-          v > SLIDER_MAX
-            ? `Rate ${v}: ZZT sets the speed to (9 − rate) × 3, so it stops for good after its first copy.`
-            : `Copies once every ${(9 - v) * 3} ticks.`,
-        ),
+        slider(element, 'p2', 'Speed', duplicatorRateHelp),
         {
           kind: 'direction',
           label: 'Copies from',

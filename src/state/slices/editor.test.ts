@@ -373,6 +373,16 @@ describe('placement prompt protocol', () => {
     expect(store.getState().editor.placementPrompt).toBeNull()
     expect(store.getState().history.past).toHaveLength(1)
   })
+
+  it('a refused placement in a read-only tab opens no prompt (§15.3)', () => {
+    const store = storeWith(withStat(withTile(worldWithBoards(1), 0, 5, 5, E.LION, 0x0c), 0, { x: 5, y: 5, cycle: 2, p1: 4 }))
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly', currentKey: 'k' } }))
+    const w0 = store.getState().doc.world
+    placeLion(store)
+    expect(store.getState().editor.placementPrompt).toBeNull()
+    expect(store.getState().doc.txn).toBeNull()
+    expect(store.getState().doc.world).toBe(w0)
+  })
 })
 
 describe('float protocol (with WP3-style floatOps)', () => {
@@ -518,6 +528,63 @@ describe('float protocol (with WP3-style floatOps)', () => {
     store.getState().editor.pasteFloat({ w: 4, h: 4 }, { at: { x: 2, y: 2 } })
     store.getState().editor.moveFloat(-50, -50)
     expect(store.getState().editor.float).toMatchObject({ x: -2, y: -2, clipped: 15 })
+  })
+
+  it('cancelling a move, duplicate or paste brings the selection back; committing does not (review fix, §4.3)', () => {
+    restore = installEditorServices({ floatOps: ops })
+    const store = storeWith(withTile(worldWithBoards(1), 0, 20, 15, E.SOLID, 1))
+    const w0 = store.getState().doc.world
+    const sel = rectSelection({ x: 20, y: 15 }, { x: 26, y: 19 })
+    for (const copy of [false, true]) {
+      store.getState().editor.setSelection(sel)
+      expect(store.getState().editor.liftFloat({ copy })).toBe(true)
+      expect(store.getState().editor.selection).toBeNull()
+      store.getState().editor.moveFloat(6, 1)
+      expect(store.getState().editor.cancelFloat()).toBe(true)
+      expect(store.getState().doc.world).toBe(w0)
+      expect(store.getState().editor.selection).toBe(sel)
+    }
+    // Paste: the selection held before pasting comes back; none before → none after.
+    expect(store.getState().editor.pasteFloat({ w: 1, h: 1 }, { at: { x: 4, y: 4 } })).toBe(true)
+    store.getState().editor.cancelFloat()
+    expect(store.getState().editor.selection).toBe(sel)
+    store.getState().editor.clearSelection()
+    store.getState().editor.pasteFloat({ w: 1, h: 1 }, { at: { x: 4, y: 4 } })
+    store.getState().editor.cancelFloat()
+    expect(store.getState().editor.selection).toBeNull()
+    // Undo cancels a float the same way (Ctrl+Z on a float).
+    store.getState().editor.setSelection(sel)
+    store.getState().editor.liftFloat()
+    store.getState().history.undo()
+    expect(store.getState().editor.selection).toBe(sel)
+    // A selection made while floating wins; a committed float leaves no selection.
+    store.getState().editor.liftFloat()
+    const other = rectSelection({ x: 40, y: 3 }, { x: 41, y: 3 })
+    store.getState().editor.setSelection(other)
+    store.getState().editor.cancelFloat()
+    expect(store.getState().editor.selection).toBe(other)
+    store.getState().editor.setSelection(sel)
+    store.getState().editor.liftFloat()
+    expect(store.getState().editor.commitFloat()).toBe(true)
+    expect(store.getState().editor.selection).toBeNull()
+  })
+
+  it('a read-only tab (world open in another tab) refuses lift and paste: no float, selection kept (§15.3)', () => {
+    restore = installEditorServices({ floatOps: ops })
+    const store = storeWith(withTile(worldWithBoards(1), 0, 10, 10, E.SOLID, 1))
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly', currentKey: 'k' } }))
+    const w0 = store.getState().doc.world
+    const sel = rectSelection({ x: 10, y: 10 }, { x: 11, y: 10 })
+    store.getState().editor.setSelection(sel)
+    expect(store.getState().editor.liftFloat()).toBe(false)
+    expect(store.getState().editor.liftFloat({ copy: true })).toBe(false)
+    expect(store.getState().editor.pasteFloat({ w: 1, h: 1 }, { at: { x: 4, y: 4 } })).toBe(false)
+    const s = store.getState()
+    expect(s.editor.float).toBeNull()
+    expect(s.editor.selection).toBe(sel)
+    expect(s.doc.txn).toBeNull()
+    expect(s.doc.world).toBe(w0)
+    expect(s.view.hud?.kind).toBe('refusal')
   })
 
   it('switching tools commits a float', () => {

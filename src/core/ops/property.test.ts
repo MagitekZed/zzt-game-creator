@@ -15,7 +15,7 @@ import type { Rng } from '../format/testUtils'
 import { checkInvariants } from './invariants'
 import { movePlayer } from './player'
 import { copyRegion, deleteRegion, pasteClip } from './region'
-import { bindStats, moveStat, removeStat, setStatCode, statAt, statTemplate, unbindStat, updateStat } from './stats'
+import { bindStats, moveStat, removeStat, reorderStat, setStatCode, statAt, statTemplate, unbindStat, updateStat } from './stats'
 import { typeText } from './text'
 import { drawLine, eraseTile, fillRect, floodFill, placeElement } from './tiles'
 import { loadDemo, snapshotBoard } from './testUtils'
@@ -98,6 +98,7 @@ const OPS: ReadonlyArray<readonly [string, Op, number]> = [
     3,
   ],
   ['unbind', (b, r) => (b.stats.length < 2 ? b : unbindStat(b, statIndex(b, r))), 1],
+  ['reorder', (b, r) => (b.stats.length < 2 ? b : reorderStat(b, statIndex(b, r), statIndex(b, r)).board), 2],
   [
     'paste',
     (b, r) => {

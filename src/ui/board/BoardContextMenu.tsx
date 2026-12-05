@@ -23,6 +23,7 @@ import { appStore } from '../../state/store'
 import type { CellPos } from '../../state/types'
 import { ContextMenu } from '../primitives'
 import type { MenuEntry, MenuItem } from '../primitives'
+import { inspectCell } from '../tools/tools/common'
 import { boardUiStore } from './boardUiStore'
 import { EXIT_NAMES, boardTitleText } from './exits'
 import { eraseAt, movePlayerTo } from './placement'
@@ -84,11 +85,8 @@ export function buildContextMenuItems(get: () => RootState, registry: Registry, 
     id: 'inspect',
     label: 'Inspect',
     shortcut: 'Ctrl+click',
-    onSelect: () => {
-      const e = get().editor
-      e.setCursor(x, y)
-      e.inspect({ boardIndex: bi, x, y })
-    },
+    // Exactly Ctrl+click (§4.6): cursor there, inspect, reveal the Tile tab of an open right dock.
+    onSelect: () => inspectCell(get, x, y),
   })
   if ((element === E.OBJECT || element === E.SCROLL) && statIndex > 0) {
     out.push({

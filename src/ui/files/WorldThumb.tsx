@@ -5,14 +5,12 @@
  * 240 × 175 is exactly 4 × 7 CSS px per tile (half an 8 × 14 cell).
  */
 
+import { canUseCanvas } from '../../render/support'
 import { useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import type { StoredThumb } from '../../state/persistence/types'
 import styles from './files.module.css'
 
-function canDraw(): boolean {
-  return typeof navigator === 'undefined' || !/jsdom/i.test(navigator.userAgent)
-}
 
 export interface WorldThumbProps {
   readonly thumb: StoredThumb | null
@@ -27,7 +25,7 @@ export function WorldThumb({ thumb, width, height, label, className }: WorldThum
   const ref = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = ref.current
-    if (!c || !thumb || !canDraw()) return
+    if (!c || !thumb || !canUseCanvas()) return
     c.width = thumb.width
     c.height = thumb.height
     const ctx = c.getContext('2d')

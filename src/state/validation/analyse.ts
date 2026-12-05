@@ -6,7 +6,8 @@
  *   (core `validateWorld`);
  * - lint findings (core `lintStat`) for every object and scroll that owns
  *   code, cached per board object + the world's settable-flag set (the only
- *   world facts lint reads: L47, L48);
+ *   world facts lint reads: L47, L48) + the board's "Ignore on this line"
+ *   suppressions (doc.meta.suppressions, shared with the Code panel);
  * - meters from core budgets.
  *
  * Results keep their array identity when nothing changed, so React rows and
@@ -21,6 +22,7 @@ import { boardPrograms, lintStat, settableFlags, worldFlagIndex } from '../../co
 import type { UiDiagnostic } from '../types'
 import { mapCoreDiagnostics, mapOopDiagnostics } from './mapping'
 import { optionsKey } from './options'
+import { boardSuppressionKey, codeSuppressions } from './suppressions'
 
 /** Key of a lint result in `validation.oop`. */
 export function oopKey(boardIndex: number, statIndex: number): string {
@@ -65,6 +67,8 @@ interface BoardEntry {
 interface LintEntry {
   readonly board: Board
   readonly flagsKey: string
+  /** The board's suppression keys (boardSuppressionKey). */
+  readonly supKey: string
   readonly result: Readonly<Record<string, readonly UiDiagnostic[]>>
 }
 
@@ -123,25 +127,33 @@ export function lintTargets(board: Board): number[] {
   return out
 }
 
-/** Lint findings of one board, keyed `board:stat` (empty programs and clean ones have no key). */
+/**
+ * Lint findings of one board, keyed `board:stat` (empty programs and clean
+ * ones have no key). `suppressions` = doc.meta.suppressions: findings the
+ * author ignored on a line in the Code panel are left out (never errors).
+ */
 export function analyseBoardLint(
   world: World,
   index: number,
   flagsKey: string,
   cache: AnalysisCache,
+  suppressions: readonly string[] = [],
 ): Readonly<Record<string, readonly UiDiagnostic[]>> {
   const board = world.boards[index]
   if (!board || board.parseError !== undefined) {
     cache.lint.delete(index)
     return {}
   }
+  const supKey = boardSuppressionKey(suppressions, index)
   const prev = cache.lint.get(index)
-  if (prev && prev.board === board && prev.flagsKey === flagsKey) return prev.result
+  if (prev && prev.board === board && prev.flagsKey === flagsKey && prev.supKey === supKey) return prev.result
+  const mine = supKey === '' ? [] : suppressions
   const result: Record<string, readonly UiDiagnostic[]> = {}
   for (const s of lintTargets(board)) {
     let diags
     try {
-      diags = lintStat(world, index, s)
+      const sup = mine.length > 0 ? codeSuppressions(board.stats[s].code, mine, index, s) : []
+      diags = lintStat(world, index, s, sup.length > 0 ? { suppressions: sup } : {})
     } catch {
       continue
     }
@@ -149,7 +161,7 @@ export function analyseBoardLint(
     const key = oopKey(index, s)
     result[key] = reuseIfSame(prev?.result[key], mapOopDiagnostics(diags, world, index, s, board.stats[s].code))
   }
-  cache.lint.set(index, { board, flagsKey, result })
+  cache.lint.set(index, { board, flagsKey, supKey, result })
   return result
 }
 

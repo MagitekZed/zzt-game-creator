@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { bstrToUnicode, unicodeToBstr } from '../../../core/cp437'
 import { boardBudget } from '../../../core/validate'
 import { appStore, useStore } from '../../../state/store'
+import { selectIsEditLocked } from '../../../state/selectors'
 import { Badge, Button, IconButton, Input, Meter, NumberField, Switch, cx } from '../../primitives'
 import { EyeIcon, EyeOffIcon, LocateIcon } from '../../icons'
 import { useRunCommand } from '../../input'
@@ -53,6 +54,7 @@ export function BoardInfoPanel({ boardIndex: explicit }: BoardInfoPanelProps) {
   const thresholds = useStore((s) => s.prefs.meterThresholds)
   const expert = useIsExpert()
   const problems = useBoardProblems(boardIndex)
+  const locked = useStore(selectIsEditLocked)
   const run = useRunCommand()
   const duplicateId = useFirstCommand(['board.duplicate'])
   const exportId = useFirstCommand(['board.export', 'file.exportBrd'])
@@ -71,7 +73,9 @@ export function BoardInfoPanel({ boardIndex: explicit }: BoardInfoPanelProps) {
   if (!board) return null
   const info = board.info
   if (info.maxShots > 0) lastShots.current = info.maxShots
-  const readOnly = board.parseError !== undefined
+  // Opaque board (parse error, banner below) or a read-only tab (§15.3 Multi-tab).
+  const opaque = board.parseError !== undefined
+  const readOnly = opaque || locked
   const titleText = draft ?? bstrToUnicode(board.title)
   const tLevel = titleLevel(board.title.length)
   const budget = boardBudget(board, { boardSizeWarnBytes: thresholds.bytes, statCountWarn: thresholds.stats })
@@ -93,7 +97,7 @@ export function BoardInfoPanel({ boardIndex: explicit }: BoardInfoPanelProps) {
           </div>
         </div>
       </div>
-      {readOnly && (
+      {opaque && (
         <div className={`${shared.banner} ${shared.banner_info}`} role="note">
           <span className={shared.bannerText}>This board could not be decoded and is read-only; it is saved back byte for byte.</span>
         </div>

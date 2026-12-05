@@ -19,6 +19,7 @@ import {
   moveBoard,
   passageStats,
   setExit,
+  swapTitleBoard,
 } from './boards'
 import { placeElement } from './tiles'
 import { updateStat } from './stats'
@@ -161,6 +162,66 @@ describe('moveBoard', () => {
     expect(moveBoard(world(), 2, 0).ok).toBe(false)
     const w = world()
     expect(ok(moveBoard(w, 2, 2)).world).toBe(w)
+  })
+})
+
+describe('swapTitleBoard (Use another board as title screen…)', () => {
+  it('swaps board 0 with board n; passages and the starting board follow their boards', () => {
+    const r = ok(swapTitleBoard(world(), 2))
+    expect(r.index).toBe(0)
+    expect(titles(r.world)).toEqual(['B', 'A', 'Title screen', 'C'])
+    // B's passage to the old title (0) now leads to the old title at 2; the old title's passage to B (2) leads to 0.
+    expect(passages(r.world)).toEqual([[2], [3], [0], [1]])
+    expect(r.world.info.currentBoard).toBe(0)
+  })
+
+  it('clears exits that led to the new title screen (exit 0 means "no exit") and reports them', () => {
+    const r = ok(swapTitleBoard(world(), 2))
+    expect(exits(r.world)).toEqual([
+      [0, 3, 1, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 9],
+    ])
+    expect(r.report.cleared.map((c) => [c.kind, c.board, c.dir, c.from, c.to])).toEqual([
+      ['exit', 1, EXIT_EAST, 2, 0],
+      ['exit', 3, EXIT_NORTH, 2, 0],
+    ])
+    expect(r.report.changed.map((c) => [c.kind, c.from, c.to])).toEqual([
+      ['passage', 0, 2],
+      ['exit', 2, 0],
+      ['passage', 2, 0],
+      ['exit', 2, 0],
+      ['startBoard', 2, 0],
+    ])
+    expect(r.report.unfixable).toEqual([])
+  })
+
+  it('an exit of the old title screen that led to the new one is cleared; exits to other boards stay', () => {
+    const w = world()
+    const titled = { ...w, boards: [withExits(w.boards[0] as Board, [3, 1, 0, 0]), ...w.boards.slice(1)] }
+    const r = ok(swapTitleBoard(titled, 1))
+    expect(titles(r.world)).toEqual(['A', 'Title screen', 'B', 'C'])
+    expect(exits(r.world)[1]).toEqual([3, 0, 0, 0])
+    expect(exits(r.world)[0]).toEqual([0, 0, 0, 2])
+  })
+
+  it('swapping is its own inverse apart from cleared exits, and board 0 is a no-op', () => {
+    const w = world()
+    expect(ok(swapTitleBoard(w, 0)).world).toBe(w)
+    const back = ok(swapTitleBoard(ok(swapTitleBoard(w, 3)).world, 3)).world
+    expect(titles(back)).toEqual(titles(w))
+    expect(passages(back)).toEqual(passages(w))
+    expect(back.info.currentBoard).toBe(w.info.currentBoard)
+    expect(() => swapTitleBoard(w, 4)).toThrow(RangeError)
+  })
+
+  it('reports references inside read-only boards instead of editing them', () => {
+    const w = world()
+    const opaque: Board = { ...(w.boards[1] as Board), parseError: 'truncated' }
+    const r = ok(swapTitleBoard({ ...w, boards: [w.boards[0] as Board, opaque, w.boards[2] as Board, w.boards[3] as Board] }, 2))
+    expect(r.world.boards[1]).toBe(opaque)
+    expect(r.report.unfixable.map((u) => [u.kind, u.board, u.from, u.to])).toEqual([['exit', 1, 2, 2]])
   })
 })
 

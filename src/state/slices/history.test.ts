@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { E } from '../../core/elements'
 import { createBoard } from '../../core/create'
 import { storeWith, tileAt, withStat, withTile, worldWithBoards } from '../testUtils'
-import { EMPTY_HISTORY, MAX_HISTORY, canRedo, canUndo, diffRect, historyTimeline, nextBoardRevs, recordChange } from './history'
+import { EMPTY_HISTORY, MAX_HISTORY, canRedo, canUndo, diffRect, historyTimeline, nextBoardRevs, recordChange, restoreMeta } from './history'
 import type { HistoryEntry } from './history'
 import { installEditorServices, rectSelection } from './editor'
-import type { Float } from '../types'
+import type { EditorMeta, Float } from '../types'
+import { createDefaultMeta } from './doc'
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 5_000_000 })
@@ -222,5 +223,111 @@ describe('pure helpers', () => {
     const f: Float = { clip: { w: 1, h: 1 }, x: 1, y: 1, origin: 'paste', boardIndex: 0, skipEmpty: false, underMode: 'keep', clipped: 0 }
     store.getState().editor.setFloat(f)
     expect(canUndo(store.getState())).toBe(true)
+  })
+})
+
+describe('undo / redo stay in the editor (review fix)', () => {
+  it('on Home, undo / redo / jumpTo do nothing to the detached world', () => {
+    const store = storeWith()
+    store.getState().doc.apply('A', (w) => withTile(w, 0, 2, 2, E.SOLID, 1))
+    store.getState().doc.apply('B', (w) => withTile(w, 0, 3, 2, E.SOLID, 1))
+    store.getState().history.undo()
+    store.getState().view.setScreen('home')
+    const s0 = store.getState()
+    expect(s0.history.undo()).toBe(false)
+    expect(s0.history.redo()).toBe(false)
+    expect(s0.history.jumpTo(0)).toBe(false)
+    const s1 = store.getState()
+    expect(s1.doc.world).toBe(s0.doc.world)
+    expect(s1.doc.rev).toBe(s0.doc.rev)
+    expect(s1.history.past).toHaveLength(1)
+    expect(s1.history.future).toHaveLength(1)
+    store.getState().view.setScreen('editor')
+    expect(store.getState().history.undo()).toBe(true)
+  })
+})
+
+describe('coalesced labels (review fix)', () => {
+  it('a merged entry takes the newest label: it undoes to before the first change', () => {
+    const store = storeWith()
+    store.getState().doc.apply('Object colour $0C', (w) => withTile(w, 0, 2, 2, E.OBJECT, 0x0c), { coalesceKey: 'colour' })
+    vi.advanceTimersByTime(100)
+    store.getState().doc.apply('Object colour $1C', (w) => withTile(w, 0, 2, 2, E.OBJECT, 0x1c), { coalesceKey: 'colour' })
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Object colour $1C'])
+    store.getState().history.undo()
+    expect(store.getState().view.hud?.text).toBe('Undid: Object colour $1C')
+    expect(tileAt(store.getState().doc.world, 0, 2, 2).element).toBe(E.EMPTY)
+  })
+
+  it('recordChange keeps the first timestamp and the oldest meta', () => {
+    const base = { world: worldWithBoards(1), boardIndex: 0, view: { boardIndex: 0, cursor: { x: 1, y: 1 }, selection: null, zoomStep: 1, fit: true, scroll: { x: 0, y: 0 } }, bytes: 1, coalesceKey: 'k' }
+    let h = recordChange(EMPTY_HISTORY, { ...base, label: 'first', ts: 10, updatedAt: 10 })
+    h = recordChange(h, { ...base, label: 'second', ts: 300, updatedAt: 300 })
+    expect(h.past).toHaveLength(1)
+    expect(h.past[0]).toMatchObject({ label: 'second', ts: 10, updatedAt: 300 })
+  })
+})
+
+describe('board renumbering and per-board cursors (review fix)', () => {
+  /** A board op like WP4's delete: drops board `i` and renumbers the board-indexed meta. */
+  const deleteBoardAt = (i: number) => ({
+    world: (w: ReturnType<typeof worldWithBoards>) => ({ ...w, boards: w.boards.filter((_, k) => k !== i) }),
+    meta: (m: EditorMeta): EditorMeta => {
+      const remap = <T,>(rec: Readonly<Record<number, T>>): Record<number, T> => {
+        const out: Record<number, T> = {}
+        for (const [k, v] of Object.entries(rec)) {
+          const n = Number(k)
+          if (n !== i) out[n > i ? n - 1 : n] = v
+        }
+        return out
+      }
+      return { ...m, atlasPositions: remap(m.atlasPositions), cursorByBoard: remap(m.cursorByBoard) }
+    },
+  })
+
+  it('undo of a board delete restores the cursors in the old numbering; redo brings back the renumbered ones', () => {
+    const store = storeWith(worldWithBoards(4))
+    for (const [b, x] of [[1, 11], [2, 22], [3, 33]] as const) {
+      store.getState().editor.switchBoard(b)
+      store.getState().editor.setCursor(x, 5)
+    }
+    store.getState().editor.switchBoard(0)
+    const before = store.getState().doc.meta.cursorByBoard
+    expect(before).toMatchObject({ 1: { x: 11, y: 5 }, 2: { x: 22, y: 5 }, 3: { x: 33, y: 5 } })
+    const op = deleteBoardAt(2)
+    store.getState().doc.apply('Delete board 2', op.world, { meta: op.meta })
+    expect(store.getState().doc.meta.cursorByBoard).toMatchObject({ 1: { x: 11, y: 5 }, 2: { x: 33, y: 5 } })
+    expect(store.getState().history.past[0].metaCursors).toBe(true)
+    store.getState().history.undo()
+    expect(store.getState().doc.world.boards).toHaveLength(4)
+    expect(store.getState().doc.meta.cursorByBoard).toMatchObject(before)
+    store.getState().editor.switchBoard(3)
+    expect(store.getState().editor.cursor).toEqual({ x: 33, y: 5 })
+    store.getState().editor.switchBoard(0)
+    store.getState().history.redo()
+    expect(store.getState().doc.world.boards).toHaveLength(3)
+    expect(store.getState().doc.meta.cursorByBoard).toMatchObject({ 1: { x: 11, y: 5 }, 2: { x: 33, y: 5 } })
+    expect(store.getState().doc.meta.cursorByBoard[3]).toBeUndefined()
+  })
+
+  it('a meta change that keeps the board numbering keeps the live cursors', () => {
+    const store = storeWith(worldWithBoards(2))
+    store.getState().doc.apply('Favourite', (w) => w, { meta: (m) => ({ ...m, favourites: [E.LION] }) })
+    expect(store.getState().history.past[0].metaCursors).toBeUndefined()
+    store.getState().editor.switchBoard(1)
+    store.getState().editor.setCursor(40, 9)
+    store.getState().editor.switchBoard(0)
+    store.getState().history.undo()
+    expect(store.getState().doc.meta.favourites).toEqual([])
+    expect(store.getState().doc.meta.cursorByBoard[1]).toEqual({ x: 40, y: 9 })
+  })
+
+  it('restoreMeta keeps the origin from the live meta either way', () => {
+    const live = { ...createDefaultMeta({ fileName: 'NEW.ZZT', mode: 'preserve' }), cursorByBoard: { 1: { x: 2, y: 2 } } }
+    const entry = { ...createDefaultMeta({ fileName: 'OLD.ZZT', mode: 'clean' }), cursorByBoard: { 2: { x: 3, y: 3 } } }
+    expect(restoreMeta(entry, live).cursorByBoard).toBe(live.cursorByBoard)
+    expect(restoreMeta(entry, live, true).cursorByBoard).toBe(entry.cursorByBoard)
+    expect(restoreMeta(entry, live, true).origin).toBe(live.origin)
+    expect(restoreMeta(undefined, live)).toBe(live)
   })
 })

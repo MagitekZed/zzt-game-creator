@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import type { CommandRegistry, KeySpec } from '../../state/commands'
 import { formatKeySpec } from '../../state/keymaps'
 import type { RootState } from '../../state/store'
-import type { KeymapPreset } from '../../state/types'
+import type { KeymapPreset, Screen } from '../../state/types'
 import type { MenuEntry, MenuItem } from '../primitives'
 
 /** One menu row: a command (label overrides the command title), a submenu, a separator, or a dynamic list. */
@@ -143,9 +143,19 @@ export const MENUS: readonly MenuDef[] = [
       { cmd: 'board.settings', label: 'Board settings' },
       {
         submenu: 'Add board',
+        // Same choices as the Boards tab's "+ Add ▾" (WP7 BoardMenu).
         items: [
           { cmd: 'board.add', label: 'Board with walls' },
-          { cmd: 'board.addLinked', label: 'Linked board…' },
+          { cmd: 'board.addEmpty', label: 'Empty board' },
+          {
+            submenu: 'Linked board',
+            items: [
+              { cmd: 'board.addLinkedNorth', label: 'North' },
+              { cmd: 'board.addLinkedSouth', label: 'South' },
+              { cmd: 'board.addLinkedWest', label: 'West' },
+              { cmd: 'board.addLinkedEast', label: 'East' },
+            ],
+          },
         ],
       },
       { cmd: 'board.duplicate', label: 'Duplicate board' },
@@ -192,6 +202,25 @@ export const MENUS: readonly MenuDef[] = [
   },
 ]
 
+/**
+ * Home has no world open (UI-SPEC §15.1): only File › New / Open / Open
+ * recent and the Help menu apply there. Everything else would act on the
+ * hidden, closed world.
+ */
+export const HOME_MENU_IDS: ReadonlySet<string> = new Set(['file', 'help'])
+const HOME_COMMANDS: ReadonlySet<string> = new Set(['file.new', 'file.open', 'file.openRecent'])
+
+/** Whether a menu command applies on a screen. */
+export function menuCommandOnScreen(screen: Screen, id: string): boolean {
+  if (screen === 'editor') return true
+  return HOME_COMMANDS.has(id) || id.startsWith('help.')
+}
+
+/** The top-level menus shown on a screen. */
+export function menusOnScreen<T extends { readonly id: string }>(screen: Screen, defs: readonly T[]): T[] {
+  return screen === 'editor' ? [...defs] : defs.filter((d) => HOME_MENU_IDS.has(d.id))
+}
+
 export interface BuildMenuEnv {
   readonly registry: CommandRegistry
   readonly state: RootState
@@ -211,7 +240,7 @@ export function shortcutLabel(registry: CommandRegistry, id: string, preset: Key
 function commandItem(env: BuildMenuEnv, id: string, label: string | undefined, args: unknown, key: string): MenuItem | null {
   const { registry } = env
   const cmd = registry.get(id)
-  if (!cmd) return null
+  if (!cmd || !menuCommandOnScreen(env.state.view.screen, id)) return null
   const init = { source: 'menu' as const, preset: env.preset, ...(args !== undefined ? { args } : {}) }
   if (!registry.isEnabled(id, init)) return null
   const item: MenuItem = {
@@ -283,7 +312,7 @@ export interface BuiltMenu {
 /** Build the menus of §2.4 for the current state; menus left empty are dropped. */
 export function buildMenus(env: BuildMenuEnv, defs: readonly MenuDef[] = MENUS): BuiltMenu[] {
   const out: BuiltMenu[] = []
-  for (const d of defs) {
+  for (const d of menusOnScreen(env.state.view.screen, defs)) {
     const items = tidySeparators(buildNodes(env, d.items, d.id))
     if (items.length > 0) out.push({ id: d.id, label: d.label, items })
   }
@@ -292,6 +321,6 @@ export function buildMenus(env: BuildMenuEnv, defs: readonly MenuDef[] = MENUS):
 
 /** Build one menu by id (the MenuBar builds a menu when it opens). */
 export function buildMenu(env: BuildMenuEnv, id: string): MenuEntry[] {
-  const d = MENUS.find((m) => m.id === id)
+  const d = menusOnScreen(env.state.view.screen, MENUS).find((m) => m.id === id)
   return d ? tidySeparators(buildNodes(env, d.items, d.id)) : []
 }

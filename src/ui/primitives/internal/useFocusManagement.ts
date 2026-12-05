@@ -27,6 +27,8 @@ export function useFocusManagement(
   const latest = useRef(options)
   const returnTo = useRef<HTMLElement | null>(null)
   const wasOpen = useRef(false)
+  /** The container element focus was moved into at open time. */
+  const openedIn = useRef<HTMLElement | null>(null)
 
   useLayoutEffect(() => {
     latest.current = options
@@ -43,8 +45,12 @@ export function useFocusManagement(
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true
-      returnTo.current = activeElement()
       const el = container.current
+      openedIn.current = el
+      const now = activeElement()
+      // Re-run while focus is already inside (StrictMode's simulated remount):
+      // keep the element focus came from, not one of our own.
+      if (!(now && el?.contains(now))) returnTo.current = now
       if (el && latest.current.autoFocus !== false) focusInitial(el, latest.current.initialFocus?.current)
     } else if (wasOpen.current) {
       wasOpen.current = false
@@ -54,10 +60,18 @@ export function useFocusManagement(
   }, [open, container])
 
   // Unmounted while open: the container is gone, so focus fell to <body>.
-  useLayoutEffect(
-    () => () => {
-      if (wasOpen.current) giveBack()
-    },
-    [],
-  )
+  // Deferred to after the commit and skipped while the container is still in
+  // the document: StrictMode (dev) runs this cleanup and then re-mounts the
+  // same container at once, and returning focus in between would blur a
+  // popover that closes on focus-out (it would close 2 ms after opening).
+  useLayoutEffect(() => {
+    return () => {
+      if (!wasOpen.current) return
+      const el = container.current ?? openedIn.current
+      queueMicrotask(() => {
+        if (el?.isConnected) return
+        giveBack()
+      })
+    }
+  }, [])
 }

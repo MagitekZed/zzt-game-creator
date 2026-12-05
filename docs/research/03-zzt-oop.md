@@ -1093,7 +1093,7 @@ The linter **must tokenise exactly like ZZT**: words via §1.3 (uppercase, 20-ch
 | L43 | ERROR | P | `#set`, `#clear` or `#if` whose flag word is empty (missing, or starting with a digit or punctuation). | §11, Q34 |
 | L44 | WARNING | P | Flag name longer than 20 characters (silently truncated, may collide). | §11 |
 | L45 | WARNING | P | `#set`/`#clear` of `NOT`, `ALLIGNED`, `CONTACT`, `BLOCKED`, `ENERGIZED` or `ANY`. | §7.1 |
-| L46 | WARNING | P | `#if` on a word that is a near-miss of a condition keyword (`ALIGNED`, `ALIGN`, `ALLIGN`, `ENERGISED`, `CONTACTS`, `BLOCK`). It is tested as a flag. | §7.1, Q24 |
+| L46 | WARNING | P | `#if` on a word that is a near-miss of a condition keyword (`ALIGNED`, `ALIGN`, `ALLIGN`, `ENERGISED`, `ENERGIZE`, `ENERGISE`, `CONTACTS`, `BLOCK`; `ENERGIZE`/`ENERGISE` → `ENERGIZED`: the built-in label is `:energize`, but `OopCheckCondition` only knows `ENERGIZED`). It is tested as a flag. | §7.1, Q24 |
 | L47 | WARNING | W | `#if FLAG` where `FLAG` is never `#set` anywhere in the world. Also `#clear FLAG` never set. | §11 |
 | L48 | STYLE | W | More than 10 distinct flag names are set in the world (possible slot-10 overwrite at runtime). | §11, Q24 |
 | L49 | WARNING | P | `#try` followed by a bare direction word (`N S E W I NORTH … SEEK RND …`) as its else-command. | Q15 |

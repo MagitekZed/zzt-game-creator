@@ -6,9 +6,9 @@
  */
 
 import type { Board, World } from '../../core/model'
-import { BOARD_HEIGHT, BOARD_TILES, BOARD_WIDTH, tileIndex } from '../../core/model'
+import { BOARD_HEIGHT, BOARD_TILES, BOARD_WIDTH, inBoard, tileIndex } from '../../core/model'
 import { E, elementUsesStat, getElement, isDefinedElement } from '../../core/elements'
-import { passageStats } from '../../core/ops'
+import { passageStats, statAt } from '../../core/ops'
 import type { CellPos, Rect, Selection, UiDiagnostic, UiLevel } from '../../state/types'
 import type { SelectionHandle } from '../tools/types'
 import { boardTitleText } from './exits'
@@ -181,6 +181,47 @@ export function problemMarkers(diags: readonly UiDiagnostic[], board: Board, ign
     if (cur === undefined || LEVEL_RANK[d.level] > LEVEL_RANK[cur]) best.set(i, d.level)
   }
   return [...best.entries()].map(([i, level]) => ({ x: (i % BOARD_WIDTH) + 1, y: Math.floor(i / BOARD_WIDTH) + 1, level }))
+}
+
+/**
+ * The cells a Blink wall's ray covers when it fires (UI-SPEC §10.2 inspect
+ * preview), following ELEMENTS.PAS ElementBlinkWallTick: from the wall it
+ * steps (StepX, StepY); Empty cells (and rays of this wall's colour already
+ * there) take the ray; a Destructible tile is destroyed first (its stat is
+ * removed, leaving its Under) and takes the ray when that leaves Empty; the
+ * player, the board edge or anything else stops it. Empty when (x, y) is not
+ * a Blink wall with a stat or its step is (0, 0).
+ */
+export function blinkRayCells(board: Board, x: number, y: number): CellPos[] {
+  const i = tileIndex(x, y)
+  if (i < 0 || board.elements[i] !== E.BLINK_WALL) return []
+  const si = statAt(board, x, y)
+  const st = si > 0 ? board.stats[si] : undefined
+  if (!st || (st.stepX === 0 && st.stepY === 0)) return []
+  const ray = st.stepX !== 0 ? E.BLINK_RAY_EW : E.BLINK_RAY_NS
+  const colour = board.colors[i]
+  const out: CellPos[] = []
+  let cx = x + st.stepX
+  let cy = y + st.stepY
+  while (inBoard(cx, cy) && out.length < BOARD_WIDTH + BOARD_HEIGHT) {
+    const j = tileIndex(cx, cy)
+    const el = board.elements[j]
+    if (el === E.EMPTY || (el === ray && board.colors[j] === colour)) {
+      out.push({ x: cx, y: cy })
+    } else if (el !== E.PLAYER && getElement(el).destructible) {
+      // BoardDamageTile: a stat is removed (RemoveStat restores its Under); a statless tile becomes Empty.
+      const k = statAt(board, cx, cy)
+      if (k === 0) break // DamageStat(0) hurts the player; the tile stays
+      const after = k > 0 ? board.stats[k].underElement : E.EMPTY
+      if (after !== E.EMPTY) break
+      out.push({ x: cx, y: cy })
+    } else {
+      break
+    }
+    cx += st.stepX
+    cy += st.stepY
+  }
+  return out
 }
 
 /** Indices of cells whose drawn attribute blinks (bit 7). */

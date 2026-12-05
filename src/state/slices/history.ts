@@ -12,7 +12,12 @@
  *   with `jumpTo(k)`.
  * - Coalescing (§16.1): a change whose `coalesceKey` equals the previous
  *   change's key, made within the coalesce window (800 ms by default) of it
- *   and with nothing to redo, merges into that entry.
+ *   and with nothing to redo, merges into that entry, which takes the newest
+ *   change's label (it describes the final state: "Object colour $1C").
+ * - Undo / redo / jump act only in the editor (view.screen 'editor'): on
+ *   Home the world kept in memory is detached from storage and must not
+ *   change. A read-only tab (another tab holds the world's lock, §15.3)
+ *   refuses them with a HUD.
  * - Depth: 500 entries or ~64 MB of estimated unique snapshot data, oldest
  *   dropped first.
  *
@@ -24,6 +29,8 @@ import type { Board, World } from '../../core/model'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
 import type { RootState, SliceCreator, StoreGet } from '../store'
 import type { CellPos, EditorMeta, Rect, Selection } from '../types'
+import { remapStatMeta } from '../validation/statRemap'
+import { refuseIfEditLocked } from './docLock'
 
 export const MAX_HISTORY = 500
 export const MAX_HISTORY_BYTES = 64 * 1024 * 1024
@@ -45,6 +52,22 @@ export interface HistoryEntry {
   readonly world: World
   /** Present only when the change modified doc.meta (apply opts.meta). */
   readonly meta?: EditorMeta
+  /**
+   * The change replaced doc.meta.cursorByBoard (a board operation renumbered
+   * the board-indexed records): undo/redo restores the entry's cursors with
+   * its atlas positions instead of keeping the live ones, whose board
+   * numbering no longer matches the restored world.
+   */
+  readonly metaCursors?: boolean
+  /**
+   * Present when the change renumbered boards (ApplyOptions.boardMap: board
+   * insert/delete/move/duplicate, new title screen). `boardMap[i]` is the
+   * index in `world` of the board numbered i on the other side of this entry
+   * (null: that board does not exist in `world`). Undo/redo use it to keep
+   * editor board references (current board, last board, inspected cell) on
+   * their board.
+   */
+  readonly boardMap?: BoardIndexTable
   /** Board the change affected (undo switches to it). */
   readonly boardIndex: number
   readonly view: ViewSnapshot
@@ -78,9 +101,61 @@ export type HistorySlice = HistoryState & HistoryActions
 
 export const EMPTY_HISTORY: HistoryState = Object.freeze({ past: [], future: [], bytes: 0 })
 
+/** A board renumbering as a table: `table[i]` is the new index of board i, or null when it is gone. */
+export type BoardIndexTable = readonly (number | null)[]
+
 // ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
+
+/** Tabulates a board index map (old index → new index or null) over `count` boards. */
+export function boardIndexTable(map: (i: number) => number | null, count: number): (number | null)[] {
+  return Array.from({ length: count }, (_, i) => map(i))
+}
+
+/** The inverse of a renumbering table, over `count` boards on its other side. */
+export function invertBoardTable(table: BoardIndexTable, count: number): (number | null)[] {
+  const out: (number | null)[] = Array.from({ length: count }, () => null)
+  table.forEach((to, from) => {
+    if (to !== null && to >= 0 && to < count) out[to] = from
+  })
+  return out
+}
+
+/**
+ * Editor board references after the boards were renumbered (xp-6/st-3): the
+ * current board, the last board, the inspected cell and an open placement
+ * prompt follow their board. A reference to a board that is gone is cleared;
+ * when the current board is gone the view moves to the board before it
+ * (with that board's remembered cursor).
+ */
+export function remapEditorBoards(editor: RootState['editor'], table: BoardIndexTable, boardCount: number, meta: EditorMeta): RootState['editor'] {
+  const map = (i: number): number | null => (i >= 0 && i < table.length ? (table[i] ?? null) : null)
+  const last = Math.max(0, boardCount - 1)
+  const mapped = map(editor.boardIndex)
+  const gone = mapped === null
+  const boardIndex = gone ? Math.max(0, Math.min(last, editor.boardIndex - 1)) : mapped
+  const lastMapped = editor.lastBoardIndex === null ? null : map(editor.lastBoardIndex)
+  const inspected = editor.inspected === null ? null : map(editor.inspected.boardIndex)
+  const prompt = editor.placementPrompt
+  const promptBoard = prompt === null ? null : map(prompt.ref.boardIndex)
+  const next = {
+    ...editor,
+    boardIndex,
+    lastBoardIndex: lastMapped === boardIndex ? null : lastMapped,
+    inspected: editor.inspected === null || inspected === null ? null : inspected === editor.inspected.boardIndex ? editor.inspected : { ...editor.inspected, boardIndex: inspected },
+    placementPrompt: prompt === null || promptBoard === null ? null : promptBoard === prompt.ref.boardIndex ? prompt : { ...prompt, ref: { ...prompt.ref, boardIndex: promptBoard } },
+  }
+  if (!gone) return next
+  return {
+    ...next,
+    cursor: meta.cursorByBoard[boardIndex] ?? editor.cursor,
+    selection: null,
+    shapeAnchor: null,
+    textCaret: null,
+    mode: editor.mode === 'text' ? 'normal' : editor.mode,
+  }
+}
 
 export function snapshotView(s: RootState): ViewSnapshot {
   return {
@@ -177,11 +252,20 @@ export function recordChange(h: HistoryState, entry: HistoryEntry, windowMs: num
   if (
     entry.coalesceKey !== undefined &&
     last !== undefined &&
+    entry.boardMap === undefined &&
+    last.boardMap === undefined &&
     last.coalesceKey === entry.coalesceKey &&
     h.future.length === 0 &&
     entry.updatedAt - last.updatedAt <= windowMs
   ) {
-    const merged: HistoryEntry = { ...last, updatedAt: entry.updatedAt, meta: last.meta ?? entry.meta }
+    const merged: HistoryEntry = {
+      ...last,
+      // The merged entry undoes both changes: name it after the final state.
+      label: entry.label,
+      updatedAt: entry.updatedAt,
+      meta: last.meta ?? entry.meta,
+      metaCursors: last.metaCursors === true || entry.metaCursors === true ? true : undefined,
+    }
     return { past: [...h.past.slice(0, -1), merged], future: [], bytes: h.bytes }
   }
   const futureBytes = h.future.reduce((n, e) => n + e.bytes, 0)
@@ -199,17 +283,30 @@ export function recordChange(h: HistoryState, entry: HistoryEntry, windowMs: num
 /**
  * The state patch for replacing the live world (and optionally meta): bumps
  * doc.rev, recomputes boardRevs, and keeps editor board references valid when
- * the board count changes. History is not touched.
+ * the board count changes. With `boardMap` (the boards were renumbered: old
+ * index → new index or null) the editor references follow their boards
+ * (remapEditorBoards) before the range clamp. Unless `remapStats` is false
+ * (the boards were renumbered, or `metaIn` is a snapshot already in the new
+ * world's numbering), stat-indexed meta follows renumbered stats
+ * (remapStatMeta). History is not touched.
  */
-export function worldChange(s: RootState, next: World, nextMeta: EditorMeta = s.doc.meta): Pick<RootState, 'doc' | 'editor'> {
+export function worldChange(
+  s: RootState,
+  next: World,
+  metaIn: EditorMeta = s.doc.meta,
+  boardMap?: BoardIndexTable,
+  remapStats: boolean = boardMap === undefined,
+): Pick<RootState, 'doc' | 'editor'> {
   const prev = s.doc.world
   if (next === prev) {
-    return { doc: nextMeta === s.doc.meta ? s.doc : { ...s.doc, meta: nextMeta }, editor: s.editor }
+    return { doc: metaIn === s.doc.meta ? s.doc : { ...s.doc, meta: metaIn }, editor: s.editor }
   }
+  // Ignored findings and line suppressions follow stats that were renumbered (rg-5).
+  const nextMeta = remapStats ? remapStatMeta(metaIn, prev, next) : metaIn
   const rev = s.doc.rev + 1
   const boardRevs = nextBoardRevs(prev, next, s.doc.boardRevs, rev)
   const last = Math.max(0, next.boards.length - 1)
-  let editor = s.editor
+  let editor = boardMap ? remapEditorBoards(s.editor, boardMap, next.boards.length, nextMeta) : s.editor
   if (editor.boardIndex > last || (editor.lastBoardIndex !== null && editor.lastBoardIndex > last) || (editor.inspected !== null && editor.inspected.boardIndex > last)) {
     const boardIndex = Math.min(editor.boardIndex, last)
     editor = {
@@ -223,10 +320,15 @@ export function worldChange(s: RootState, next: World, nextMeta: EditorMeta = s.
   return { doc: { ...s.doc, world: next, meta: nextMeta, rev, boardRevs }, editor }
 }
 
-/** Meta to restore from a history entry: its snapshot, keeping volatile fields (cursors, origin) from the live meta. */
-function restoreMeta(entryMeta: EditorMeta | undefined, live: EditorMeta): EditorMeta {
+/**
+ * Meta to restore from a history entry: its snapshot, keeping volatile fields
+ * from the live meta: the origin always, the per-board cursors unless the
+ * change renumbered them (`metaCursors`), when the live cursors are keyed by
+ * the other side's board numbering.
+ */
+export function restoreMeta(entryMeta: EditorMeta | undefined, live: EditorMeta, metaCursors = false): EditorMeta {
   if (!entryMeta) return live
-  return { ...entryMeta, cursorByBoard: live.cursorByBoard, origin: live.origin }
+  return { ...entryMeta, cursorByBoard: metaCursors ? entryMeta.cursorByBoard : live.cursorByBoard, origin: live.origin }
 }
 
 // ---------------------------------------------------------------------------
@@ -255,11 +357,16 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     const from = dir === 'undo' ? s.history.past : s.history.future
     const entry = from[from.length - 1]
     if (!entry) return null
+    // A renumbering entry: the counter-entry maps the other way, and its board is in the live numbering.
+    const back = entry.boardMap ? invertBoardTable(entry.boardMap, entry.world.boards.length) : undefined
+    const counterBoard = back ? (back[entry.boardIndex] ?? Math.max(0, entry.boardIndex - 1)) : entry.boardIndex
     const counter: HistoryEntry = {
       label: entry.label,
       world: s.doc.world,
       meta: entry.meta ? s.doc.meta : undefined,
-      boardIndex: entry.boardIndex,
+      metaCursors: entry.metaCursors,
+      boardMap: back,
+      boardIndex: counterBoard,
       // Where the user was when stepping: undo then redo returns there.
       view: snapshotView(s),
       ts: entry.ts,
@@ -270,7 +377,8 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
       dir === 'undo'
         ? { past: s.history.past.slice(0, -1), future: [...s.history.future, counter], bytes: s.history.bytes }
         : { past: [...s.history.past, counter], future: s.history.future.slice(0, -1), bytes: s.history.bytes }
-    const patch = worldChange(s, entry.world, restoreMeta(entry.meta, s.doc.meta))
+    // A meta snapshot (entry.meta) is already in the entry world's stat numbering.
+    const patch = worldChange(s, entry.world, restoreMeta(entry.meta, s.doc.meta, entry.metaCursors === true), entry.boardMap, entry.boardMap === undefined && entry.meta === undefined)
     set({ ...patch, history: { ...s.history, ...history } })
     return { entry, prevWorld: s.doc.world }
   }
@@ -308,20 +416,27 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     return true
   }
 
+  /** Undo/redo need the editor: on Home the in-memory world is detached and must not change. */
+  const inEditor = (): boolean => get().view.screen === 'editor'
+
   return {
     ...EMPTY_HISTORY,
 
     undo() {
+      if (!inEditor()) return false
       if (settle()) return true
+      if (refuseIfEditLocked(get)) return false
       return travel('undo', 1)
     },
 
     redo() {
+      if (!inEditor() || refuseIfEditLocked(get)) return false
       settle()
       return travel('redo', 1)
     },
 
     jumpTo(i: number) {
+      if (!inEditor() || refuseIfEditLocked(get)) return false
       settle()
       const h = get().history
       const total = h.past.length + h.future.length

@@ -3,7 +3,7 @@ import { createBoard } from '../../core/create'
 import { worldWithBoards } from '../../state/testUtils'
 import { createDefaultMeta } from '../../state/slices/doc'
 import { boardLabel, brdStem, filterFlag, filterWorldName, formatBytes, nextUntitledTitle, titleToBstr } from './names'
-import { deleteMap, insertMap, moveMap, remapMeta, remapRecord } from './indexMap'
+import { deleteMap, insertMap, moveMap, remapDiagnosticId, remapMeta, remapRecord, remapSuppressionKey, toTitleMap } from './indexMap'
 
 describe('names', () => {
   it('labels boards and finds the next free Untitled number', () => {
@@ -61,5 +61,33 @@ describe('index maps', () => {
     const out = remapMeta(meta, insertMap(1))
     expect(out.atlasPositions).toEqual({ 5: { x: 1, y: 1 } })
     expect(out.cursorByBoard).toEqual({ 5: { x: 2, y: 2 } })
+  })
+
+  it('maps a board to the title screen: it becomes 0, the boards before it move down one', () => {
+    expect([0, 1, 2, 3, 4].map(toTitleMap(3))).toEqual([1, 2, 3, 0, 4])
+  })
+
+  it('ignored findings and lint suppressions follow their board; those of a deleted board are dropped (st-13)', () => {
+    // Validator IDs: v|RULE|severity|board|stat|x,y[|shape][#n]; world findings ('w') never move.
+    expect(remapDiagnosticId('v|P-EXIT-2|warn|3|-|-,-|abc', deleteMap(1))).toBe('v|P-EXIT-2|warn|2|-|-,-|abc')
+    expect(remapDiagnosticId('v|S-POS-1|warn|3|4|10,5#2', insertMap(2))).toBe('v|S-POS-1|warn|4|4|10,5#2')
+    expect(remapDiagnosticId('v|W-HDR-2|warn|w|-|-,-|x', deleteMap(1))).toBe('v|W-HDR-2|warn|w|-|-,-|x')
+    expect(remapDiagnosticId('v|S-POS-1|warn|2|4|10,5', deleteMap(2))).toBeNull()
+    // Lint IDs: o|RULE|board|stat|x,y|lineHash.
+    expect(remapDiagnosticId('o|L30|2|1|5,5|zz', moveMap(2, 4))).toBe('o|L30|4|1|5,5|zz')
+    expect(remapSuppressionKey('oop:2:1:L30:zz', moveMap(2, 4))).toBe('oop:4:1:L30:zz')
+    expect(remapSuppressionKey('oop:2:1:L30:zz', deleteMap(2))).toBeNull()
+    const meta = {
+      ...createDefaultMeta(),
+      ignoredDiagnostics: ['v|S-POS-1|warn|3|4|10,5', 'v|S-POS-1|warn|1|4|10,5', 'v|W-HDR-2|warn|w|-|-,-|x'],
+      suppressions: ['oop:3:1:L30:zz', 'oop:1:2:L12:yy'],
+    }
+    const out = remapMeta(meta, deleteMap(1))
+    expect(out.ignoredDiagnostics).toEqual(['v|S-POS-1|warn|2|4|10,5', 'v|W-HDR-2|warn|w|-|-,-|x'])
+    expect(out.suppressions).toEqual(['oop:2:1:L30:zz'])
+    // Nothing board-indexed changed: the same arrays are kept.
+    const same = remapMeta(meta, insertMap(9))
+    expect(same.ignoredDiagnostics).toBe(meta.ignoredDiagnostics)
+    expect(same.suppressions).toBe(meta.suppressions)
   })
 })

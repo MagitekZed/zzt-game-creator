@@ -85,4 +85,14 @@ describe('WP8 commands (BUILD-PLAN §5)', () => {
     registry.run('file.close')
     expect(store.getState().files.prompt?.kind).toBe('close')
   })
+
+  it('a read-only tab (world edited in another tab) cannot export; Save stays on to explain why (st-4)', () => {
+    const { store, registry } = setup()
+    store.getState().view.setScreen('editor')
+    expect(registry.isEnabled('file.exportAs')).toBe(true)
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    expect(registry.isEnabled('file.exportAs')).toBe(false)
+    expect(registry.isEnabled('file.exportClean')).toBe(false)
+    expect(registry.isEnabled('file.save')).toBe(true)
+  })
 })

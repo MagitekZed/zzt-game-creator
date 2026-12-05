@@ -41,6 +41,11 @@ export interface ScopeInput {
   readonly editable: boolean
   /** Scopes of pushed key layers (popovers that keep focus on the board). */
   readonly layerScopes?: readonly Scope[]
+  /**
+   * No board is on screen (Home): board keys never fire, whatever has focus
+   * (after leaving the editor focus is on <body>, which would mean 'board').
+   */
+  readonly noBoard?: boolean
 }
 
 /** The active scope (§4.1 priority order). */
@@ -51,8 +56,9 @@ export function resolveScope(i: ScopeInput): Scope {
   for (const s of i.layerScopes ?? []) present.add(s)
   for (const s of i.domScopes) if (isScope(s)) present.add(s)
   if (i.editable && !present.has('code')) present.add('text')
-  for (const s of SCOPE_PRIORITY) if (present.has(s)) return s
-  if (present.has('global')) return 'global'
+  for (const s of SCOPE_PRIORITY) if (s !== 'board' && present.has(s)) return s
+  if (present.has('board') && !i.noBoard) return 'board'
+  if (present.has('global') || i.noBoard) return 'global'
   return 'board'
 }
 

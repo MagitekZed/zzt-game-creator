@@ -61,6 +61,13 @@ function describeRef(world: ReturnType<typeof getState>['doc']['world'], r: Boar
   return `${where} — passage at (${r.x}, ${r.y})`
 }
 
+/** "1 exit leads here." / "2 passages and 1 exit lead here." (the verb agrees with the total). */
+export function leadsHereText(passages: number, exits: number): string {
+  if (exits + passages === 0) return 'No exits or passages lead here.'
+  const what = [passages ? plural(passages, 'passage') : '', exits ? plural(exits, 'exit') : ''].filter(Boolean).join(' and ')
+  return `${what} ${exits + passages === 1 ? 'leads' : 'lead'} here.`
+}
+
 export function DeleteBoardDialog({ dialog, onClose }: BoardDialogProps) {
   const index = propBoard(dialog)
   const world = useStore((s) => s.doc.world)
@@ -80,10 +87,7 @@ export function DeleteBoardDialog({ dialog, onClose }: BoardDialogProps) {
     if (out.ok) onClose()
   }
 
-  const leads =
-    exits + passages === 0
-      ? 'No exits or passages lead here.'
-      : `${[passages ? plural(passages, 'passage') : '', exits ? plural(exits, 'exit') : ''].filter(Boolean).join(' and ')} lead here.`
+  const leads = leadsHereText(passages, exits)
 
   return (
     <Dialog

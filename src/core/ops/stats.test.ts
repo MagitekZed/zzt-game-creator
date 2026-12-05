@@ -15,13 +15,14 @@ import {
   freeStatSlots,
   moveStat,
   removeStat,
+  reorderStat,
   setStatCode,
   statAt,
   statTemplate,
   unbindStat,
   updateStat,
 } from './stats'
-import { boardWithStats, openBoard, snapshotBoard, stat, tileAt, withStat, withTile } from './testUtils'
+import { boardWithStats, loadDemo, openBoard, snapshotBoard, stat, tileAt, withStat, withTile } from './testUtils'
 
 describe('statAt (GAME.PAS GetStatIdAt)', () => {
   it('returns the lowest index at a position, -1 when none, and finds off-board stats', () => {
@@ -344,5 +345,100 @@ describe('code and #bind edits', () => {
     const b = bound()
     expect(bindStats(b, 3, 1)).toBe(b)
     expect(() => bindStats(b, 0, 1)).toThrow(RangeError)
+  })
+})
+
+describe('reorderStat (Expert "Move up/down in stat order")', () => {
+  const view = (b: ReturnType<typeof bound>): Array<[number, number, string, number]> =>
+    b.stats.map((s) => [s.x, s.bindIndex, s.code, s.dataPos])
+
+  it('moves a stat and shifts the ones in between; binds that stay backward are just renumbered', () => {
+    const b = bound()
+    const before = snapshotBoard(b)
+    const r = reorderStat(b, 4, 1)
+    expect(snapshotBoard(b)).toEqual(before)
+    expect(r.report.indexMap).toEqual([0, 2, 3, 4, 1])
+    expect(view(r.board)).toEqual([
+      [30, 0, '', 0],
+      [5, 0, 'B', 7],
+      [2, 0, 'A', 0],
+      [3, 2, '', 5],
+      [4, 3, '', 0],
+    ])
+    expect(r.report.bindsRenumbered).toEqual([3, 4])
+    expect(r.report.codeMoves).toEqual([])
+    // Tiles do not move: only the stat order changes.
+    expect(r.board.elements).toBe(b.elements)
+    expect(r.board.colors).toBe(b.colors)
+    expect(bindGroupOf(r.board, 4)).toEqual([2, 3, 4])
+  })
+
+  it('moving a bind owner below its members hands the code to the lowest member; every stat keeps its code and DataPos', () => {
+    const r = reorderStat(bound(), 1, 3)
+    expect(r.report.indexMap).toEqual([0, 3, 1, 2, 4])
+    expect(view(r.board)).toEqual([
+      [30, 0, '', 0],
+      [3, 0, 'A', 5],
+      [4, 1, '', 0],
+      [2, 1, '', 0],
+      [5, 0, 'B', 7],
+    ])
+    expect(r.report.codeMoves).toEqual([{ from: 1, to: 1 }])
+    expect(r.report.bindsRenumbered).toEqual([1, 2, 3])
+    for (const i of [1, 2, 3]) expect(codeOwnerOf(r.board, i)).toBe(1)
+  })
+
+  it('renumbers Leader/Follower so a centipede chain stays linked; -1 and out-of-range values are kept', () => {
+    let b = openBoard()
+    b = withStat(b, 10, 5, E.CENTIPEDE_HEAD, 0x0c, { follower: 2 })
+    b = withStat(b, 11, 5, E.CENTIPEDE_SEGMENT, 0x0c, { leader: 1, follower: 3 })
+    b = withStat(b, 12, 5, E.CENTIPEDE_SEGMENT, 0x0c, { leader: 2 })
+    b = withStat(b, 20, 5, E.LION, 0x0c, { follower: 99 })
+    const r = reorderStat(b, 3, 1)
+    const at = (x: number): number => r.board.stats.findIndex((s) => s.x === x)
+    const [head, mid, tail] = [at(10), at(11), at(12)]
+    expect([head, mid, tail]).toEqual([2, 3, 1])
+    expect(r.board.stats[head]).toMatchObject({ follower: mid, leader: -1 })
+    expect(r.board.stats[mid]).toMatchObject({ follower: tail, leader: head })
+    expect(r.board.stats[tail]).toMatchObject({ follower: -1, leader: mid })
+    expect(r.board.stats[4]).toMatchObject({ follower: 99, leader: -1 })
+    expect(r.report.linksRenumbered).toEqual([1, 2, 3])
+  })
+
+  it('keeps the player at 0, refuses read-only boards, and from === to changes nothing', () => {
+    const b = bound()
+    expect(() => reorderStat(b, 0, 2)).toThrow(RangeError)
+    expect(() => reorderStat(b, 2, 0)).toThrow(RangeError)
+    expect(() => reorderStat(b, 1, 5)).toThrow(RangeError)
+    expect(() => reorderStat({ ...b, parseError: 'truncated' }, 1, 2)).toThrow()
+    const same = reorderStat(b, 2, 2)
+    expect(same.board).toBe(b)
+    expect(same.report.indexMap).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('on every DEMO.ZZT board, each stat keeps its code, DataPos and link targets wherever it moves', () => {
+    const remapLink = (v: number, map: readonly number[]): number => (v >= 0 && v < map.length ? (map[v] as number) : v)
+    for (const b of loadDemo().boards) {
+      const n = b.stats.length
+      if (n < 3 || b.parseError !== undefined) continue
+      for (const [from, to] of [[1, n - 1], [n - 1, 1], [Math.floor(n / 2), 1], [1, Math.floor(n / 2)]] as const) {
+        if (from === to) continue
+        const r = reorderStat(b, from, to)
+        for (let i = 0; i < n; i++) {
+          const j = r.report.indexMap[i] as number
+          const was = b.stats[i] as Stat
+          const now = r.board.stats[j] as Stat
+          expect([now.x, now.y, now.dataPos]).toEqual([was.x, was.y, was.dataPos])
+          expect(statTemplate(r.board, j).code).toBe(statTemplate(b, i).code)
+          expect([now.follower, now.leader]).toEqual([remapLink(was.follower, r.report.indexMap), remapLink(was.leader, r.report.indexMap)])
+        }
+      }
+    }
+  })
+
+  it('Move up then Move down restores the order', () => {
+    const b = bound()
+    const back = reorderStat(reorderStat(b, 4, 3).board, 3, 4).board
+    expect(view(back)).toEqual(view(b))
   })
 })

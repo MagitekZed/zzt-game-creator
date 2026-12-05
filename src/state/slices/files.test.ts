@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bstrToUnicode } from '../../core/cp437'
 import { E } from '../../core/elements'
 import { parseWorld, serializeBrd } from '../../core/format'
@@ -11,9 +11,41 @@ import { MemoryKv } from '../persistence/kv'
 import { SessionTracker } from '../persistence/session'
 import { createChannelHub } from '../persistence/tabLock'
 import { demoBytes, memoryStorage, settle, startTestPersistence } from '../persistence/testUtils'
-import { savToWorld } from './files'
+import { downloadBytes } from '../persistence/fileAccess'
+import type { FsFileHandle } from '../persistence/fileAccess'
+import { RENAME_HINT_TOAST_ID, savToWorld } from './files'
 
+vi.mock('../persistence/fileAccess', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../persistence/fileAccess')>()),
+  downloadBytes: vi.fn(),
+}))
+
+beforeEach(() => vi.mocked(downloadBytes).mockClear())
 afterEach(() => stopPersistence())
+
+/** A File System Access handle whose writes fail, or wait for `gate` before finishing. */
+function fakeHandle(name: string, opts: { fail?: string; gate?: Promise<void>; written?: Uint8Array[] } = {}): FsFileHandle {
+  return {
+    kind: 'file',
+    name,
+    getFile: async () => new File([], name),
+    queryPermission: async () => 'granted',
+    createWritable: async () => {
+      if (opts.fail) throw new Error(opts.fail)
+      return {
+        write: async (data: BufferSource | Blob) => {
+          await opts.gate
+          opts.written?.push(new Uint8Array(data as ArrayBuffer))
+        },
+        close: async () => {},
+      }
+    },
+  }
+}
+
+function addBoard(store: AppStore, label = 'Add'): void {
+  store.getState().doc.apply(label, (w) => ({ ...w, boards: [...w.boards, createBoard('More')] }))
+}
 
 function name(store: AppStore): string {
   return bstrToUnicode(store.getState().doc.world.info.name)
@@ -370,5 +402,206 @@ describe('files slice: boards, versions, recovery, tabs', () => {
     await store.getState().files.deleteRecent(key)
     expect(store.getState().files.recent).toEqual([])
     expect(await (await runtime.repo())!.loadDoc(key)).toBeNull()
+  })
+})
+
+describe('files slice: saved state (st-1, st-2, st-4, st-10, st-11, bb-9)', () => {
+  it("'Download instead' after a failed in-place write really downloads, then marks the world saved", async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'castle' })
+    store.setState((s) => ({ files: { ...s.files, handle: fakeHandle('CASTLE.ZZT', { fail: 'disk is full' }) } }))
+    const r = await store.getState().files.save()
+    expect(r.status).toBe('failed')
+    expect(store.getState().files.savedRev).toBeNull()
+    const toast = store.getState().view.toasts.at(-1)
+    expect(toast?.message).toBe("Couldn't write CASTLE.ZZT: disk is full")
+    expect(toast?.actions?.[0].label).toBe('Download instead')
+    expect(downloadBytes).not.toHaveBeenCalled()
+    toast?.actions?.[0].run?.()
+    expect(downloadBytes).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(downloadBytes).mock.calls[0][1]).toBe('CASTLE.ZZT')
+    expect(vi.mocked(downloadBytes).mock.calls[0][0].length).toBeGreaterThan(512)
+    const s = store.getState()
+    expect(s.files.savedRev).toBe(s.doc.rev)
+    expect(s.view.toasts.some((t) => /^Downloaded CASTLE\.ZZT/.test(t.message))).toBe(true)
+  })
+
+  it("edits made before 'Download instead' stay unsaved; undoing them is the saved state again", async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'castle' })
+    const base = store.getState().doc.world
+    store.setState((s) => ({ files: { ...s.files, handle: fakeHandle('CASTLE.ZZT', { fail: 'disk is full' }) } }))
+    await store.getState().files.save()
+    const action = store.getState().view.toasts.at(-1)?.actions?.[0]
+    addBoard(store)
+    action?.run?.()
+    expect(downloadBytes).toHaveBeenCalledTimes(1)
+    expect(store.getState().files.savedWorld).toBe(base)
+    expect(store.getState().files.savedRev).not.toBe(store.getState().doc.rev)
+    store.getState().history.undo()
+    expect(store.getState().doc.world).toBe(base)
+    expect(store.getState().files.savedRev).toBe(store.getState().doc.rev)
+  })
+
+  it('a change made while the file is being written is not reported as saved (st-10)', async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'castle' })
+    let open!: () => void
+    const gate = new Promise<void>((r) => (open = r))
+    const written: Uint8Array[] = []
+    store.setState((s) => ({ files: { ...s.files, handle: fakeHandle('CASTLE.ZZT', { gate, written }) } }))
+    const base = store.getState().doc.world
+    const saving = store.getState().files.save()
+    await settle()
+    addBoard(store, 'Edit during the write')
+    open()
+    expect(await saving).toEqual({ status: 'saved', fileName: 'CASTLE.ZZT' })
+    expect(written).toHaveLength(1)
+    const s = store.getState()
+    expect(s.files.savedAt).not.toBeNull()
+    expect(s.files.savedRev).not.toBe(s.doc.rev)
+    expect(s.files.savedWorld).toBe(base)
+    s.history.undo()
+    expect(store.getState().files.savedRev).toBe(store.getState().doc.rev)
+  })
+
+  it('undo / redo back to the version in the file shows it as saved again (st-2)', async () => {
+    const store = createAppStore()
+    const { runtime } = await opened(store)
+    await store.getState().files.open({ name: 'DEMO.ZZT', data: demoBytes() })
+    const opened0 = store.getState().doc.world
+    addBoard(store)
+    expect(store.getState().files.savedRev).not.toBe(store.getState().doc.rev)
+    store.getState().history.undo()
+    expect(store.getState().doc.world).toBe(opened0)
+    expect(store.getState().files.savedRev).toBe(store.getState().doc.rev)
+    await runtime.autosave.flush()
+    await settle(10)
+    expect(store.getState().files.recent.find((r) => r.id === store.getState().files.currentKey)?.unsaved).toBe(false)
+    store.getState().history.redo()
+    expect(store.getState().files.savedRev).not.toBe(store.getState().doc.rev)
+  })
+
+  it('a read-only tab refuses Save, Save as and Export, and adds nothing to the version history (st-4)', async () => {
+    const store = createAppStore()
+    const { runtime } = await opened(store)
+    store.getState().files.newWorld({ name: 'SHARED' })
+    await settle(10)
+    const key = store.getState().files.currentKey!
+    const repo = (await runtime.repo())!
+    const snapsBefore = (await repo.listSnapshots(key)).length
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    expect((await store.getState().files.save()).status).toBe('blocked')
+    expect(store.getState().view.toasts.at(-1)?.message).toMatch(/SHARED is open in another tab/)
+    expect(store.getState().view.toasts.at(-1)?.actions?.[0].label).toBe('Edit here instead')
+    expect((await store.getState().files.saveAs({ name: 'OTHER', destination: 'download' })).status).toBe('blocked')
+    expect((await store.getState().files.exportClean({ name: 'COPY', destination: 'download' })).status).toBe('blocked')
+    expect(downloadBytes).not.toHaveBeenCalled()
+    expect(store.getState().files.savedRev).toBeNull()
+    await store.getState().files.snapshotNow('From the read-only tab')
+    await settle(10)
+    expect(await repo.listSnapshots(key)).toHaveLength(snapsBefore)
+  })
+
+  it("'Edit here instead' takes the saved state from the stored summary, not from this tab (st-11)", async () => {
+    const kv = new MemoryKv()
+    const hub = createChannelHub()
+    let t = 0
+    const now = () => ++t
+    const b = createAppStore()
+    const tb = startTestPersistence(b, { kv, hub, tabId: 'b', now })
+    await tb.runtime.ready
+    // B opens a world that is saved to a file.
+    await b.getState().files.open({ name: 'DEMO.ZZT', data: demoBytes() })
+    await settle(10)
+    const key = b.getState().files.currentKey!
+    expect(b.getState().files.savedRev).toBe(b.getState().doc.rev)
+    // Tab A owns it and stores unsaved edits.
+    const { TabLock } = await import('../persistence/tabLock')
+    const lockA = new TabLock({ tabId: 'a', channel: hub, now: () => 0, onChange: () => {}, beforeYield: async () => {} })
+    lockA.claim(key)
+    await settle()
+    expect(b.getState().files.lock).toBe('readonly')
+    const repo = (await tb.runtime.repo())!
+    const doc = (await repo.loadDoc(key))!
+    const summary = (await repo.getSummary(key))!
+    const edited = { ...doc.world, boards: [...doc.world.boards, createBoard('From A')] }
+    await repo.saveDoc(key, { world: edited, summary: { ...summary, unsaved: true } })
+    await b.getState().files.takeLock()
+    const s = b.getState()
+    expect(s.files.lock).toBe('owner')
+    expect(s.doc.world.boards).toHaveLength(edited.boards.length)
+    expect(s.files.savedRev).not.toBe(s.doc.rev)
+    lockA.close()
+  })
+
+  it('the rename hint follows the latest downloaded file name while it is showing (bb-9)', async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'DEMO' })
+    await store.getState().files.saveAs({ name: 'DEMO', destination: 'download', mode: 'clean' })
+    const hint = () => store.getState().view.toasts.filter((t) => t.id === RENAME_HINT_TOAST_ID)
+    expect(hint()).toHaveLength(1)
+    expect(hint()[0].message).toMatch(/'DEMO \(1\)\.ZZT', rename it to DEMO\.ZZT/)
+    await store.getState().files.saveAs({ name: 'QADEMO2', destination: 'download', mode: 'clean' })
+    expect(hint()).toHaveLength(1)
+    expect(hint()[0].message).toMatch(/'QADEMO2 \(1\)\.ZZT', rename it to QADEMO2\.ZZT/)
+    // Dismissed: later downloads do not bring it back.
+    store.getState().view.dismissToast(RENAME_HINT_TOAST_ID)
+    await store.getState().files.saveAs({ name: 'THIRD', destination: 'download', mode: 'clean' })
+    expect(hint()).toHaveLength(0)
+  })
+})
+
+describe('files slice: crash recovery and live tabs (st-12, bb-1)', () => {
+  async function crashedWorld(kv: MemoryKv, storage: ReturnType<typeof memoryStorage>) {
+    const s1 = createAppStore()
+    const t1 = startTestPersistence(s1, { kv, storage, tabId: 'old', now: () => 1000 })
+    await t1.runtime.ready
+    s1.getState().files.newWorld({ name: 'LIVE' })
+    await s1.getState().files.save()
+    addBoard(s1, 'Late')
+    await t1.runtime.autosave.flush()
+    await settle(10)
+    const key = s1.getState().files.currentKey!
+    new SessionTracker(storage, 'old', () => 1000).setWorld(key)
+    stopPersistence()
+    return key
+  }
+
+  it('a world still open in a live (throttled) tab is not offered for recovery', async () => {
+    const kv = new MemoryKv()
+    const storage = memoryStorage()
+    const key = await crashedWorld(kv, storage)
+    const hub = createChannelHub()
+    const { TabLock } = await import('../persistence/tabLock')
+    const alive = new TabLock({ tabId: 'old', channel: hub, onChange: () => {} })
+    alive.claim(key)
+    const s2 = createAppStore()
+    const t2 = startTestPersistence(s2, { kv, storage, hub, tabId: 'new', now: () => 1_000_000, probeMs: 50 })
+    await t2.runtime.ready
+    expect(s2.getState().files.recovery).toBeNull()
+    alive.close()
+  })
+
+  it('Discard never overwrites a world another live tab has open', async () => {
+    const kv = new MemoryKv()
+    const storage = memoryStorage()
+    const key = await crashedWorld(kv, storage)
+    const hub = createChannelHub()
+    const s2 = createAppStore()
+    const t2 = startTestPersistence(s2, { kv, storage, hub, tabId: 'new', now: () => 1_000_000, probeMs: 50 })
+    await t2.runtime.ready
+    expect(s2.getState().files.recovery?.key).toBe(key)
+    const { TabLock } = await import('../persistence/tabLock')
+    const alive = new TabLock({ tabId: 'other', channel: hub, onChange: () => {} })
+    alive.claim(key)
+    await s2.getState().files.discardRecovery()
+    expect(s2.getState().view.toasts.at(-1)?.message).toMatch(/open in another tab, so nothing was discarded/)
+    expect((await (await t2.runtime.repo())!.loadDoc(key))?.world.boards).toHaveLength(3)
+    alive.close()
   })
 })

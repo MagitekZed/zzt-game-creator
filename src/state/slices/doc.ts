@@ -23,6 +23,11 @@
  *   validation caches can key on it.
  * - `meta` (EditorMeta) changes through `setMeta` (not undoable) or through
  *   `apply(..., { meta })` (undoable together with the world change).
+ * - Multi-tab (UI-SPEC §15.3): while another tab holds this world's lock
+ *   (docLock.isEditLocked), `apply` and `begin` refuse with a HUD and change
+ *   nothing, and `update` without an open transaction is ignored. A
+ *   transaction that was already open when the lock was lost may finish
+ *   (its float or stroke is not left half-done).
  */
 
 import type { World } from '../../core/model'
@@ -32,7 +37,9 @@ import type { EditorMeta, WorldOrigin } from '../types'
 import {
   COALESCE_MS,
   EMPTY_HISTORY,
+  boardIndexTable,
   estimateSnapshotBytes,
+  invertBoardTable,
   inferBoardIndex,
   recordChange,
   snapshotView,
@@ -40,6 +47,7 @@ import {
 } from './history'
 import type { HistoryEntry, ViewSnapshot } from './history'
 import { editorStateForWorld } from './editor'
+import { isEditLocked, refuseIfEditLocked } from './docLock'
 
 export interface Transaction {
   readonly label: string
@@ -64,6 +72,14 @@ export interface ApplyOptions {
   readonly coalesceWindowMs?: number
   /** Undoable editor-metadata change made together with the world change. */
   readonly meta?: (m: EditorMeta) => EditorMeta
+  /**
+   * The change renumbers boards (insert, delete, move, duplicate, new title
+   * screen): old index → new index, or null for a deleted board. The editor's
+   * board references (current board, last board, inspected cell) follow their
+   * boards, also on undo and redo (HistoryEntry.boardMap). Such a change is
+   * never folded into an open placement prompt and never coalesced.
+   */
+  readonly boardMap?: (oldIndex: number) => number | null
 }
 
 export interface BeginOptions {
@@ -84,10 +100,11 @@ export interface DocState {
 export interface DocActions {
   /** Replace the document (open / new / restore). Clears history, resets editor navigation and closes code buffers. */
   loadWorld(world: World, meta?: Partial<EditorMeta>, origin?: WorldOrigin): void
-  /** One undoable change. Returns true when the world (or meta) changed. */
+  /** One undoable change. Returns true when the world (or meta) changed; false (with a HUD) in a read-only tab. */
   apply(label: string, fn: (w: World) => World, opts?: ApplyOptions): boolean
-  begin(label: string, coalesceKey?: string, opts?: BeginOptions): void
-  /** Live update inside the open transaction (without one it behaves like apply('Edit', fn)). */
+  /** Open a transaction. Returns false (with a HUD, nothing sealed) when the tab is read-only (§15.3 Multi-tab). */
+  begin(label: string, coalesceKey?: string, opts?: BeginOptions): boolean
+  /** Live update inside the open transaction (without one it behaves like apply('Edit', fn), ignored in a read-only tab). */
   update(fn: (w: World) => World): void
   /** Close the transaction; returns true when it produced a history entry (or merged into one). */
   commit(): boolean
@@ -174,8 +191,9 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     },
 
     apply(label, fn, opts = {}) {
+      if (refuseIfEditLocked(get)) return false
       const pre = get()
-      if (pre.doc.txn && pre.editor.placementPrompt) {
+      if (pre.doc.txn && pre.editor.placementPrompt && !opts.boardMap) {
         // Fold into the placement transaction (see module comment).
         const before = pre.doc.world
         const after = fn(before)
@@ -192,10 +210,14 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
       const metaAfter = opts.meta ? opts.meta(metaBefore) : metaBefore
       if (after === before && metaAfter === metaBefore) return false
       const now = Date.now()
+      // Renumbered boards: forward table for the live editor, its inverse on the entry (other side → `before`).
+      const forward = opts.boardMap && after !== before ? boardIndexTable(opts.boardMap, before.boards.length) : undefined
       const entry: HistoryEntry = {
         label,
         world: before,
         meta: metaAfter !== metaBefore ? metaBefore : undefined,
+        metaCursors: metaAfter !== metaBefore && metaAfter.cursorByBoard !== metaBefore.cursorByBoard ? true : undefined,
+        boardMap: forward ? invertBoardTable(forward, after.boards.length) : undefined,
         boardIndex: opts.boardIndex ?? inferBoardIndex(before, after, s.editor.boardIndex),
         view: snapshotView(s),
         ts: now,
@@ -204,13 +226,14 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
         bytes: estimateSnapshotBytes(before, after),
       }
       set((st) => ({
-        ...worldChange(st, after, metaAfter),
+        ...worldChange(st, after, metaAfter, forward),
         history: { ...st.history, ...recordChange(st.history, entry, opts.coalesceWindowMs ?? COALESCE_MS) },
       }))
       return true
     },
 
     begin(label, coalesceKey, opts = {}) {
+      if (refuseIfEditLocked(get)) return false
       seal()
       const s = get()
       const txn: Transaction = {
@@ -224,11 +247,14 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
         startedAt: Date.now(),
       }
       setDoc(() => ({ txn }))
+      return true
     },
 
     update(fn) {
       const s = get()
       if (!s.doc.txn) {
+        // Read-only tab: the refused begin already said why (a stroke calls update per cell).
+        if (isEditLocked(s)) return
         console.warn('doc.update() without an open transaction; recording it as a single change')
         get().doc.apply('Edit', fn)
         return

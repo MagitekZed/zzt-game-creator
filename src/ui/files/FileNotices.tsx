@@ -25,7 +25,7 @@ export function noticeText(n: FileNotice, worldName: string): string {
     case 'protected':
       return "This world was protected from ZZT's own editor. You can edit it here; the protection stays unless you remove it in World settings."
     case 'readonly':
-      return `${name} is open in another tab. Changes made here are not kept.`
+      return `${name} is open in another tab. It is read-only here.`
     case 'storageFull':
       return 'Browser storage is full — autosave paused. Save a .ZZT now.'
     case 'allowAccess':

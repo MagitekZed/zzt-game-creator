@@ -149,6 +149,19 @@ describe('canvas context menu (§4.7)', () => {
     expect(items.some((l) => l.startsWith('Follow exit north (2'))).toBe(true)
   })
 
+  it('Inspect acts like Ctrl+click: cursor there, inspected, Tile tab of an open right dock (§4.6)', () => {
+    const { store, registry } = setup()
+    store.getState().view.setLayout({ rightTab: 'stats', rightCollapsed: true })
+    const items = buildContextMenuItems(store.getState, registry, { x: 12, y: 7 })
+    const inspect = items.find((i): i is MenuItem => (i.type === undefined || i.type === 'item') && i.id === 'inspect')
+    inspect?.onSelect?.()
+    const s = store.getState()
+    expect(s.editor.cursor).toEqual({ x: 12, y: 7 })
+    expect(s.editor.inspected).toMatchObject({ boardIndex: 1, x: 12, y: 7 })
+    expect(s.view.layout.rightTab).toBe('tile')
+    expect(s.view.layout.rightCollapsed).toBe(false)
+  })
+
   it('never offers Delete or Move player on the player cell', () => {
     const { store, registry } = setup()
     const p = store.getState().doc.world.boards[1].stats[0]

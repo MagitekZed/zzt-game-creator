@@ -15,16 +15,16 @@ import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { MAX_BOARD_BYTES, MAX_BOARDS } from '../../core/model'
 import { boardBudget } from '../../core/validate'
 import { getState, useStore } from '../../state/store'
-import type { UiDiagnostic } from '../../state/types'
+import { selectBoardSummaries } from '../../state/validation/guards'
 import { Badge, Button, ContextMenu, Input, IconButton, MenuButton, Tooltip, cx } from '../primitives'
 import type { MenuEntry, Point } from '../primitives'
 import { BanIcon, ChevronDownIcon, DarkIcon, LEVEL_ICONS, MinimizeIcon, MoreIcon, PlusIcon, SearchIcon, TimerIcon, GripIcon } from '../icons'
 import { BoardThumbnail } from './BoardThumbnail'
-import { BoardLinksDialog, addBoardAndRename, addMenuItems, boardMenuItems, openBoard } from './BoardMenu'
+import { BoardLinksDialog, TitleScreenDialog, addBoardAndRename, addMenuItems, boardMenuItems, openBoard } from './BoardMenu'
 import { duplicateBoardAt, moveBoardTo, renameBoard } from './boardOps'
 import { onRenameRequest, takeRenameRequest } from './boardsUi'
 import { boardLabel, boardTitleText, formatBytes } from './names'
-import { problemSummary, problemText } from './problems'
+import { problemText } from './problems'
 import styles from './BoardsTab.module.css'
 
 const BOARD_LIMIT_REASON = `ZZT allows ${MAX_BOARDS} boards including the title screen`
@@ -58,7 +58,10 @@ export function BoardsTab() {
   const [renaming, setRenaming] = useState<number | null>(null)
   const [menu, setMenu] = useState<{ index: number; at: Point } | null>(null)
   const [links, setLinks] = useState<number | null>(null)
+  const [titleDialog, setTitleDialog] = useState(false)
   const [drag, setDrag] = useState<DragState | null>(null)
+  /** Ends the drag in progress without committing (pointercancel, unmount, a new press). */
+  const abortDrag = useRef<(() => void) | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
   const typeAhead = useRef<{ text: string; at: number }>({ text: '', at: 0 })
   const suppressClick = useRef(false)
@@ -90,6 +93,9 @@ export function BoardsTab() {
     take()
     return onRenameRequest(take)
   }, [])
+
+  // A drag never outlives the list: its window listeners and scroll loop go with it.
+  useEffect(() => () => abortDrag.current?.(), [])
 
   // Scroll the active row into view.
   useEffect(() => {
@@ -235,6 +241,7 @@ export function BoardsTab() {
   const startDrag = (e: ReactPointerEvent<HTMLDivElement>, index: number) => {
     if (e.button !== 0 || index === 0 || filter.trim() !== '' || renaming !== null) return
     if ((e.target as HTMLElement).closest('button, input')) return
+    abortDrag.current?.()
     const startY = e.clientY
     let state: DragState = { from: index, insertBefore: index, active: false }
     let lastY = startY
@@ -275,8 +282,10 @@ export function BoardsTab() {
       setDrag(state)
     }
     const end = (commit: boolean) => {
+      abortDrag.current = null
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
       window.removeEventListener('keydown', onKey, true)
       cancelAnimationFrame(raf)
       setDrag(null)
@@ -291,6 +300,8 @@ export function BoardsTab() {
       }
     }
     const onUp = () => end(true)
+    // The browser took the gesture over (touch scroll, pen lifted out of range): nothing is committed.
+    const onCancel = () => end(false)
     const onKey = (ev: globalThis.KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault()
@@ -300,7 +311,9 @@ export function BoardsTab() {
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
     window.addEventListener('keydown', onKey, true)
+    abortDrag.current = () => end(false)
   }
 
   const menuItems: MenuEntry[] = menu
@@ -308,6 +321,7 @@ export function BoardsTab() {
         index: menu.index,
         onRename: () => setRenaming(menu.index),
         onFindLinks: () => setLinks(menu.index),
+        onUseAsTitle: () => setTitleDialog(true),
       })
     : []
 
@@ -407,6 +421,7 @@ export function BoardsTab() {
       </div>
       <ContextMenu items={menuItems} position={menu?.at ?? null} onClose={() => setMenu(null)} aria-label={menu ? `Board ${menu.index} menu` : 'Board menu'} />
       {links !== null && <BoardLinksDialog index={links} onClose={() => setLinks(null)} />}
+      {titleDialog && <TitleScreenDialog onClose={() => setTitleDialog(false)} />}
     </div>
   )
 }
@@ -433,8 +448,6 @@ interface BoardRowProps {
   readonly onPointerDown: (e: ReactPointerEvent<HTMLDivElement>, index: number) => void
 }
 
-const SIZE_EMPTY: readonly UiDiagnostic[] = []
-
 export const BoardRow = memo(function BoardRow({
   index,
   current,
@@ -454,15 +467,14 @@ export const BoardRow = memo(function BoardRow({
 }: BoardRowProps) {
   const board = useStore((s) => s.doc.world.boards[index])
   const isStart = useStore((s) => s.doc.world.info.currentBoard === index)
-  const diags = useStore((s) => s.validation.byBoard[index] ?? SIZE_EMPTY)
-  const ignored = useStore((s) => s.doc.meta.ignoredDiagnostics)
+  // Every finding on the board (validator, located world findings and code lint), ignored ones excluded (§13.1, §14.1).
+  const problems = useStore((s) => selectBoardSummaries(s)[index] ?? null)
   const warnBytes = useStore((s) => s.prefs.meterThresholds.bytes)
   const budget = useMemo(() => (board ? boardBudget(board) : null), [board])
   if (!board || !budget) return null
   const title = boardTitleText(board)
   const label = boardLabel(board, index)
   const stats = board.stats.length - 1
-  const problems = problemSummary(diags, ignored)
   const readOnly = board.parseError !== undefined
   const sizeLevel = budget.bytes > MAX_BOARD_BYTES ? 'block' : budget.bytes >= warnBytes ? 'warn' : 'normal'
   const sizePct = Math.min(100, (budget.bytes / MAX_BOARD_BYTES) * 100)

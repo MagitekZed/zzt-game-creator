@@ -7,7 +7,7 @@ import { createDefaultMeta } from '../slices/doc'
 import { MemoryKv } from './kv'
 import { WorldRepository, summarize } from './repository'
 import { buildNewWorld } from './templates'
-import { SESSION_PREFIX, SessionTracker, collectCrashedSessions, readLastWorld } from './session'
+import { HIDDEN_STALE_MS, SESSION_PREFIX, STALE_MS, SessionTracker, collectCrashedSessions, readLastWorld } from './session'
 import { TabLock, createChannelHub } from './tabLock'
 import type { LockState } from './tabLock'
 import { AutosaveService } from './autosave'
@@ -72,7 +72,58 @@ describe('crash detection (§15.5)', () => {
   })
 })
 
+describe('crash detection: throttled background tabs (st-12)', () => {
+  it('a hidden tab gets a much longer staleness window than a visible one', () => {
+    const storage = memoryStorage()
+    const hidden = new SessionTracker(storage, 'hidden', () => 1000)
+    hidden.setWorld('world-h')
+    hidden.setHidden(true)
+    const visible = new SessionTracker(storage, 'visible', () => 1000)
+    visible.setWorld('world-v')
+    // One minute later (Chrome runs a hidden tab's timers about once a minute): only the visible tab is gone.
+    expect(collectCrashedSessions(storage, 1000 + 60_000)).toEqual([{ key: 'world-v', beat: 1000 }])
+    expect(collectCrashedSessions(storage, 1000 + HIDDEN_STALE_MS + 1)).toEqual([{ key: 'world-h', beat: 1000 }])
+    expect(STALE_MS).toBeLessThan(HIDDEN_STALE_MS)
+  })
+
+  it('a hidden tab that becomes visible again beats as visible', () => {
+    const storage = memoryStorage()
+    const t = new SessionTracker(storage, 'tab', () => 5)
+    t.setHidden(true)
+    expect(JSON.parse(storage.getItem(`${SESSION_PREFIX}tab`)!).hidden).toBe(true)
+    t.setHidden(false)
+    expect(JSON.parse(storage.getItem(`${SESSION_PREFIX}tab`)!).hidden).toBeUndefined()
+  })
+})
+
 describe('TabLock (§15.3 multi-tab)', () => {
+  it('probe: a live tab that has the world open answers, owner or read-only; nobody answers for a gone tab', async () => {
+    const hub = createChannelHub()
+    const a = new TabLock({ tabId: 'a', channel: hub, now: () => 1, onChange: () => {} })
+    const b = new TabLock({ tabId: 'b', channel: hub, now: () => 2, onChange: () => {} })
+    const asker = new TabLock({ tabId: 'c', channel: hub, onChange: () => {} })
+    a.claim('w')
+    b.claim('w')
+    await settle()
+    expect(a.currentState).toBe('owner')
+    expect(b.currentState).toBe('readonly')
+    expect(await asker.probe('w', 50)).toBe(true)
+    a.close()
+    expect(await asker.probe('w', 50)).toBe(true) // the read-only tab is alive too
+    b.close()
+    expect(await asker.probe('w', 20)).toBe(false)
+    expect(await asker.probe('other', 20)).toBe(false)
+    asker.close()
+    // A probe never changes who owns the world.
+    const c = new TabLock({ tabId: 'x', channel: hub, now: () => 1, onChange: () => {} })
+    c.claim('k')
+    const d = new TabLock({ tabId: 'y', channel: hub, onChange: () => {} })
+    expect(await d.probe('k', 50)).toBe(true)
+    expect(c.currentState).toBe('owner')
+    c.close()
+    d.close()
+  })
+
   it('makes a second tab read-only and lets it take the lock after the first flushed', async () => {
     const hub = createChannelHub()
     const states: Record<string, LockState> = {}
@@ -217,6 +268,17 @@ describe('AutosaveService (§15.5)', () => {
     store.getState().doc.apply('Edit 2', addBoard)
     await svc.flush()
     expect((await repo.loadDoc('k'))?.world.boards).toHaveLength(4)
+    svc.stop()
+  })
+
+  it('never adds a snapshot from a read-only tab (st-4)', async () => {
+    const { store, repo, svc } = setup()
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    await svc.snapshot('Saved AUTO.ZZT', undefined, { savedToFile: true })
+    expect(await repo.listSnapshots('k')).toEqual([])
+    store.setState((s) => ({ files: { ...s.files, lock: 'owner' } }))
+    await svc.snapshot('Manual')
+    expect((await repo.listSnapshots('k')).map((x) => x.reason)).toEqual(['Manual'])
     svc.stop()
   })
 

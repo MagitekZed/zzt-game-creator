@@ -214,6 +214,39 @@ describe('TipCard (UI-SPEC §18.5)', () => {
     expect(appStore.getState().view.layout.helpTopic).toBe('quirks#exits-one-way')
     expect(onboarding().tipsSeen).toContain('oneWayExit')
   })
+
+  it('a tip on a full-height dock sits beside it at its natural height, never over the Play button (rg-2)', () => {
+    const size = { w: window.innerWidth, h: window.innerHeight }
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    document.body.innerHTML = '<header data-region="topBar"><button data-play-button>Play</button></header><aside data-region="rightDock"></aside>'
+    const box = (x: number, y: number, width: number, height: number) =>
+      ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON: () => ({}) }) as DOMRect
+    vi.spyOn(document.querySelector('[data-region="topBar"]') as HTMLElement, 'getBoundingClientRect').mockReturnValue(box(0, 0, 1600, 44))
+    vi.spyOn(document.querySelector('[data-region="rightDock"]') as HTMLElement, 'getBoundingClientRect').mockReturnValue(box(1280, 44, 320, 856))
+    // jsdom has no layout: give the card its real size (300 × 180).
+    const ow = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'dialog' ? 300 : 0
+    })
+    const oh = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'dialog' ? 180 : 0
+    })
+    try {
+      render(<TipCard />)
+      act(() => tutorialStore.getState().queueTip('oneWayExit'))
+      const card = screen.getByRole('dialog', { name: 'Exits are one-way in ZZT' })
+      expect(parseFloat(card.style.top)).toBeGreaterThanOrEqual(44)
+      expect(parseFloat(card.style.left) + 300).toBeLessThanOrEqual(1280)
+      expect(parseFloat(card.style.getPropertyValue('--zgc-available'))).toBeGreaterThan(200)
+    } finally {
+      ow.mockRestore()
+      oh.mockRestore()
+      cleanup()
+      document.body.innerHTML = ''
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: size.w })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: size.h })
+    }
+  })
 })
 
 describe('spotlight targets', () => {

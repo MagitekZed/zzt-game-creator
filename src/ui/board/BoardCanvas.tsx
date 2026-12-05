@@ -148,6 +148,7 @@ function BoardCanvasImpl({
       style={{ width: (BOARD_PX_W * s) / ratio, height: (BOARD_PX_H * s) / ratio }}
       data-testid="BoardCanvas"
       data-scale={s}
+      data-blink={blinkMode}
       aria-hidden
     />
   )

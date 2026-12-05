@@ -384,6 +384,19 @@ function lintCard(p: CodeProblem, host: LintHost): HTMLElement {
   return el
 }
 
+/**
+ * Re-lint without a text change: the lint also depends on the world and on the
+ * suppressions in doc.meta ("Ignore on this line", Problems' Ignore). The lint
+ * plugin only re-runs when a transaction marks it dirty (docChanged or
+ * needsRefresh); forceLinting alone is a no-op when nothing is pending, so the
+ * host dispatches this effect first.
+ */
+export const relintEffect = StateEffect.define<null>()
+
+function wantsRelint(u: ViewUpdate): boolean {
+  return u.transactions.some((tr) => tr.effects.some((e) => e.is(relintEffect)))
+}
+
 /** Live lint, 250 ms after typing (§11.5). */
 export function zgcLinter(host: LintHost, delay = 250): Extension {
   return linter(
@@ -404,7 +417,7 @@ export function zgcLinter(host: LintHost, delay = 250): Extension {
         return d
       })
     },
-    { delay },
+    { delay, needsRefresh: wantsRelint },
   )
 }
 

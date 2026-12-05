@@ -267,6 +267,37 @@ export function moveBoard(world: World, from: number, to: number): BoardOpResult
   return { ok: true, world: out, index: to, report }
 }
 
+/**
+ * Makes board `index` the title screen by swapping it with board 0 (UI-SPEC
+ * §13.2 "Use another board as title screen…"). ZZT has no other notion of a
+ * title screen: it is simply board 0 of the file (GAME.PAS GameTitleLoop:
+ * `BoardChange(0)`, with the Monitor as stat 0's element). Every reference
+ * follows its board: passages (P3) and the starting board that pointed at 0
+ * now point at `index` and vice versa.
+ *
+ * Exits are the exception: exit value 0 means "no exit"
+ * (ELEMENTS.PAS ElementBoardEdgeTouch), so no exit can lead to the new board
+ * 0. Exits that led to board `index` become 0 and are listed in
+ * `report.cleared` (and `report.changed`) so the UI can tell the user which
+ * edges lost their destination; exits that were 0 stay "no exit". The
+ * result's `index` is 0, where the chosen board now is; the old title screen
+ * is at `index`. References inside read-only boards are listed in
+ * `report.unfixable`, as for moveBoard.
+ */
+export function swapTitleBoard(world: World, index: number): BoardOpResult {
+  const len = world.boards.length
+  assertRange(index, 0, len - 1, 'board index')
+  if (index === 0) return { ok: true, world, index: 0, report: EMPTY_BOARD_REPORT }
+  const boards = world.boards.slice()
+  boards[0] = world.boards[index] as Board
+  boards[index] = world.boards[0] as Board
+  const { world: out, report } = remapReferences(world, boards, (v, kind) => {
+    if (kind === 'exit') return v === index ? { to: 0, cleared: true } : { to: v }
+    return { to: v === 0 ? index : v === index ? 0 : v }
+  })
+  return { ok: true, world: out, index: 0, report }
+}
+
 export type ExitResult =
   | {
       readonly ok: true
