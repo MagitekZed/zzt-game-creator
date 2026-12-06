@@ -122,7 +122,7 @@ describe('author flow (integration)', () => {
     const ref = { boardIndex: 1, statIndex: si }
     get().code.openCode(ref)
     expect(get().code.panelOpen).toBe(true)
-    expect(get().code.buffers).toContainEqual(ref)
+    expect(get().code.buffers).toContainEqual(expect.objectContaining(ref))
     const program = '@guard\r#end\r:touch\rHalt! Who goes there?\r#end\r'
     const session = new CodeSession(get)
     expect(session.push(ref, program)).toBe('ok')

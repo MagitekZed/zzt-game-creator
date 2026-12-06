@@ -21,7 +21,17 @@ export function runAddMatchingPassage(boardIndex: number, statIndex: number): bo
     s.view.showHud({ text: r.error, kind: 'refusal' })
     return false
   }
-  const ok = applyWorld('Add matching passage', () => r.world, { boardIndex: r.dest })
+  const before = s.doc.world
+  // Computed again inside apply when sealing an open gesture changed the world first (never a stale result).
+  const ok = applyWorld(
+    'Add matching passage',
+    (w) => {
+      if (w === before) return r.world
+      const again = addMatchingPassage(w, boardIndex, statIndex)
+      return again.ok ? again.world : w
+    },
+    { boardIndex: r.dest },
+  )
   if (ok) {
     appStore.getState().view.toast({
       kind: 'success',

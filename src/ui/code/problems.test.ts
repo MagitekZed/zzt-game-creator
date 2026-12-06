@@ -70,11 +70,14 @@ describe('problemsFor', () => {
     const warn = problemsFor(text).find((p) => p.severity === 'warning')
     expect(warn).toBeDefined()
     const lineText = text.split('\n')[warn?.line ?? 0] ?? ''
-    const keys = [suppressionKey(2, 5, warn?.rule ?? '', lineText)]
-    const sup = suppressionsFor(text, keys, 2, 5)
+    const keys = [suppressionKey('pabcdefgh.5', warn?.rule ?? '', lineText)]
+    expect(keys[0]).toMatch(/^oop:pabcdefgh\.5:/)
+    const sup = suppressionsFor(text, keys, 'pabcdefgh.5')
     expect(sup).toEqual([{ rule: warn?.rule, line: warn?.line }])
     expect(problemsFor(text, { suppressions: sup }).some((p) => p.rule === warn?.rule && p.line === warn?.line)).toBe(false)
-    expect(suppressionsFor(text, keys, 2, 6)).toEqual([])
+    // Another program's keys (also one without identity, named by position) do not apply.
+    expect(suppressionsFor(text, keys, 'pabcdefgh.6')).toEqual([])
+    expect(suppressionsFor(text, keys, '2:5')).toEqual([])
     expect(lineHash('abc')).toBe(lineHash('abc'))
     expect(lineHash('abc')).not.toBe(lineHash('abd'))
   })

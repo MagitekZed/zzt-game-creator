@@ -12,14 +12,16 @@ import type { ByteString } from '../../core/model'
 import { resolveCode, tileIndex } from '../../core/model'
 import { E } from '../../core/elements'
 import { codeOwner, resolveSend } from '../../core/oop/context'
-import { ContextMenu, EmptyState, IconButton, MenuButton, cx } from '../primitives'
+import { Button, ContextMenu, EmptyState, IconButton, MenuButton, cx } from '../primitives'
 import type { MenuEntry } from '../primitives'
-import { CloseIcon, CodeIcon, MaximizeIcon, MinimizeIcon, MoreIcon } from '../icons'
+import { CloseIcon, CodeIcon, MaximizeIcon, MinimizeIcon, MoreIcon, WarningIcon } from '../icons'
 import { focusBoard, regionProps, scopeProps, useCommandKeyLabel } from '../input'
 import { getState, useStore } from '../../state/store'
 import { HUD_EDIT_LOCKED, selectIsEditLocked } from '../../state/selectors'
 import { registerPendingInput } from '../../state/pendingInput'
 import type { CodeBufferRef } from '../../state/slices/code'
+import { isProgramStat } from '../../state/slices/code'
+import { locateStat } from '../../state/identity'
 import { CP437_TO_UNICODE } from '../../core/cp437'
 import { ZztOopEditor } from './ZztOopEditor'
 import type { ZztOopEditorHooks } from './ZztOopEditor'
@@ -147,6 +149,50 @@ function MusicControl({ caret, onToggle, info }: { readonly caret: Signal<CaretI
   return <MusicPlayer onToggle={onToggle} canPlay={info().has(c.line - 1)} shortcut={keys || undefined} />
 }
 
+/**
+ * The notice over a parked buffer (its program is not in the world; the
+ * editor below stays, read-only, with the text it had). When the stat the
+ * tab was on is still in the world it runs another program now (bound to
+ * another object, or the change that gave it this program was undone): the
+ * notice says so and offers that program (vb0-4).
+ */
+function ParkedNotice({ bufferRef }: { readonly bufferRef: CodeBufferRef }) {
+  const sid = bufferRef.sid
+  const at = useStore((s) => {
+    const l = sid !== undefined ? locateStat(s.doc.world, sid) : null
+    return l && isProgramStat(s.doc.world.boards[l.boardIndex], l.statIndex) ? `${l.boardIndex}:${l.statIndex}` : ''
+  })
+  const current = useStore((s) => s.editor.boardIndex)
+  const name = bufferRef.label ?? 'This program'
+  if (at === '') {
+    return (
+      <div className={styles.banner} role="note" data-testid="CodeParked">
+        <span className={styles.bannerIcon}>
+          <WarningIcon size={14} />
+        </span>
+        <span className={styles.bannerText}>
+          <strong>{name} is no longer in the world.</strong> It was erased, cut or lifted by a Move. This tab comes back with it: Undo or Redo, place the move, or paste what you cut.
+        </span>
+      </div>
+    )
+  }
+  const [b, i] = at.split(':').map(Number) as [number, number]
+  const where = `#${i}${b !== current ? ` on board ${b}` : ''}`
+  return (
+    <div className={styles.banner} role="note" data-testid="CodeParked">
+      <span className={styles.bannerIcon}>
+        <WarningIcon size={14} />
+      </span>
+      <span className={styles.bannerText}>
+        <strong>This program of {name} is no longer in the world.</strong> The object ({where}) is still there but runs another program now: it was bound to another object, or the change that gave it this program was undone. Undo or Redo brings this tab back with the program.
+      </span>
+      <Button size="sm" variant="secondary" onClick={() => getState().code.openCode({ boardIndex: b, statIndex: i })}>
+        Show its current program
+      </Button>
+    </div>
+  )
+}
+
 export function CodePanel() {
   const buffers = useStore((s) => s.code.buffers)
   const active = useStore((s) => s.code.active)
@@ -162,7 +208,9 @@ export function CodePanel() {
   const si = ref?.statIndex ?? -1
   const board = useStore((s) => (bi >= 0 ? s.doc.world.boards[bi] : undefined))
   const stat = board?.stats[si]
-  const code = useMemo(() => (board && stat ? resolveCode(board, si) : ''), [board, stat, si])
+  // A parked buffer has no place in the world: its program's last bytes (shown unless the editor that showed it when it parked kept its text, br-2, f1-2).
+  const lastCode = ref?.parked === true ? (ref.lastCode ?? '') : undefined
+  const code = useMemo(() => lastCode ?? (board && stat ? resolveCode(board, si) : ''), [lastCode, board, stat, si])
   // Opaque board, or a read-only tab (§15.3 Multi-tab: another tab holds the world's lock).
   const locked = useStore(selectIsEditLocked)
   const readOnly = board?.parseError !== undefined || locked
@@ -170,6 +218,9 @@ export function CodePanel() {
   const tile = board && stat ? tileIndex(stat.x, stat.y) : -1
   const kind: 'object' | 'scroll' = board && tile >= 0 && board.elements[tile] === E.SCROLL ? 'scroll' : 'object'
   const validRef = ref !== null && stat !== undefined && si >= 1
+  // A parked buffer (its program is not in the world): the editor stays mounted, read-only, under a notice, so
+  // its text, caret and undo stay and nothing steals focus when the program comes back (vb0-1).
+  const parked = ref?.parked === true
 
   const root = useRef<HTMLDivElement | null>(null)
   const editorAnchor = useRef<HTMLDivElement | null>(null)
@@ -241,9 +292,13 @@ export function CodePanel() {
     getState().code.clearReveal()
   }, [controller, reveal, validRef, bi, si])
 
-  // Focus the editor when a buffer is opened or chosen on purpose (not on follow-selection re-targets).
+  // Focus the editor when a buffer is opened or chosen on purpose (focusSeq): not on follow-selection re-targets,
+  // and never because the editor (re)mounted or its program came back (a Move placed, Undo, a paste: vb0-1).
+  const focusedSeq = useRef(-1)
   useEffect(() => {
-    if (controller && validRef) controller.focus()
+    if (!controller || !(validRef || parked) || focusedSeq.current === focusSeq) return
+    focusedSeq.current = focusSeq
+    controller.focus()
   }, [controller, focusSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Commands reach the mounted editor through the bridge.
@@ -357,8 +412,8 @@ export function CodePanel() {
     { id: 'find', label: 'Find / replace…', shortcut: 'Ctrl+F', onSelect: () => controller?.openSearch() },
     { id: 'labels', label: 'Go to label…', shortcut: 'Alt+L', onSelect: () => setLabelPick(true) },
     { id: 'refs', label: 'Find all references', shortcut: 'Shift+F12', onSelect: () => setTimeout(() => getActive()?.findReferences(), 0) },
-    { id: 'rename', label: 'Rename label or @name…', shortcut: 'F2', disabled: readOnly, onSelect: () => setTimeout(() => getActive()?.rename(), 0) },
-    { id: 'char', label: 'Insert CP437 character…', shortcut: 'Alt+A', disabled: readOnly, onSelect: () => setCharPick(true) },
+    { id: 'rename', label: 'Rename label or @name…', shortcut: 'F2', disabled: readOnly || parked, onSelect: () => setTimeout(() => getActive()?.rename(), 0) },
+    { id: 'char', label: 'Insert CP437 character…', shortcut: 'Alt+A', disabled: readOnly || parked, onSelect: () => setCharPick(true) },
     { id: 'fix', label: 'Quick fix…', shortcut: 'Ctrl+.', onSelect: () => setTimeout(openFixes, 0) },
     { type: 'separator' },
     { id: 'close', label: 'Close this program', shortcut: 'Alt+W', onSelect: () => getState().code.closeBuffer(getState().code.active) },
@@ -398,25 +453,36 @@ export function CodePanel() {
         />
       </div>
       <CodeBufferChips />
-      {!validRef || !ref ? (
+      {!ref || !(validRef || parked) ? (
         <div className={styles.empty}>
           <EmptyState icon={<CodeIcon />} title="No program open" description="Select an object or scroll on the board and press Ctrl+E (or Enter) to edit its program." />
         </div>
       ) : (
         <>
-          <CodeHeader bufferRef={ref} readOnly={readOnly} />
-          <BindBanner bufferRef={ref} readOnly={readOnly} />
+          {/* The same element positions parked or not, so the editor stays mounted while its program is away. */}
+          {parked ? <ParkedNotice bufferRef={ref} /> : <CodeHeader bufferRef={ref} readOnly={readOnly} />}
+          {!parked && <BindBanner bufferRef={ref} readOnly={readOnly} />}
           <div className={styles.body}>
-            {maximized && <MiniBoard boardIndex={bi} />}
+            {maximized && !parked && <MiniBoard boardIndex={bi} />}
             <div className={styles.editorColumn} ref={editorAnchor}>
-              <ZztOopEditor bufferRef={ref} code={code} readOnly={readOnly} label={`Program of ${name}`} font={codeFont} hooks={hooks} onController={onController} />
-              {!readOnly && <EmptyTemplates caret={caret} onInsert={(t) => controller?.setText(t)} />}
+              <ZztOopEditor
+                bufferRef={ref}
+                code={code}
+                readOnly={readOnly || parked}
+                label={`Program of ${parked ? (ref.label ?? 'Object') : name}`}
+                font={codeFont}
+                hooks={hooks}
+                onController={onController}
+              />
+              {!readOnly && !parked && <EmptyTemplates caret={caret} onInsert={(t) => controller?.setText(t)} />}
             </div>
-            {outlineOpen && <OutlineColumn snapshot={snapshot} context={stableContext} onJump={jumpTo} />}
+            {outlineOpen && !parked && <OutlineColumn snapshot={snapshot} context={stableContext} onJump={jumpTo} />}
           </div>
-          <CodeProblemsStrip problems={problems} onGo={(p) => controller && (controller.reveal({ line: p.line + 1, col: p.from - controller.view.state.doc.line(Math.min(p.line + 1, controller.view.state.doc.lines)).from + 1, flash: false }), controller.focus())} />
-          <PreviewSection snapshot={snapshot} kind={kind} onHyperlink={onHyperlink} />
-          <CodeStatusLine caret={caret} boardIndex={bi} finalCr={hasFinalCr(code)} extra={<MusicControl caret={caret} onToggle={() => getActive()?.playMusic()} info={playLinesOf} />} />
+          {!parked && (
+            <CodeProblemsStrip problems={problems} onGo={(p) => controller && (controller.reveal({ line: p.line + 1, col: p.from - controller.view.state.doc.line(Math.min(p.line + 1, controller.view.state.doc.lines)).from + 1, flash: false }), controller.focus())} />
+          )}
+          {!parked && <PreviewSection snapshot={snapshot} kind={kind} onHyperlink={onHyperlink} />}
+          {!parked && <CodeStatusLine caret={caret} boardIndex={bi} finalCr={hasFinalCr(code)} extra={<MusicControl caret={caret} onToggle={() => getActive()?.playMusic()} info={playLinesOf} />} />}
           <RenameDialog
             request={rename?.request ?? null}
             initial={rename?.initial}

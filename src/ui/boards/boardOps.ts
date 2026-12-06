@@ -47,6 +47,8 @@ import type { RootState } from '../../state/store'
 import type { ApplyOptions } from '../../state/slices/doc'
 import { HUD_EDIT_LOCKED, isEditLocked } from '../../state/slices/docLock'
 import type { CellPos } from '../../state/types'
+import { withoutIdentity } from '../../state/identity'
+import { boardIdentityMap, copiedEntries, identityPresent } from '../../state/validation/identityKeys'
 import { deleteMap, insertMap, moveMap, remapMeta, toTitleMap } from './indexMap'
 import type { IndexMap } from './indexMap'
 import { boardLabel, nextUntitledTitle, titleToBstr } from './names'
@@ -288,7 +290,13 @@ export function addLinkedBoard(get: Get, from: number, dir: number, opts: Linked
 // Duplicate, delete, clear, move, rename, start board
 // ---------------------------------------------------------------------------
 
-/** Board ▸ Duplicate: the copy goes right after the source with its exits cleared (§13.2). */
+/**
+ * Board ▸ Duplicate: the copy goes right after the source with its exits
+ * cleared (§13.2). Its stats are new stats running new programs (their
+ * identities are stripped, state/identity.ts), so the source's ignores do not
+ * spread to the copy; a toast offers to copy them (exact, by stat position at
+ * duplication time; not undoable, like Ignore).
+ */
 export function duplicateBoardAt(get: Get, index: number): OpOutcome {
   const s = get()
   const world = s.doc.world
@@ -304,7 +312,7 @@ export function duplicateBoardAt(get: Get, index: number): OpOutcome {
     (w) => {
       const r = duplicateBoard(w, index, { atIndex: at })
       if (!r.ok) throw new Refusal(r.error)
-      const copy = r.world.boards[at]
+      const copy = withoutIdentity(r.world.boards[at] as Board)
       const label = boardLabel(copy, at)
       const titled = copy.parseError === undefined ? { ...copy, title: titleToBstr(`${label} (copy)`) } : copy
       return { world: replaceBoard(r.world, at, titled), value: r.index }
@@ -313,6 +321,7 @@ export function duplicateBoardAt(get: Get, index: number): OpOutcome {
   )
   if (!out.ok) return refused(get, out)
   follow(get, insertMap(at), before, out.value)
+  offerIgnoreCopies(get, index, out.value)
   if (hadExits) {
     const exits = src.info.exits.slice()
     get().view.toast({
@@ -322,6 +331,44 @@ export function duplicateBoardAt(get: Get, index: number): OpOutcome {
     })
   }
   return out
+}
+
+/** After Duplicate board: when the source has ignores about its stats or programs, offer to copy them to the copy's. */
+function offerIgnoreCopies(get: Get, source: number, copy: number): void {
+  const w = get().doc.world
+  const a = w.boards[source]
+  const b = w.boards[copy]
+  if (!a || !b) return
+  const map = boardIdentityMap(a, b)
+  const n = (m: Pick<RootState['doc']['meta'], 'ignoredDiagnostics' | 'suppressions'>): number => {
+    const c = copiedEntries(m, map)
+    return c.ignoredDiagnostics.length + c.suppressions.length
+  }
+  const count = n(get().doc.meta)
+  if (count === 0) return
+  get().view.toast({
+    kind: 'info',
+    message: `The copy is new objects: the ${plural(count, 'ignore')} of the original ${count === 1 ? 'does' : 'do'} not apply to it.`,
+    actions: [
+      {
+        label: `Copy ${plural(count, 'ignore')}`,
+        run: () => {
+          // Only onto copied stats that are still in the world (the duplicate may have been undone or deleted, vp0-6).
+          const world = get().doc.world
+          const live = new Map([...map].filter(([, to]) => identityPresent(world, to)))
+          if (live.size === 0) {
+            get().view.showHud({ text: 'The copy of the board is no longer in the world: there is nothing to copy the ignores to.', kind: 'info' })
+            return
+          }
+          get().doc.setMeta((m) => {
+            const c = copiedEntries(m, live)
+            if (c.ignoredDiagnostics.length + c.suppressions.length === 0) return m
+            return { ...m, ignoredDiagnostics: [...m.ignoredDiagnostics, ...c.ignoredDiagnostics], suppressions: [...m.suppressions, ...c.suppressions] }
+          })
+        },
+      },
+    ],
+  })
 }
 
 /** Toast action "Keep them": put the source's exits back on a duplicated board (a separate undo step). */
@@ -355,6 +402,9 @@ export function deleteBoardAt(get: Get, index: number, redirectPassagesTo = 0): 
   if (!world.boards[index]) return refused(get, { ok: false, error: 'That board does not exist.' })
   const before = s.editor.boardIndex
   const name = quote(world, index)
+  // The board's positional entries go with it (remapMeta, st-13). Entries about its stats and programs park, like
+  // Clear board, .BRD replace, erase and Cut (computed: their identities are not in the world), so any path that
+  // brings those stats back (undo, a version restore) attaches them again; Problems › Ignored can forget them (vb0-3).
   const out = applyOp(
     get,
     `Delete board ${index} ${name}`,

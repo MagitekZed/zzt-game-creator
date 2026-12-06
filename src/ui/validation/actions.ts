@@ -49,6 +49,11 @@ export function locate(get: () => RootState, d: UiDiagnostic): void {
 
 /** One sentence: where to change it when there is no button for it. */
 export function howToFix(d: UiDiagnostic): string {
+  if (d.parked) {
+    // A "no longer in the world" row (validation/parked.ts): nothing to change; it may be gone with its board (c1-3).
+    if (d.location.board !== undefined) return 'Locate shows where it was last. Undo or Redo brings it back, or Unignore forgets the ignore.'
+    return d.parkedDeletedBoard !== undefined ? 'Its board was deleted. Undo or Redo brings it back, or Unignore forgets the ignore.' : 'Undo or Redo brings it back, or Unignore forgets the ignore.'
+  }
   if (d.fixes.length > 0) return d.fixes.length === 1 ? `Use “${d.fixes[0].label}” below, or change it yourself.` : 'Use one of the fixes below, or change it yourself.'
   if (d.codeRef) return 'Locate opens the program at this line; edit it there.'
   if (d.location.board === undefined) return 'Locate opens World settings at the right field.'

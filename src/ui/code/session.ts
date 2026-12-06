@@ -17,6 +17,11 @@
  *
  * Bound stats share one code (S-CODE-6): `setStatCode` writes the group
  * owner's code, so every member sees the edit.
+ *
+ * Queued code names its program by identity (the buffer's pid / sid, as the
+ * code slice follows it): when the stroke closes, it is written to that
+ * program wherever it is now (code.followBufferRef), or dropped when the
+ * program left the world meanwhile; never into another stat.
  */
 
 import type { Board, ByteString, World } from '../../core/model'
@@ -28,7 +33,8 @@ import { resolveCode } from '../../core/model'
 import type { RootState } from '../../state/store'
 import type { Transaction } from '../../state/slices/doc'
 import type { CodeBufferRef } from '../../state/slices/code'
-import { remapBufferRef } from '../../state/slices/code'
+import { followBufferRef } from '../../state/slices/code'
+import { identifyRef, programIdAt } from '../../state/identity'
 import { pointerStore } from '../../state/slices/pointer'
 import { isEditLocked } from '../../state/slices/docLock'
 
@@ -78,9 +84,11 @@ export function sessionLabel(world: World, ref: CodeBufferRef): string {
   return `Edit program: ${programDisplayName(world.boards[ref.boardIndex], ref.statIndex)}`
 }
 
-/** Coalesce key of a program's sessions (a session sealed and resumed within 800 ms merges). */
+/** Coalesce key of a program's sessions (a session sealed and resumed within 800 ms merges): its program identity, else its owner's place. */
 export function sessionKey(world: World, ref: CodeBufferRef): string {
   const board = world.boards[ref.boardIndex]
+  const pid = programIdAt(board, ref.statIndex)
+  if (pid !== undefined) return `code:p${pid}`
   const owner = board && board.stats[ref.statIndex] ? codeOwnerOf(board, ref.statIndex) : ref.statIndex
   return `code:${ref.boardIndex}:${owner < 0 ? ref.statIndex : owner}`
 }
@@ -131,10 +139,11 @@ export class CodeSession {
     return this.queued.size > 0
   }
 
-  /** Writes `code` into the program of `ref` inside the session transaction. */
+  /** Writes `code` into the program of `ref` inside the session transaction ('missing' for a parked buffer). */
   push(ref: CodeBufferRef, code: ByteString): PushResult {
     this.drain()
     const s = this.get()
+    if (ref.parked) return 'missing'
     const board = s.doc.world.boards[ref.boardIndex]
     if (!board || !board.stats[ref.statIndex]) return 'missing'
     if (board.parseError !== undefined) return 'readonly'
@@ -157,7 +166,8 @@ export class CodeSession {
     // Another gesture (a stroke under the pointer) owns the open transaction: don't seal it; write the code after it.
     if (s.doc.txn && !this.open && this.gestureActive()) {
       this.queued.delete(key)
-      this.queued.set(key, { ref, code, world: s.doc.world })
+      // Named by its program's identity, so it is written to that program wherever the stroke leaves it.
+      this.queued.set(key, { ref: identifyRef(s.doc.world, ref), code, world: s.doc.world })
       this.waitForClose()
       return 'ok'
     }
@@ -197,7 +207,8 @@ export class CodeSession {
     this.stopWaiting()
     for (const q of items) {
       const s = this.get()
-      const ref = remapBufferRef(q.ref, q.world, s.doc.world)
+      const followed = followBufferRef(q.ref, q.world, s.doc.world)
+      const ref = followed && !followed.parked ? followed : null
       const board = ref ? s.doc.world.boards[ref.boardIndex] : undefined
       if (!ref || !board || !board.stats[ref.statIndex] || board.parseError !== undefined) continue
       if (resolveCode(board, ref.statIndex) === q.code) continue

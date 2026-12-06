@@ -23,6 +23,7 @@
 
 import { createStore } from 'zustand/vanilla'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
+import type { Board } from '../../core/model'
 import { unicodeCharToCp437, unicodeToBstr } from '../../core/cp437'
 import { typeText } from '../../core/ops'
 import { textElementForFg } from '../../state/slices/editor'
@@ -31,7 +32,7 @@ import type { CellPos } from '../../state/types'
 import { ensureToolsLayer, registerToolsLayerHandler } from './keyLayer'
 import { commitFloatChecked } from './selectionService'
 import type { GetState } from './shared'
-import { currentBoard, eraseAt, eraseColour, isPlayerCell, refuseIfReadOnly, replaceBoard, setPreview } from './shared'
+import { currentBoard, eraseAt, eraseColour, isPlayerCell, refuseIfReadOnly, replaceComputedBoard, setPreview } from './shared'
 import { toolPreviewStore } from './types'
 
 export interface TextModeState {
@@ -134,9 +135,11 @@ export function typeCharCode(get: GetState, code: number): boolean {
     advance(get, x)
     return false
   }
-  const res = typeText(board, x, y, String.fromCharCode(code & 0xff), currentTextElement(get))
+  const el = currentTextElement(get)
+  const res = typeText(board, x, y, String.fromCharCode(code & 0xff), el)
   if (res.board !== board) {
-    s.doc.apply('Type text', (w) => replaceBoard(w, bi, res.board), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
+    const redo = (b: Board): Board => typeText(b, x, y, String.fromCharCode(code & 0xff), el).board
+    s.doc.apply('Type text', (w) => replaceComputedBoard(w, bi, board, res.board, redo), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
   }
   advance(get, x)
   return res.report.written > 0
@@ -173,7 +176,8 @@ export function textBackspace(get: GetState): void {
   } else {
     const res = eraseAt(board, x - 1, y, eraseColour(s))
     if (res.board !== board) {
-      s.doc.apply('Type text', (w) => replaceBoard(w, bi, res.board), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
+      const redo = (b: Board): Board => eraseAt(b, x - 1, y, eraseColour(s)).board
+      s.doc.apply('Type text', (w) => replaceComputedBoard(w, bi, board, res.board, redo), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
     }
   }
   get().editor.moveCursor(-1, 0)
@@ -192,7 +196,8 @@ export function textDelete(get: GetState): void {
   }
   const res = eraseAt(board, x, y, eraseColour(s))
   if (res.board !== board) {
-    s.doc.apply('Type text', (w) => replaceBoard(w, bi, res.board), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
+    const redo = (b: Board): Board => eraseAt(b, x, y, eraseColour(s)).board
+    s.doc.apply('Type text', (w) => replaceComputedBoard(w, bi, board, res.board, redo), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
   }
 }
 
@@ -226,11 +231,13 @@ export function typeTextLines(get: GetState, text: string): number {
   const s = get()
   const bi = s.editor.boardIndex
   const el = currentTextElement(get)
-  let board = currentBoard(s)
+  const from = currentBoard(s)
+  let board = from
   let written = 0
   let skipped = 0
   let lastX = start.x
   let lastY = start.y
+  const typed: Array<{ x0: number; y: number; text: string }> = []
   lines.forEach((line, k) => {
     const y = start.y + k
     if (y > BOARD_HEIGHT) return
@@ -238,13 +245,16 @@ export function typeTextLines(get: GetState, text: string): number {
     skipped += Array.from(line).length - conv.value.length
     const x0 = k === 0 ? start.x : start.startX
     const res = typeText(board, x0, y, conv.value, el)
+    typed.push({ x0, y, text: conv.value })
     board = res.board
     written += res.report.written
     lastY = y
     lastX = Math.min(BOARD_WIDTH, x0 + res.report.written)
   })
   if (written > 0) {
-    s.doc.apply('Type text', (w) => replaceBoard(w, bi, board), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
+    const result = board
+    const redo = (b: Board): Board => typed.reduce((acc, t) => typeText(acc, t.x0, t.y, t.text, el).board, b)
+    s.doc.apply('Type text', (w) => replaceComputedBoard(w, bi, from, result, redo), { boardIndex: bi, coalesceKey: coalesceKey(), coalesceWindowMs: TEXT_SESSION_IDLE_MS })
   }
   const c = caret(get)
   get().editor.moveCursor(lastX - c.x, lastY - c.y)

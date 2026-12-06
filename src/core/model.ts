@@ -198,6 +198,22 @@ export interface Stat {
   bindIndex: number
   /** Original 33 bytes (pointer junk, unk1/unk2) for preserve mode. */
   raw?: Uint8Array
+  /**
+   * Editor identity of this stat (src/state/identity.ts): an opaque token,
+   * unique in the live document, that stays with the stat through every edit
+   * so editor metadata (ignored findings, line suppressions, code tabs, the
+   * inspected stat) can name the stat instead of its index. Never serialized
+   * (the format writers read named fields only) and never read by format,
+   * validate, oop or render. Object spreads keep it; core never invents one.
+   */
+  readonly id?: string
+  /**
+   * Editor identity of the program this stat owns (code owners only:
+   * `bindIndex` 0). Core moves it with the code when a bind group's code
+   * passes to another member (binds.takeProgram) and drops it when the stat
+   * starts a new program or becomes a bound member (binds.dropProgram).
+   */
+  readonly pid?: string
 }
 
 // ---------------------------------------------------------------------------

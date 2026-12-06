@@ -220,7 +220,7 @@ describe('Eyedropper (UI-SPEC §7.7)', () => {
     const obj = board(env).stats[3]
     const e = tool('eyedropper')
     e.onPointerDown(pev({ x: obj.x, y: obj.y }, { clickCount: 2 }), env.ctx)
-    expect(env.get().code.buffers).toEqual([{ boardIndex: 11, statIndex: 3 }])
+    expect(env.get().code.buffers).toEqual([expect.objectContaining({ boardIndex: 11, statIndex: 3 })])
     const before = env.get().editor.brush
     e.onPointerDown(pev({ x: obj.x, y: obj.y }, { alt: true, shift: true }), env.ctx)
     expect(env.get().editor.brush.element).toBe(before.element)

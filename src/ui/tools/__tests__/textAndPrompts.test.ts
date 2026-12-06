@@ -190,7 +190,7 @@ describe('Placement prompts (UI-SPEC §10.4)', () => {
     placeSingle(env.get, { x: 9, y: 9 }, 'palette')
     const si = statAt(board(env), 9, 9)
     expect(env.get().editor.inspected).toMatchObject({ x: 9, y: 9, statIndex: si })
-    expect(env.get().code.buffers).toEqual([{ boardIndex: 1, statIndex: si }])
+    expect(env.get().code.buffers).toEqual([expect.objectContaining({ boardIndex: 1, statIndex: si })])
   })
 
   it('a refused placement (player cell) opens nothing and adds no history', () => {

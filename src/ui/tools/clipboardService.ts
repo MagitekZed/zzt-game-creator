@@ -16,6 +16,19 @@
  *   characters skipped (toast with the count). In Text mode it is typed line
  *   by line instead (§7.8).
  *
+ * Stat identity (state/identity.ts): a Copy (and Ctrl+C of a float's clip)
+ * carries none, so pasting it makes new stats running new programs. A Cut
+ * marks its clip with a fresh token (`cut.token`) that it registers with the
+ * world the Cut produced (identity.registerCut), and keeps the cut stats'
+ * identities, also in the encoded clip (localStorage and the system
+ * clipboard: Ctrl+X then Ctrl+V goes through the decoded text/html clip).
+ * Every paste path ends in editor.pasteFloat, which keeps them only while
+ * that Cut is in effect in this document's history and no earlier paste of
+ * it that put the stats back is (identity.cutIsPastable): the first paste of
+ * a Cut puts the same stats back, so their ignores and code tabs follow them,
+ * also onto another board; a second paste, a paste after undoing the Cut, or
+ * one in another tab or after a reload is a copy.
+ *
  * Keyboard flow: the edit.copy / edit.cut / edit.paste commands do the
  * in-memory work and return false for key presses, so the browser goes on to
  * fire the native copy / cut / paste event that this service handles (the
@@ -33,6 +46,7 @@ import { createBoardInfo, createPlayerStat } from '../../core/create'
 import { tileGlyph } from '../../core/render'
 import type { Clip, ClipStat } from '../../core/ops'
 import { textElementForFg } from '../../state/slices/editor'
+import { IDENTITY_TOKEN, clipWithoutIdentity, mintId, registerCut } from '../../state/identity'
 import type { KeyEventLike } from '../../state/commands'
 import type { ToolClip } from './floatOps'
 import { asToolClip, copySelectionClip } from './floatOps'
@@ -79,11 +93,14 @@ interface ClipJson {
   readonly stats: readonly ClipStat[]
   readonly source?: { readonly worldId: string; readonly boardIndex: number }
   readonly playerCell?: number
+  /** A Cut: its token (its stats keep their `id` / `pid`, see the module comment). */
+  readonly cut?: { readonly token: string }
 }
 
-/** JSON for a clip (localStorage / data-zgc-clip). Code stays a ByteString (all code units <= 0xFF). */
+/** JSON for a clip (localStorage / data-zgc-clip). Code stays a ByteString (all code units <= 0xFF). Identities only for a Cut. */
 export function encodeClip(clip: Clip): string {
   const t = clip as ToolClip
+  const cut = t.cut !== undefined
   const j: ClipJson = {
     v: CLIP_VERSION,
     w: clip.w,
@@ -93,9 +110,13 @@ export function encodeClip(clip: Clip): string {
     mask: bytesToB64(clip.mask),
     elements: bytesToB64(clip.elements),
     colors: bytesToB64(clip.colors),
-    stats: clip.stats.map((s) => ({ ...s })),
+    stats: clip.stats.map((s) => {
+      const { id, pid, ...rest } = s
+      return cut ? { ...rest, ...(id !== undefined ? { id } : {}), ...(pid !== undefined ? { pid } : {}) } : rest
+    }),
     ...(t.source ? { source: { worldId: t.source.worldId, boardIndex: t.source.boardIndex } } : {}),
     ...(t.playerCell !== undefined ? { playerCell: t.playerCell } : {}),
+    ...(t.cut ? { cut: { token: t.cut.token } } : {}),
   }
   return JSON.stringify(j)
 }
@@ -130,6 +151,8 @@ function decodeStat(raw: unknown, n: number, w: number, h: number, k: number): C
     code: s.code,
     bindTo: s.bindTo as number,
     sharedOutside: s.sharedOutside === true,
+    ...(typeof s.id === 'string' && IDENTITY_TOKEN.test(s.id) ? { id: s.id } : {}),
+    ...(typeof s.pid === 'string' && IDENTITY_TOKEN.test(s.pid) ? { pid: s.pid } : {}),
   }
 }
 
@@ -153,7 +176,8 @@ export function decodeClip(json: string): ToolClip | null {
     }
     const src = j.source
     const source = src && typeof src.worldId === 'string' && isInt(src.boardIndex, 0, 255) ? { worldId: src.worldId, boardIndex: src.boardIndex } : undefined
-    return {
+    const cut = j.cut && typeof j.cut.token === 'string' && IDENTITY_TOKEN.test(j.cut.token) ? { token: j.cut.token } : undefined
+    const decoded: ToolClip = {
       w: j.w,
       h: j.h,
       x: j.x,
@@ -164,7 +188,10 @@ export function decodeClip(json: string): ToolClip | null {
       stats,
       ...(source ? { source } : {}),
       playerCell: isInt(j.playerCell, -1, n - 1) ? j.playerCell : -1,
+      ...(cut ? { cut } : {}),
     }
+    // Identities mean something only for a Cut.
+    return cut ? decoded : clipWithoutIdentity(decoded)
   } catch {
     return null
   }
@@ -370,16 +397,23 @@ export function copyToClipboard(get: GetState, opts: { cut?: boolean } = {}): To
   const sel = s.editor.selection
   let clip: ToolClip | null = null
   if (sel && sel.bounds) {
-    clip = copySelectionClip(currentBoard(s), sel, { worldId: s.doc.worldId, boardIndex: s.editor.boardIndex })
+    const copied = copySelectionClip(currentBoard(s), sel, { worldId: s.doc.worldId, boardIndex: s.editor.boardIndex })
+    // A Cut keeps the stats' identities for its first paste while it is in effect; a Copy is new stats.
+    clip = opts.cut ? { ...copied, cut: { token: mintId() } } : clipWithoutIdentity(copied)
   } else if (s.editor.float) {
-    clip = asToolClip(s.editor.float.clip)
+    // Copying a float's clip copies: never the float's own stats.
+    const f = asToolClip(s.editor.float.clip)
+    clip = f ? clipWithoutIdentity(f) : null
   }
   if (!clip) return null
   setClipboardClip(clip)
   pendingWrite = { entry: internal as ClipEntry, at: Date.now() }
   if (opts.cut && sel && sel.bounds) {
     if (refuseIfReadOnly(get)) return clip
+    const before = get().doc.world
     deleteSelection(get, sel, `Cut ${clip.w}×${clip.h}`)
+    // The Cut's token is pastable only while the world it produced stands (undo of the Cut ends it).
+    if (clip.cut && get().doc.world !== before) registerCut(clip.cut.token, get().doc.world)
   }
   const n = clip.stats.length
   get().view.showHud({ text: `${opts.cut ? 'Cut' : 'Copied'} ${clip.w} × ${clip.h}${n ? ` · ${n} stat${n === 1 ? '' : 's'}` : ''}`, kind: 'info', durationMs: 1200 })

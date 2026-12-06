@@ -137,6 +137,25 @@ export function Toasts({ toasts, onDismiss, max = 3, 'aria-label': ariaLabel = '
     // visibleKey captures the identity of `visible`.
   }, [visibleKey])
 
+  // The pause follows pointer and focus events, but a toast that leaves (its action or × clicked) takes the pointer
+  // and the focus with it without a pointerleave or a blur. So whenever the stack changes the pause is read again
+  // from the DOM: a toast that is not leaving is hovered, or holds the focus (br-4).
+  const regionRef = useRef<HTMLDivElement | null>(null)
+  const shownKey = shown.map((s) => `${s.leaving ? '-' : '+'}${s.item.id}`).join('\u0000')
+  useEffect(() => {
+    const el = regionRef.current
+    if (!el) return
+    let hovered = false
+    try {
+      hovered = el.querySelector('[data-state="open"]:hover') !== null
+    } catch {
+      hovered = false
+    }
+    const active = typeof document === 'undefined' ? null : document.activeElement
+    const focused = active !== null && el.contains(active) && active.closest('[data-state="closed"]') === null
+    setPaused(hovered || focused)
+  }, [shownKey])
+
   // Drop leaving toasts after their exit animation.
   const leavingKey = shown.filter((s) => s.leaving).map((s) => s.item.id).join('\u0000')
   useEffect(() => {
@@ -170,6 +189,7 @@ export function Toasts({ toasts, onDismiss, max = 3, 'aria-label': ariaLabel = '
   return (
     <Portal>
       <div
+        ref={regionRef}
         role="region"
         aria-label={ariaLabel}
         aria-live="polite"

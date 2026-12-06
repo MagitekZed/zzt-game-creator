@@ -7,7 +7,13 @@ import { setExit } from '../../core/ops'
 import { storeWith, withStat, withTile, worldWithBoards } from '../testUtils'
 import { deleteBoardAt, duplicateBoardAt, moveBoardTo, useAsTitleScreen } from '../../ui/boards/boardOps'
 import type { AppStore } from '../store'
-import { MAX_CODE_BUFFERS, programRefAt, remapBufferRef } from './code'
+import { MAX_CODE_BUFFERS, followBufferRef, programRefAt } from './code'
+import type { CodeBufferRef } from './code'
+import { ensureIdentity, identifyRef } from '../identity'
+
+/** A buffer's location (buffers also carry the identities they follow). */
+const loc = (r: CodeBufferRef | undefined | null): { boardIndex: number; statIndex: number } | undefined => (r ? { boardIndex: r.boardIndex, statIndex: r.statIndex } : undefined)
+const locs = (rs: readonly CodeBufferRef[]): Array<{ boardIndex: number; statIndex: number } | undefined> => rs.map(loc)
 
 /** Board 1 gets objects at (10,5), (12,5), (14,5) = stats 1..3 (stat 0 is the player). */
 function worldWithObjects(): World {
@@ -38,7 +44,7 @@ describe('code slice: buffers (§11.1)', () => {
     const c = () => store.getState().code
     c().openCode({ boardIndex: 1, statIndex: 1 })
     expect(c().panelOpen).toBe(true)
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 1 }])
     c().openCode({ boardIndex: 1, statIndex: 2 }, { line: 3 })
     expect(c().active).toBe(1)
     expect(c().reveal).toEqual({ line: 3 })
@@ -62,7 +68,7 @@ describe('code slice: buffers (§11.1)', () => {
     expect(c().buffers).toHaveLength(MAX_CODE_BUFFERS)
     expect(c().buffers.some((b) => b.statIndex === 2)).toBe(false)
     expect(c().buffers.some((b) => b.statIndex === 1)).toBe(true)
-    expect(c().buffers[c().active]).toEqual({ boardIndex: 1, statIndex: 9 })
+    expect(loc(c().buffers[c().active])).toEqual({ boardIndex: 1, statIndex: 9 })
   })
 
   it('closing buffers activates the most recently used one and closes the panel at the end', () => {
@@ -74,10 +80,10 @@ describe('code slice: buffers (§11.1)', () => {
     c().setActive(0)
     c().setActive(2)
     c().closeBuffer(2)
-    expect(c().buffers[c().active]).toEqual({ boardIndex: 1, statIndex: 1 })
+    expect(loc(c().buffers[c().active])).toEqual({ boardIndex: 1, statIndex: 1 })
     c().closeBuffer(0)
     c().closeBuffer(0)
-    expect(c().buffers).toEqual([])
+    expect(locs(c().buffers)).toEqual([])
     expect(c().panelOpen).toBe(false)
     expect(c().active).toBe(-1)
   })
@@ -108,7 +114,7 @@ describe('code slice: buffers (§11.1)', () => {
     c().showReferences({ kind: 'label', word: 'TOUCH', boardIndex: 1, scope: 'board' })
     expect(store.getState().view.layout.drawer).toMatchObject({ open: true, tab: 'references' })
     store.getState().doc.loadWorld(worldWithObjects())
-    expect(c().buffers).toEqual([])
+    expect(locs(c().buffers)).toEqual([])
     expect(c().references).toBeNull()
     c().openCode({ boardIndex: 1, statIndex: 2 })
     expect(c().touched).toHaveLength(1)
@@ -116,22 +122,31 @@ describe('code slice: buffers (§11.1)', () => {
 })
 
 describe('code slice: buffers follow document changes', () => {
-  it('re-maps a buffer when a lower stat is removed, and closes it when its stat is removed', () => {
+  it('re-maps a buffer when a lower stat is removed, and parks it while its program is not in the world', () => {
     const store = storeWith(worldWithObjects())
     const c = () => store.getState().code
     c().openCode({ boardIndex: 1, statIndex: 3 })
     c().openCode({ boardIndex: 1, statIndex: 2 })
     store.getState().doc.apply('Erase', (w) => mapBoard(w, 1, (b) => removeStat(b, 1).board))
-    expect(c().buffers).toEqual([
+    expect(locs(c().buffers)).toEqual([
       { boardIndex: 1, statIndex: 2 },
       { boardIndex: 1, statIndex: 1 },
     ])
     store.getState().doc.apply('Erase', (w) => mapBoard(w, 1, (b) => eraseTile(b, 12, 5).board))
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
-    expect(c().active).toBe(0)
-    // Undo brings the object back at its old index; the closed buffer stays closed.
+    // The erased object's tab is parked (greyed, read-only, nothing can be written through it), not closed.
+    expect(locs(c().buffers)).toEqual([
+      { boardIndex: 1, statIndex: 1 },
+      { boardIndex: -1, statIndex: -1 },
+    ])
+    expect(c().buffers[1]).toMatchObject({ parked: true, label: '@obj12' })
+    expect(c().active).toBe(1)
+    // Undo brings the object (its program) back: the tab follows it there.
     store.getState().history.undo()
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 2 }])
+    expect(locs(c().buffers)).toEqual([
+      { boardIndex: 1, statIndex: 2 },
+      { boardIndex: 1, statIndex: 1 },
+    ])
+    expect(c().buffers.some((b) => b.parked)).toBe(false)
   })
 
   it('follows its stat through an Expert stat reorder, and back on undo, also when the reorder rewrote both stats (xp-23)', () => {
@@ -149,9 +164,9 @@ describe('code slice: buffers follow document changes', () => {
     expect(board().stats[2].x).toBe(10)
     // Each buffer still shows the same object (obj10, obj14, obj12); the active one is obj12.
     expect(c().buffers.map((r) => board().stats[r.statIndex].x)).toEqual([10, 14, 12])
-    expect(c().buffers[c().active]).toEqual({ boardIndex: 1, statIndex: 1 })
+    expect(loc(c().buffers[c().active])).toEqual({ boardIndex: 1, statIndex: 1 })
     store.getState().history.undo()
-    expect(c().buffers).toEqual([
+    expect(locs(c().buffers)).toEqual([
       { boardIndex: 1, statIndex: 1 },
       { boardIndex: 1, statIndex: 3 },
       { boardIndex: 1, statIndex: 2 },
@@ -164,7 +179,7 @@ describe('code slice: buffers follow document changes', () => {
     c().openCode({ boardIndex: 1, statIndex: 2 })
     store.getState().doc.apply('Code', (w) => mapBoard(w, 1, (b) => setStatCode(b, 2, '@x\r')))
     store.getState().doc.apply('Move', (w) => mapBoard(w, 1, (b) => moveStat(b, 2, 30, 10)))
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 2 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 2 }])
   })
 
   it('follows board index shifts (board deleted before it, board added)', () => {
@@ -172,26 +187,29 @@ describe('code slice: buffers follow document changes', () => {
     const c = () => store.getState().code
     c().openCode({ boardIndex: 1, statIndex: 1 })
     store.getState().doc.apply('Add board', (w) => okWorld(addBoard(w)), { boardIndex: 3 })
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 1 }])
     c().openCode({ boardIndex: 2, statIndex: 0 })
     store.getState().doc.apply('Delete board', (w) => okWorld(deleteBoard(w, 2)))
     // Board 2 had no program buffer (stat 0 is the player); board 1 stays.
     expect(c().buffers.some((b) => b.boardIndex === 1 && b.statIndex === 1)).toBe(true)
   })
 
-  it('remapBufferRef: board deleted before the buffer board shifts its index', () => {
+  it('followBufferRef: a board deleted before the buffer board shifts its index (the program is found by identity)', () => {
     let w = worldWithBoards(4)
     w = withTile(w, 3, 5, 5, E.OBJECT, 0x0f)
     w = withStat(w, 3, { x: 5, y: 5, code: '@a\r' })
+    w = ensureIdentity(null, w)
     const next = okWorld(deleteBoard(w, 1))
-    expect(remapBufferRef({ boardIndex: 3, statIndex: 1 }, w, next)).toEqual({ boardIndex: 2, statIndex: 1 })
+    expect(loc(followBufferRef(identifyRef(w, { boardIndex: 3, statIndex: 1 }), w, next))).toEqual({ boardIndex: 2, statIndex: 1 })
   })
 
-  it('remapBufferRef: replaced by another element at the same place closes the buffer', () => {
-    const w = worldWithObjects()
+  it('followBufferRef: replaced by another element at the same place parks the buffer (never the newcomer)', () => {
+    const w = ensureIdentity(null, worldWithObjects())
     const placed = placeElement(w.boards[1], 10, 5, E.LION, 0x0c)
-    const next = mapBoard(w, 1, () => placed.board)
-    expect(remapBufferRef({ boardIndex: 1, statIndex: 1 }, w, next)).toBeNull()
+    const next = ensureIdentity(w, mapBoard(w, 1, () => placed.board))
+    expect(followBufferRef(identifyRef(w, { boardIndex: 1, statIndex: 1 }), w, next)).toMatchObject({ parked: true, boardIndex: -1, statIndex: -1 })
+    // Without identity a buffer cannot be followed: it is dropped rather than guessed.
+    expect(followBufferRef({ boardIndex: 1, statIndex: 1 }, w, next)).toBeNull()
   })
 
   it('programRefAt finds objects and scrolls only', () => {
@@ -207,12 +225,12 @@ describe('code slice: buffers follow document changes', () => {
     const c = () => store.getState().code
     c().openCode({ boardIndex: 1, statIndex: 1 })
     store.getState().editor.inspect({ boardIndex: 1, x: 12, y: 5 })
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 1 }])
     c().toggle('followSelection')
     store.getState().editor.inspect({ boardIndex: 1, x: 14, y: 5 })
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 3 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 3 }])
     store.getState().editor.inspect({ boardIndex: 1, x: 1, y: 1 })
-    expect(c().buffers).toEqual([{ boardIndex: 1, statIndex: 3 }])
+    expect(locs(c().buffers)).toEqual([{ boardIndex: 1, statIndex: 3 }])
   })
 
   it('reference scope can switch between board and world', () => {
@@ -221,7 +239,7 @@ describe('code slice: buffers follow document changes', () => {
     c().showReferences({ kind: 'name', word: 'OBJ10', boardIndex: 1, scope: 'board' }, { ref: { boardIndex: 1, statIndex: 1 }, at: { line: 1 } })
     c().setReferenceScope('world')
     expect(c().references?.scope).toBe('world')
-    expect(c().referencesBack?.ref).toEqual({ boardIndex: 1, statIndex: 1 })
+    expect(loc(c().referencesBack?.ref)).toEqual({ boardIndex: 1, statIndex: 1 })
   })
 })
 
@@ -251,13 +269,13 @@ describe('code slice: buffers follow board renumbering (r3-1, bb-1)', () => {
     expect(shown(store)).toEqual(['@Board1Obj\r'])
     expect(useAsTitleScreen(get, 2).ok).toBe(true)
     // Board 2 is now the title screen, the old title is board 1, board 1 is board 2.
-    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
+    expect(locs(get().code.buffers)).toEqual([{ boardIndex: 2, statIndex: 1 }])
     expect(shown(store)).toEqual(['@Board1Obj\r'])
     get().history.undo()
-    expect(get().code.buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(locs(get().code.buffers)).toEqual([{ boardIndex: 1, statIndex: 1 }])
     expect(shown(store)).toEqual(['@Board1Obj\r'])
     get().history.redo()
-    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
+    expect(locs(get().code.buffers)).toEqual([{ boardIndex: 2, statIndex: 1 }])
     expect(shown(store)).toEqual(['@Board1Obj\r'])
     expect(get().code.panelOpen).toBe(true)
   })
@@ -269,13 +287,13 @@ describe('code slice: buffers follow board renumbering (r3-1, bb-1)', () => {
     get().code.openCode({ boardIndex: 1, statIndex: 1 })
     expect(moveBoardTo(get, 1, 3).ok).toBe(true)
     expect(shown(store)).toEqual(['@B3\r', '@B1\r'])
-    expect(get().code.buffers).toEqual([
+    expect(locs(get().code.buffers)).toEqual([
       { boardIndex: 2, statIndex: 1 },
       { boardIndex: 3, statIndex: 1 },
     ])
-    expect(get().code.buffers[get().code.active]).toEqual({ boardIndex: 3, statIndex: 1 })
+    expect(loc(get().code.buffers[get().code.active])).toEqual({ boardIndex: 3, statIndex: 1 })
     get().history.undo()
-    expect(get().code.buffers).toEqual([
+    expect(locs(get().code.buffers)).toEqual([
       { boardIndex: 3, statIndex: 1 },
       { boardIndex: 1, statIndex: 1 },
     ])
@@ -289,21 +307,27 @@ describe('code slice: buffers follow board renumbering (r3-1, bb-1)', () => {
     get().code.openCode({ boardIndex: 2, statIndex: 1 })
     const copy = get().doc.world.boards[2]
     expect(useAsTitleScreen(get, 4).ok).toBe(true)
-    expect(get().code.buffers).toEqual([{ boardIndex: 3, statIndex: 1 }])
+    expect(locs(get().code.buffers)).toEqual([{ boardIndex: 3, statIndex: 1 }])
     // The buffer is on the copy, not on the original (now board 2), even though both hold the same stat objects.
     const now = get().doc.world.boards
     expect(now[3].title).toBe(copy.title)
     expect(now[2].title).not.toBe(copy.title)
   })
 
-  it('closes the buffer of a deleted board and keeps the others on their boards', () => {
+  it('parks the buffer of a deleted board, keeps the others on their boards, and undo brings it back', () => {
     const store = storeWith(namedWorld(['T', 'B1', 'B2', 'B3']))
     const get = store.getState
     get().code.openCode({ boardIndex: 2, statIndex: 1 })
     get().code.openCode({ boardIndex: 3, statIndex: 1 })
     expect(deleteBoardAt(get, 2).ok).toBe(true)
-    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
-    expect(shown(store)).toEqual(['@B3\r'])
+    expect(locs(get().code.buffers)).toEqual([
+      { boardIndex: -1, statIndex: -1 },
+      { boardIndex: 2, statIndex: 1 },
+    ])
+    expect(get().code.buffers[0]).toMatchObject({ parked: true, label: '@B2' })
+    expect(shown(store)).toEqual(['?', '@B3\r'])
+    get().history.undo()
+    expect(shown(store)).toEqual(['@B2\r', '@B3\r'])
   })
 
   it('the References query and its Back location follow a renumbered board', () => {
@@ -312,6 +336,6 @@ describe('code slice: buffers follow board renumbering (r3-1, bb-1)', () => {
     get().code.showReferences({ kind: 'name', word: 'B1', boardIndex: 1, scope: 'board' }, { ref: { boardIndex: 1, statIndex: 1 }, at: { line: 1 } })
     expect(moveBoardTo(get, 1, 3).ok).toBe(true)
     expect(get().code.references?.boardIndex).toBe(3)
-    expect(get().code.referencesBack?.ref).toEqual({ boardIndex: 3, statIndex: 1 })
+    expect(loc(get().code.referencesBack?.ref)).toEqual({ boardIndex: 3, statIndex: 1 })
   })
 })

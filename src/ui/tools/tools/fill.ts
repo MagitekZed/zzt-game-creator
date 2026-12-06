@@ -40,7 +40,7 @@ import {
   plural,
   refuseIfReadOnly,
   rememberRecentElement,
-  replaceBoard,
+  replaceComputedBoard,
   setPreview,
   statNeedMessage,
 } from '../shared'
@@ -124,7 +124,11 @@ export function fillAt(get: GetState, at: CellPos, opts: { global?: boolean } = 
   }
   followCursor(get, at)
   if (res.board === board) return false
-  const ok = get().doc.apply(`Fill ${plural(budget.tiles, 'tile')} (${elementName(brush.element)})`, (w) => replaceBoard(w, bi, res.board), { boardIndex: bi })
+  const ok = get().doc.apply(
+    `Fill ${plural(budget.tiles, 'tile')} (${elementName(brush.element)})`,
+    (w) => replaceComputedBoard(w, bi, board, res.board, (b) => fillResult(b, at, brush, mode, global).board),
+    { boardIndex: bi },
+  )
   if (ok) rememberRecentElement(get, brush.element)
   return ok
 }

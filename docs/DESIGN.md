@@ -59,7 +59,7 @@ public/playtest/             playtest page, vendored Zeta web build, ZZT.EXE, ZZ
 ```
 
 ### 3.1 `core/model.ts`
-Already written. Read it first. Key points: `ByteString` (one CP437 byte per UTF-16 code unit) for all text; tiles are two `Uint8Array(1500)` indexed `(y-1)*60+(x-1)` with 1-based x/y; `stats[0]` is the player; `bindIndex` = k means `DataLen = -k` on disk; `raw` fields enable preserve mode; `parseError` marks an opaque board.
+Already written. Read it first. Key points: `ByteString` (one CP437 byte per UTF-16 code unit) for all text; tiles are two `Uint8Array(1500)` indexed `(y-1)*60+(x-1)` with 1-based x/y; `stats[0]` is the player; `bindIndex` = k means `DataLen = -k` on disk; `raw` fields enable preserve mode; `parseError` marks an opaque board. `Stat.id` / `Stat.pid` are editor identities (of the stat, and of the program a code owner runs) that the state layer mints and core only carries: spreads keep them, code-ownership transitions move or drop `pid` (`ops/binds.takeProgram` / `dropProgram`), copies never have them, and no writer reads them (BUILD-PLAN §7.3).
 
 ### 3.2 `core/bytes.ts`, `core/cp437.ts`
 - `bytesToBStr(u8: Uint8Array): ByteString`, `bstrToBytes(s: ByteString): Uint8Array`.
@@ -104,7 +104,7 @@ Already written. Read it first. Key points: `ByteString` (one CP437 byte per UTF
 Pure functions returning new objects; each mirrors the engine routine named in parentheses where one exists.
 - Stats: `addStat` (`AddStat`), `removeStat` (`RemoveStat`: later indices shift down, leader/follower references renumbered, bind references renumbered, code ownership moves to the first remaining sharer), `moveStat` (`MoveStat` colour rules), `statAt(board, x, y)` (`GetStatIdAt`, lowest index).
 - Tiles: `placeElement(board, x, y, element, color, template?)` (the editor's placement incl. `BoardPrepareTileForPlacement`, stat creation with `EDITOR_STAT_DEFAULTS`, colour rules), `eraseTile`, `drawLine`, `drawRect`, `floodFill` (ZZT-compatible and element-only modes).
-- Regions: `copyRegion(board, rect) -> Clip`, `pasteClip(board, clip, x, y, opts) -> { board, report }` (stats and code travel with tiles; binds inside the clip are re-pointed; binds to outside stats become owned copies; leader/follower links outside the clip are cut).
+- Regions: `copyRegion(board, rect) -> Clip`, `pasteClip(board, clip, x, y, opts) -> { board, report }` (stats and code travel with tiles; binds inside the clip are re-pointed; binds to outside stats become owned copies; leader/follower links outside the clip are cut; the stats' editor identities are recorded and written back, the editor strips them for copies).
 - Player: `movePlayer(board, x, y)` (F1-Z semantics).
 - Boards: `addBoard`, `duplicateBoard`, `deleteBoard`, `moveBoard` — all fix up every board reference in the world (exits, passage P3, `info.currentBoard`); `setExit`, `makeReciprocalExit`.
 - Text: `typeText(board, x, y, text, colorElement)` (text elements store the character in the colour byte).
@@ -125,7 +125,7 @@ Pure functions returning new objects; each mirrors the engine routine named in p
 - `buildPlaytest(world, opts: { startBoard?: number; startAt?: { x: number; y: number }; inventory?: Partial<WorldInfo>; flags?: string[] }) -> { stem: 'ZGCTEST'; worldBytes: Uint8Array; cfgBytes: Uint8Array; notes: string[] }` per `05 B.3.5`: clone, auto-fix, Name = stem, IsSave 0, CurrentBoard, optional `movePlayer`, clean serialize, `ZZT.CFG` = `*ZGCTEST\r\nREGISTERED\r\n`.
 
 ### 3.12 `state/`, `editor/`, `playtest/`, `ui/`
-Specified in `docs/UI-SPEC.md`. The store holds `world`, history (`past`, `future`, transaction for strokes), editor UI state and persistence. All document changes go through one `apply(label, fn)` / transaction API so undo works for everything.
+Specified in `docs/UI-SPEC.md`. The store holds `world`, history (`past`, `future`, transaction for strokes), editor UI state and persistence. All document changes go through one `apply(label, fn)` / transaction API so undo works for everything. That single funnel (`history.worldChange`) is also where stats get their identity (`state/identity.ts`), so editor metadata about a stat or program (ignores, line suppressions, code tabs, the inspected stat) follows it by construction (BUILD-PLAN §7.3).
 
 ## 4. Conventions
 

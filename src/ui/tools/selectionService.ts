@@ -33,7 +33,7 @@ import {
   placeBrush,
   plural,
   refuseIfReadOnly,
-  replaceBoard,
+  replaceComputedBoard,
 } from './shared'
 
 export type SelectMode = 'replace' | 'add' | 'subtract'
@@ -144,7 +144,7 @@ function commitCellsOp(get: GetState, label: (b: Budget) => string, run: (board:
     return { applied: false, budget }
   }
   if (res.board === before) return { applied: false, budget }
-  const applied = get().doc.apply(label(budget), (w) => replaceBoard(w, bi, res.board), { boardIndex: bi })
+  const applied = get().doc.apply(label(budget), (w) => replaceComputedBoard(w, bi, before, res.board, (b) => run(b).board), { boardIndex: bi })
   return { applied, budget }
 }
 

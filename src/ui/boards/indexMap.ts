@@ -3,8 +3,10 @@
  * (addBoard, deleteBoard, moveBoard) renumber every reference inside the
  * world; these pure helpers renumber the editor-side records that are keyed
  * by board index (doc.meta.atlasPositions, doc.meta.cursorByBoard, and the
- * board field of ignored diagnostic IDs and lint suppression keys) and tell
- * the UI where the board the user was looking at ended up.
+ * board field of positional ignored diagnostic IDs) and tell the UI where the
+ * board the user was looking at ended up. Ignores about a stat or a program
+ * name its identity (state/validation/identityKeys.ts), not a board: their
+ * fields are not numbers, so they pass through unchanged.
  */
 
 import type { EditorMeta } from '../../state/types'
@@ -59,9 +61,11 @@ function remapField(key: string, sep: string, at: number, map: IndexMap): string
 }
 
 /**
- * Renumbers the board of an ignored diagnostic ID (state/validation/ids.ts):
- * validator `v|RULE|severity|board|…` (world findings `w` stay), lint
- * `o|RULE|board|…`; any `#n` suffix is kept. Null when the board was deleted.
+ * Renumbers the board of a positional ignored diagnostic ID
+ * (state/validation/ids.ts): validator `v|RULE|severity|board|…` (world
+ * findings `w` stay), legacy lint `o|RULE|board|…`; any `#n` suffix is kept.
+ * Identity IDs (`o|RULE|p…|hash`, `v|RULE|sev|s…`) are kept. Null when the
+ * board was deleted.
  */
 export function remapDiagnosticId(id: string, map: IndexMap): string | null {
   if (id.startsWith('v|')) return remapField(id, '|', 3, map)
@@ -69,7 +73,7 @@ export function remapDiagnosticId(id: string, map: IndexMap): string | null {
   return id
 }
 
-/** Renumbers the board of a lint suppression key `oop:board:stat:rule:hash` (ui/code/problems.ts). Null when the board was deleted. */
+/** Renumbers the board of a positional lint suppression key `oop:board:stat:rule:hash`; identity keys (`oop:p<pid>:…`) are kept. Null when the board was deleted. */
 export function remapSuppressionKey(key: string, map: IndexMap): string | null {
   return key.startsWith('oop:') ? remapField(key, ':', 1, map) : key
 }

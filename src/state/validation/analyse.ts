@@ -6,8 +6,9 @@
  *   (core `validateWorld`);
  * - lint findings (core `lintStat`) for every object and scroll that owns
  *   code, cached per board object + the world's settable-flag set (the only
- *   world facts lint reads: L47, L48) + the board's "Ignore on this line"
- *   suppressions (doc.meta.suppressions, shared with the Code panel);
+ *   world facts lint reads: L47, L48) + the "Ignore on this line" keys of the
+ *   board's programs (doc.meta.suppressions, by program identity, shared with
+ *   the Code panel);
  * - meters from core budgets.
  *
  * Results keep their array identity when nothing changed, so React rows and
@@ -22,7 +23,7 @@ import { boardPrograms, lintStat, settableFlags, worldFlagIndex } from '../../co
 import type { UiDiagnostic } from '../types'
 import { mapCoreDiagnostics, mapOopDiagnostics } from './mapping'
 import { optionsKey } from './options'
-import { boardSuppressionKey, codeSuppressions } from './suppressions'
+import { boardSuppressionKey, codeSuppressions, programOwner, suppressedPrograms } from './suppressions'
 
 /** Key of a lint result in `validation.oop`. */
 export function oopKey(boardIndex: number, statIndex: number): string {
@@ -34,13 +35,19 @@ export function oopKeyBoard(key: string): number {
   return Number(key.slice(0, key.indexOf(':')))
 }
 
-/** A content signature: equal signatures render identically. */
+/**
+ * A content signature: equal signatures render identically. It includes the
+ * location: the ID of a finding about a stat or a program names its identity,
+ * so a finding that moved (Move, reorder, another board) keeps its ID.
+ */
 export function signature(list: readonly UiDiagnostic[]): string {
   return list
-    .map(
-      (d) =>
-        `${d.id}\u0000${d.title}\u0000${d.message}\u0000${d.explanation}\u0000${d.fixes.map((f) => f.id).join(',')}\u0000${d.codeRef ? `${d.codeRef.line}:${d.codeRef.col}` : ''}`,
-    )
+    .map((d) => {
+      const { board, stat, x, y } = d.location
+      const at = `${board ?? ''},${stat ?? ''},${x ?? ''},${y ?? ''}`
+      const code = d.codeRef ? `${d.codeRef.board}:${d.codeRef.stat}:${d.codeRef.line}:${d.codeRef.col}` : ''
+      return `${d.id}\u0000${d.title}\u0000${d.message}\u0000${d.explanation}\u0000${d.fixes.map((f) => f.id).join(',')}\u0000${code}\u0000${at}`
+    })
     .join('\u0001')
 }
 
@@ -158,7 +165,7 @@ export function analyseBoardLint(
     cache.lint.delete(index)
     return {}
   }
-  const supKey = boardSuppressionKey(suppressions, index)
+  const supKey = boardSuppressionKey(suppressions, board, index)
   const prev = cache.lint.get(index)
   if (prev && prev.board === board && prev.flagsKey === flagsKey && prev.supKey === supKey) return prev.result
   const mine = supKey === '' ? [] : suppressions
@@ -166,7 +173,7 @@ export function analyseBoardLint(
   for (const s of lintTargets(board)) {
     let diags
     try {
-      const sup = mine.length > 0 ? codeSuppressions(board.stats[s].code, mine, index, s) : []
+      const sup = mine.length > 0 ? codeSuppressions(board.stats[s].code, mine, programOwner(world, index, s).key) : []
       diags = lintStat(world, index, s, sup.length > 0 ? { suppressions: sup } : {})
     } catch {
       continue
@@ -179,20 +186,6 @@ export function analyseBoardLint(
   return result
 }
 
-/** The boards and code-owner stats "Ignore on this line" keys name (`oop:b:owner:…`; parked keys excluded). */
-function suppressedPrograms(keys: readonly string[]): Map<number, Set<number>> {
-  const out = new Map<number, Set<number>>()
-  for (const k of keys) {
-    const m = /^oop:(\d+):(\d+):/.exec(k)
-    if (!m) continue
-    const b = Number(m[1])
-    const set = out.get(b) ?? new Set<number>()
-    set.add(Number(m[2]))
-    out.set(b, set)
-  }
-  return out
-}
-
 /**
  * The lint findings "Ignore on this line" (doc.meta.suppressions) hides from
  * the feed, with the IDs they would have there: Problems lists them under
@@ -202,14 +195,14 @@ function suppressedPrograms(keys: readonly string[]): Map<number, Set<number>> {
 export function lineSuppressedDiagnostics(world: World, suppressions: readonly string[]): readonly UiDiagnostic[] {
   if (suppressions.length === 0) return []
   const out: UiDiagnostic[] = []
-  for (const [index, owners] of suppressedPrograms(suppressions)) {
+  for (const [index, owners] of suppressedPrograms(world, suppressions)) {
     const board = world.boards[index]
     if (!board || board.parseError !== undefined) continue
     const targets = new Set(lintTargets(board))
     for (const s of owners) {
       if (!targets.has(s)) continue
       const code = board.stats[s].code
-      const hidden = new Set(codeSuppressions(code, suppressions, index, s).map((x) => `${x.rule}:${x.line ?? -1}`))
+      const hidden = new Set(codeSuppressions(code, suppressions, programOwner(world, index, s).key).map((x) => `${x.rule}:${x.line ?? -1}`))
       if (hidden.size === 0) continue
       let diags
       try {

@@ -59,8 +59,9 @@ export interface ProblemsModelOptions {
   readonly world: World
   /**
    * Findings hidden by the Code panel's "Ignore on this line" (not in the
-   * feed; analyse lineSuppressedDiagnostics): listed under Ignored too, so
-   * they can be unignored from Problems (xp-13: one store, both surfaces).
+   * feed; analyse lineSuppressedDiagnostics) and ignores whose stat or
+   * program is no longer in the world (parked.ts): listed under Ignored too,
+   * so they can be unignored from Problems (xp-13: one store, both surfaces).
    */
   readonly hidden?: readonly UiDiagnostic[]
 }
@@ -118,7 +119,15 @@ export function buildProblemsModel(v: ValidationLists, filter: ProblemsFilter, o
   const visible: UiDiagnostic[] = []
   const ignoredRows: UiDiagnostic[] = []
   let totalInScope = 0
+  // Each ID is listed once (vb0-2; rows are keyed by it). IDs are unique in a world, but the lists are computed at
+  // different times: the feed per board from the world each board last validated, the hidden rows from the live
+  // world. While the feed catches up an ignore can be in two of them (right after a Cut it is still a finding in the
+  // feed and already "no longer in the world"; after Cut + Paste onto another board both boards' results may hold
+  // the program's finding): the first one wins, the feed's before the hidden rows.
+  const listed = new Set<string>()
   for (const d of allDiagnostics(v)) {
+    if (listed.has(d.id)) continue
+    listed.add(d.id)
     if (filter.scope === 'board' && d.location.board !== o.boardIndex) continue
     if (d.level === 'style' && !o.expert) continue
     const isIgnored = ignored.has(d.id)
@@ -132,7 +141,10 @@ export function buildProblemsModel(v: ValidationLists, filter: ProblemsFilter, o
     if (filter.levels[d.level]) visible.push(d)
   }
   for (const d of o.hidden ?? []) {
-    if (filter.scope === 'board' && d.location.board !== o.boardIndex) continue
+    if (listed.has(d.id)) continue
+    listed.add(d.id)
+    // A parked ignore whose last board is unknown (it left the world before this session) shows in both scopes.
+    if (filter.scope === 'board' && d.location.board !== o.boardIndex && !(d.parked && d.location.board === undefined)) continue
     if (d.level === 'style' && !o.expert) continue
     if (matchesQuery(d, q, o.world)) ignoredRows.push(d)
   }

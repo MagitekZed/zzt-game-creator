@@ -22,6 +22,7 @@
 
 import { E, getElement } from '../../core/elements'
 import { tileIndex } from '../../core/model'
+import type { Board } from '../../core/model'
 import { statAt } from '../../core/ops'
 import type { KeyEventLike } from '../../state/commands'
 import type { Brush, BrushSource, KeymapPreset, ShapeAnchor } from '../../state/types'
@@ -40,7 +41,7 @@ import {
   eraseColour,
   placeBrush,
   refuseIfReadOnly,
-  replaceBoard,
+  replaceComputedBoard,
   setPreview,
   switchToolFromTool,
 } from './shared'
@@ -90,7 +91,8 @@ export function plotAtCursor(get: GetState): void {
   if (res.report.refused.length > 0) announceRefusals(get, res.report.refused)
   if (res.board === board) return
   const label = erasing ? 'Erase (draw mode)' : `Draw ${elementName(brush.element)}${s.editor.mode === 'draw' ? ' (draw mode)' : ''}`
-  s.doc.apply(label, (w) => replaceBoard(w, bi, res.board), { boardIndex: bi, coalesceKey: `draw:${drawRun}` })
+  const redo = (b: Board): Board => (erasing ? eraseAt(b, x, y, eraseColour(s)) : placeBrush(b, x, y, brush)).board
+  s.doc.apply(label, (w) => replaceComputedBoard(w, bi, board, res.board, redo), { boardIndex: bi, coalesceKey: `draw:${drawRun}` })
 }
 
 /** Tab: Draw mode on/off (ZZT: from Text mode, Tab leaves it). */
@@ -219,7 +221,7 @@ export function eraseAtCursor(get: GetState): boolean {
     return false
   }
   if (res.board === board) return false
-  return s.doc.apply('Erase', (w) => replaceBoard(w, bi, res.board), { boardIndex: bi })
+  return s.doc.apply('Erase', (w) => replaceComputedBoard(w, bi, board, res.board, (b) => eraseAt(b, x, y, eraseColour(s)).board), { boardIndex: bi })
 }
 
 /** Space (§20.2). Returns false when it does not apply (mouse modality, Hand), so the key is not consumed. */

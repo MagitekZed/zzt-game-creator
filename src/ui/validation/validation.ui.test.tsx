@@ -7,7 +7,7 @@ import { E } from '../../core/elements'
 import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
 import { appStore } from '../../state/store'
 import { withStat, withTile, worldWithBoards } from '../../state/testUtils'
-import { DEFAULT_PROBLEMS_FILTER, findInWorld, suppressionKey, guardPlaytest, playableAnyway, preflightStore, readExportGateProps } from '../../state/validation'
+import { DEFAULT_PROBLEMS_FILTER, findInWorld, programOwner, suppressionKey, guardPlaytest, playableAnyway, preflightStore, readExportGateProps } from '../../state/validation'
 import { parseTopic } from '../help/topics'
 import { ruleHelpTopic } from './actions'
 import { registerCommands } from './commands'
@@ -99,7 +99,7 @@ describe('ProblemsView', () => {
   it("lists findings hidden by the Code panel's 'Ignore on this line' under Ignored; Unignore brings them back (r2-1, bb-2)", async () => {
     await load(withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#if energize thing\r#end\r'))
     await act(async () => {
-      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L46', '#if energize thing')] }))
+      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(programOwner(get().doc.world, 1, 1).key, 'L46', '#if energize thing')] }))
       await get().validation.validateNow()
     })
     render(<ProblemsView />)
@@ -119,26 +119,72 @@ describe('ProblemsView', () => {
         .filter((d) => d.rule === 'L46')
       expect(l46).toHaveLength(2)
       get().validation.ignore(l46[0]?.id ?? '')
-      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L46', '#if energize other')] }))
-      // Erase the object: both ignores are parked until its program comes back.
+      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(programOwner(get().doc.world, 1, 1).key, 'L46', '#if energize other')] }))
+      // Erase the object: both ignores are parked (nothing in meta changes) until its program comes back.
       get().editor.switchBoard(1)
       get().doc.apply('Erase', (w) => ({ ...w, boards: w.boards.map((b, i) => (i === 1 ? removeStat(b, 1).board : b)) }))
       await get().validation.validateNow()
     })
-    expect(get().doc.meta.ignoredDiagnostics).toEqual([expect.stringMatching(/^o\|L46\|1\|@10,10~/)])
-    expect(get().doc.meta.suppressions).toEqual([expect.stringMatching(/^oop:1:@10,10~/)])
+    expect(get().doc.meta.ignoredDiagnostics).toEqual([expect.stringMatching(/^o\|L46\|p[0-9a-z.]+\|/)])
+    expect(get().doc.meta.suppressions).toEqual([expect.stringMatching(/^oop:p[0-9a-z.]+:L46:/)])
     render(<ProblemsView />)
     fireEvent.click(screen.getByRole('treeitem', { name: /^Ignored, 2 problems$/ }))
-    const rows = screen.getAllByRole('treeitem').filter((el) => el.getAttribute('aria-level') === '2' && /no longer on the board/.test(el.textContent ?? ''))
+    const rows = screen.getAllByRole('treeitem').filter((el) => el.getAttribute('aria-level') === '2' && /no longer in the world/.test(el.textContent ?? ''))
     expect(rows).toHaveLength(2)
     for (const row of rows) {
-      expect(row.textContent).toContain('Misspelt condition (program no longer on the board)')
-      expect(row.textContent).toContain('B1 (10,10)')
+      expect(row.textContent).toContain('Misspelt condition (no longer in the world)')
+      // Where this session's history last had it.
+      expect(row.textContent).toContain('Last on B1 (10,10) @guard')
     }
     fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: 'Unignore' }))
     fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Unignore' }))
     expect(get().doc.meta.ignoredDiagnostics).toEqual([])
     expect(get().doc.meta.suppressions).toEqual([])
+    expect(screen.queryByRole('treeitem', { name: /^Ignored/ })).toBeNull()
+  })
+
+  it('a parked row whose board was deleted says so, offers no Locate, and never opens World settings (c1-3)', async () => {
+    // [Title, Board 1, Board 2]: @guard on Board 2.
+    await load(withObject(worldWithBoards(3), 2, 10, 10, '@guard\r#if energize thing\r#end\r'))
+    await act(async () => {
+      const l46 = Object.values(get().validation.oop)
+        .flat()
+        .find((d) => d.rule === 'L46')
+      get().validation.ignore(l46?.id ?? '')
+      get().editor.switchBoard(2)
+      // Delete board 2 (a renumbering change, as boards.deleteBoardAt makes it).
+      get().doc.apply('Delete board 2', (w) => ({ ...w, boards: w.boards.slice(0, 2) }), { boardMap: (i) => (i < 2 ? i : null) })
+      await get().validation.validateNow()
+    })
+    render(<ProblemsView />)
+    fireEvent.click(screen.getByRole('treeitem', { name: /^Ignored, 1 problem$/ }))
+    const row = screen.getAllByRole('treeitem').find((el) => el.getAttribute('aria-level') === '2' && /no longer in the world/.test(el.textContent ?? '')) as HTMLElement
+    expect(row.textContent).toContain('Last on a deleted board (Board 2) @guard')
+    expect(within(row).queryByRole('button', { name: 'Locate' })).toBeNull()
+    const boardBefore = get().editor.boardIndex
+    fireEvent.click(row)
+    expect(get().view.dialogs).toEqual([])
+    expect(get().editor.boardIndex).toBe(boardBefore)
+  })
+
+  it("'Forget ignores no longer in the world' drops every parked ignore at once; Undo of the erase is then a plain undo", async () => {
+    await load(withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#if energize thing\r#if energize other\r#end\r'))
+    await act(async () => {
+      const l46 = Object.values(get().validation.oop)
+        .flat()
+        .filter((d) => d.rule === 'L46')
+      get().validation.ignore(l46[0]?.id ?? '')
+      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(programOwner(get().doc.world, 1, 1).key, 'L46', '#if energize other')] }))
+      get().editor.switchBoard(1)
+      get().doc.apply('Erase', (w) => ({ ...w, boards: w.boards.map((b, i) => (i === 1 ? removeStat(b, 1).board : b)) }))
+      await get().validation.validateNow()
+    })
+    render(<ProblemsView />)
+    const forget = screen.getByRole('button', { name: /Forget ignores no longer in the world \(2\)/ })
+    fireEvent.click(forget)
+    expect(get().doc.meta.ignoredDiagnostics).toEqual([])
+    expect(get().doc.meta.suppressions).toEqual([])
+    expect(screen.queryByRole('button', { name: /Forget ignores/ })).toBeNull()
     expect(screen.queryByRole('treeitem', { name: /^Ignored/ })).toBeNull()
   })
 

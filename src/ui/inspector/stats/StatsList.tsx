@@ -83,6 +83,7 @@ export function StatsList() {
   const [showOff, setShowOff] = useState(true)
   const [showOrder, setShowOrder] = useState(false)
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null)
+  /** Index into `flat` of the active row; -1 while there is none (the inspected stat is out of the world). */
   const [active, setActive] = useState(0)
   const [confirm, setConfirm] = useState<StatRow | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
@@ -134,20 +135,26 @@ export function StatsList() {
   }, [highlight])
 
   // The active row follows the inspected stat whenever the board's stats change, and on mount
-  // (after the highlight above, so a stale highlight loses). Undo/redo of a stat move puts another
-  // stat at the active row's index: re-find the inspected one by position, like the Tile tab
-  // (resolveInspectedStat), and fix a stale editor.inspected.statIndex, so Alt+↑/↓ keeps moving the
-  // stat the Inspector shows (bb-7).
+  // (after the highlight above, so a stale highlight loses). editor.inspected.statIndex follows its
+  // stat by identity through every change (history.worldChange; undo/redo of a stat move included),
+  // so the row is re-derived from it and Alt+↑/↓ keeps moving the stat the Inspector shows (bb-7);
+  // a Move or a Cut + Paste brings it back to the same stat. Inspected by cell only: the stat there
+  // (resolveInspectedStat).
   const stats = board?.stats
   const syncedStats = useRef<typeof stats>(undefined)
   useEffect(() => {
     if (!board || stats === syncedStats.current) return
     syncedStats.current = stats
     const ins = appStore.getState().editor.inspected
+    // The inspected stat is out of the world (a Move float, a Cut, an erase, its board deleted): no active row until
+    // it is back, so the row keys (Alt+↑/↓, Enter, Ctrl+E, Del) never act on the stat that holds its old index now (br-1).
+    if (ins && ins.statIndex === undefined && ins.sid !== undefined) {
+      setActive(-1)
+      return
+    }
     if (!ins || ins.boardIndex !== boardIndex) return
-    const si = resolveInspectedStat(board, ins)
+    const si = ins.statIndex ?? resolveInspectedStat(board, ins)
     if (si < 0) return
-    if (ins.statIndex !== undefined && ins.statIndex !== si) appStore.getState().editor.inspect({ ...ins, statIndex: si })
     const k = flat.findIndex((r) => r.index === si)
     if (k >= 0) setActive(k)
     // eslint-disable-next-line react-hooks/exhaustive-deps

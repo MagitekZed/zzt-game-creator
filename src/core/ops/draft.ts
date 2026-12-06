@@ -21,7 +21,7 @@ import { E, getElement } from '../elements'
 import { TILE_BOARD_EDGE } from '../create'
 import { bytesEqual } from '../bytes'
 import { assertEditable } from './args'
-import { codeOwner } from './binds'
+import { codeOwner, dropProgram, takeProgram } from './binds'
 import { refusal } from './report'
 import type { CodeMove, EditResult, Refusal, RefusalReason, RemovedStat } from './report'
 
@@ -214,7 +214,8 @@ export class BoardDraft {
         }
       }
       if (heir > 0) {
-        stats[heir] = { ...(stats[heir] as Stat), code: s.code, bindIndex: 0 }
+        // The heir takes the program with its identity (Stat.pid), so editor metadata follows it.
+        stats[heir] = takeProgram(stats[heir] as Stat, s, s.code)
         this.moves.push({ from: this.ids[statId] as number, to: this.ids[heir] as number })
         replacement = heir
       }
@@ -225,7 +226,8 @@ export class BoardDraft {
       let k = t.bindIndex
       if (k === statId) k = j > statId ? replacement : 0
       if (k > statId) k -= 1
-      if (k !== t.bindIndex) stats[j] = { ...t, bindIndex: k }
+      // A bind cleared to 0 starts a program of its own (a new program identity; a member never has one).
+      if (k !== t.bindIndex) stats[j] = k === 0 ? dropProgram({ ...t, bindIndex: 0 }) : { ...t, bindIndex: k }
     }
 
     // --- RemoveStat --------------------------------------------------------

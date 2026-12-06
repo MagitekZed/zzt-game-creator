@@ -23,6 +23,13 @@
  *   validation caches can key on it.
  * - `meta` (EditorMeta) changes through `setMeta` (not undoable) or through
  *   `apply(..., { meta })` (undoable together with the world change).
+ * - Stat identity (state/identity.ts): `loadWorld` gives every stat and
+ *   program of the loaded world its identity (keeping the ones it already
+ *   has, e.g. a world restored from browser storage) and converts editor
+ *   metadata stored before identities existed (identityKeys.migrateLegacyKeys);
+ *   every later replacement goes through history.worldChange, which gives
+ *   new stats theirs. `doc.world` therefore may be a different object than
+ *   the one passed to loadWorld (only when something had to be added).
  * - Multi-tab (UI-SPEC §15.3): while another tab holds this world's lock
  *   (docLock.isEditLocked), `apply` and `begin` refuse with a HUD and change
  *   nothing, `update` without an open transaction is ignored, and `setMeta`
@@ -53,6 +60,8 @@ import {
 import type { HistoryEntry, ViewSnapshot } from './history'
 import { editorStateForWorld } from './editor'
 import { isEditLocked, isOffEditor, isUserMetaEdit, refuseIfEditLocked } from './docLock'
+import { ensureIdentity } from '../identity'
+import { migrateLegacyKeys } from '../validation/identityKeys'
 
 export interface Transaction {
   readonly label: string
@@ -85,6 +94,17 @@ export interface ApplyOptions {
    * never folded into an open placement prompt and never coalesced.
    */
   readonly boardMap?: (oldIndex: number) => number | null
+  /**
+   * The change replaces the whole world with one whose boards are not
+   * numbered after this one's (Version history › Restore here): no board
+   * numbering connects its two sides (HistoryEntry.replacesWorld), so a "no
+   * longer in the world" row last seen across it names no board
+   * (identity.lastSeen), an inspected stat the new world does not hold
+   * goes on no board (history.worldChange, k1-1) and an inspected cell of a
+   * board other than the one shown is dropped (k2-1). Such a change is never
+   * folded into an open placement prompt and never coalesced.
+   */
+  readonly replacesWorld?: boolean
 }
 
 export interface BeginOptions {
@@ -103,7 +123,11 @@ export interface DocState {
 }
 
 export interface DocActions {
-  /** Replace the document (open / new / restore). Clears history, resets editor navigation and closes code buffers. */
+  /**
+   * Replace the document (open / new / restore). Clears history, resets
+   * editor navigation and closes code buffers. Stats get their identities and
+   * legacy meta keys are converted (see the module comment).
+   */
   loadWorld(world: World, meta?: Partial<EditorMeta>, origin?: WorldOrigin): void
   /** One undoable change. Returns true when the world (or meta) changed; false (with a HUD) in a read-only tab. */
   apply(label: string, fn: (w: World) => World, opts?: ApplyOptions): boolean
@@ -175,11 +199,12 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     meta: createDefaultMeta(),
     txn: null,
 
-    loadWorld(world, meta, origin) {
+    loadWorld(input, meta, origin) {
       set((s) => {
         const rev = s.doc.rev + 1
+        const world = ensureIdentity(null, input)
         const nextMeta: EditorMeta = { ...createDefaultMeta(origin ?? meta?.origin ?? DEFAULT_ORIGIN), ...meta }
-        const finalMeta: EditorMeta = origin ? { ...nextMeta, origin } : nextMeta
+        const finalMeta: EditorMeta = migrateLegacyKeys(origin ? { ...nextMeta, origin } : nextMeta, world)
         return {
           doc: {
             ...s.doc,
@@ -202,7 +227,7 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     apply(label, fn, opts = {}) {
       if (isOffEditor(get()) || refuseIfEditLocked(get)) return false
       const pre = get()
-      if (pre.doc.txn && pre.editor.placementPrompt && !opts.boardMap) {
+      if (pre.doc.txn && pre.editor.placementPrompt && !opts.boardMap && !opts.replacesWorld) {
         // Fold into the placement transaction (see module comment).
         const before = pre.doc.world
         const after = fn(before)
@@ -222,14 +247,15 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
       // Renumbered boards: forward table for the live editor, its inverse on the entry (other side → `before`).
       const forward = opts.boardMap && after !== before ? boardIndexTable(opts.boardMap, before.boards.length) : undefined
       set((st) => {
-        const patch = worldChange(st, after, metaAfter, forward)
+        const patch = worldChange(st, after, metaAfter, forward, opts.replacesWorld === true)
         const entry: HistoryEntry = {
           label,
           world: before,
           meta: metaAfter !== metaBefore ? metaBefore : undefined,
-          // The meta as set live (stat-renumbered by worldChange): undo keeps what changes after it.
+          // The meta as set live: undo keeps what changes after it (historyMeta.mergeMeta).
           metaOther: metaAfter !== metaBefore ? patch.doc.meta : undefined,
           boardMap: forward ? invertBoardTable(forward, after.boards.length) : undefined,
+          replacesWorld: opts.replacesWorld && after !== before ? true : undefined,
           boardIndex: opts.boardIndex ?? inferBoardIndex(before, after, s.editor.boardIndex),
           view: snapshotView(s),
           ts: now,

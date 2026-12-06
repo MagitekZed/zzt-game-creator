@@ -70,6 +70,19 @@ export function replaceBoard(world: World, i: number, board: Board): World {
 }
 
 /**
+ * `world` with board `i` replaced by `next`, which the caller computed from
+ * `from` before calling doc.apply. doc.apply seals an open gesture first (a
+ * float is stamped, a transaction committed); when that changed the board,
+ * `recompute` runs again on the board as it is now, so a result computed
+ * from the old board never overwrites what was just sealed.
+ */
+export function replaceComputedBoard(world: World, i: number, from: Board, next: Board, recompute: (board: Board) => Board): World {
+  const now = world.boards[i]
+  if (!now) return world
+  return replaceBoard(world, i, now === from ? next : recompute(now))
+}
+
+/**
  * True (and a HUD explanation) when the current board can't be edited: the
  * whole tab is read-only because another tab holds the world's lock (§15.3
  * Multi-tab), or the board is opaque (§19). Tools check this before setting

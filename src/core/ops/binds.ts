@@ -51,6 +51,24 @@ export function codeOf(stats: readonly Stat[], i: number): ByteString {
 }
 
 /**
+ * Program identity (Stat.pid, an editor field core only carries): `s` becomes
+ * the owner of the code `from` owned, with `code`. The program's identity
+ * moves with the code, so editor metadata about the program (ignored lint
+ * findings, line suppressions, code tabs) follows it to the new owner.
+ */
+export function takeProgram(s: Stat, from: Stat | undefined, code: ByteString): Stat {
+  const { pid: _drop, ...rest } = s
+  return from?.pid !== undefined ? { ...rest, code, bindIndex: 0, pid: from.pid } : { ...rest, code, bindIndex: 0 }
+}
+
+/** `s` without a program identity: it starts a new program or becomes a bound member (the same object when it has none). */
+export function dropProgram(s: Stat): Stat {
+  if (s.pid === undefined) return s
+  const { pid: _drop, ...rest } = s
+  return rest
+}
+
+/**
  * Takes stat `i` out of its bind group, mutating the (already copied) array
  * `stats` by replacing records, never by editing them. The rest of the group
  * keeps running the same code:
@@ -59,7 +77,8 @@ export function codeOf(stats: readonly Stat[], i: number): ByteString {
  *   (04 S-CODE-7);
  * - `i` was a bound member: members bound directly to `i` re-point to the owner.
  * `i` itself is left as it was; the caller rewrites it. Returns the code `i`
- * ran before, and the new owner of the rest of the group (-1 if none).
+ * ran before, and the new owner of the rest of the group (-1 if none). An
+ * heir takes the program's identity with the code (takeProgram).
  */
 export function detachFromGroup(stats: Stat[], i: number): { code: ByteString; heir: number } {
   const code = codeOf(stats, i)
@@ -71,7 +90,7 @@ export function detachFromGroup(stats: Stat[], i: number): { code: ByteString; h
     for (let j = i + 1; j < stats.length; j++) if (codeOwner(stats, j) === i) members.push(j)
     const heir = members[0]
     if (heir === undefined) return { code, heir: -1 }
-    stats[heir] = { ...(stats[heir] as Stat), code: self.code, bindIndex: 0 }
+    stats[heir] = takeProgram(stats[heir] as Stat, self, self.code)
     for (const j of members) {
       const s = stats[j] as Stat
       if (j !== heir && s.bindIndex === i) stats[j] = { ...s, bindIndex: heir }

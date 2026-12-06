@@ -62,11 +62,17 @@ export function ZztOopEditor({ bufferRef, code, readOnly = false, label, font = 
     }
   }, [])
 
+  // The buffer as the code slice follows it (location + program identity; parked while its program is not in the world).
   const bi = bufferRef?.boardIndex
   const si = bufferRef?.statIndex
+  const pid = bufferRef?.pid
+  const sid = bufferRef?.sid
+  const parked = bufferRef?.parked === true
   useLayoutEffect(() => {
-    ctl.current?.setBuffer(bi !== undefined && si !== undefined ? { boardIndex: bi, statIndex: si } : null, code, readOnly, label)
-  }, [bi, si, code, readOnly, label])
+    const ref: CodeBufferRef | null =
+      bi !== undefined && si !== undefined ? { boardIndex: bi, statIndex: si, ...(pid !== undefined ? { pid } : {}), ...(sid !== undefined ? { sid } : {}), ...(parked ? { parked } : {}) } : null
+    ctl.current?.setBuffer(ref, code, readOnly, label)
+  }, [bi, si, pid, sid, parked, code, readOnly, label])
 
   return <div ref={host} className={`${styles.editorHost} ${font === 'modern' ? styles.fontModern : styles.fontVga}`} data-testid="ZztOopEditor" />
 }

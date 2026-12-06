@@ -58,10 +58,18 @@ export interface Rect {
 
 /** A cell on a specific board; `statIndex` picks one of several stacked stats. */
 export interface CellRef {
+  /** -1 (identity.NO_BOARD) while the stat it names is away and its board was deleted, or a version restore replaced the world without it (`sid` set, no `statIndex`): nothing to show. */
   readonly boardIndex: number
   readonly x: number
   readonly y: number
   readonly statIndex?: number
+  /**
+   * Set by history.worldChange (identity.followStatRef) while the stat this
+   * reference named is out of the world (lifted by a Move float, cut, its
+   * board deleted, left out by a restored version): its identity, so the
+   * reference names that stat again when it comes back.
+   */
+  readonly sid?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -508,9 +516,18 @@ export interface PlaytestOptions {
 export interface EditorMeta {
   /** World-map node positions by board index. */
   readonly atlasPositions: Readonly<Record<number, CellPos>>
-  /** Lint "Ignore on this line" keys (board + stat + line hash). */
+  /**
+   * Lint "Ignore on this line" keys: `oop:p<pid>:RULE:lineHash`, the program's
+   * identity + rule + line hash (state/validation/identityKeys.ts).
+   */
   readonly suppressions: readonly string[]
-  /** Ignored diagnostic IDs. */
+  /**
+   * Ignored diagnostic IDs (state/validation/ids.ts): lint and stat/program
+   * findings by identity (`o|RULE|p<pid>|hash`, `v|RULE|sev|s<sid>`), other
+   * validator findings by position (`v|RULE|sev|board|stat|x,y…`). World
+   * changes never rewrite them; an entry whose stat or program is not in the
+   * world is listed as parked (validation/parked.ts).
+   */
   readonly ignoredDiagnostics: readonly string[]
   /** Last stat values used per element = that element's brush template (§10.2). */
   readonly elementTemplates: Readonly<Record<number, StatTemplate>>
@@ -561,13 +578,28 @@ export interface FixRef {
 
 /** C6: the diagnostics feed every view consumes (Problems, markers, meters, gate, pre-flight). */
 export type UiDiagnostic = CoreDiagnostic & {
-  /** Stable ID: rule + board + stat index + x,y + code-line hash. */
+  /** Stable ID (state/validation/ids.ts): rule + the program's or stat's identity (+ code-line hash), or rule + board + stat + x,y for positional findings. */
   readonly id: string
   readonly level: UiLevel
   /** Plain-language title. */
   readonly title: string
   readonly fixes: readonly FixRef[]
   readonly codeRef?: { readonly board: number; readonly stat: number; readonly line: number; readonly col: number }
+  /**
+   * A row for an ignore whose stat or program is not in the world (Problems ›
+   * Ignored, validation/parked.ts): `location` is where this session's history
+   * last had it, in the live board numbering (empty when unknown, or when that
+   * board was deleted since: see parkedDeletedBoard), `id` the ignore entry itself.
+   */
+  readonly parked?: boolean
+  /** With `parked`: the program's name where it was last seen ("@guard"). */
+  readonly parkedName?: string
+  /** With `parked`: it was last seen on a board that has been deleted since (that board's title); `location` is empty. */
+  readonly parkedDeletedBoard?: string
+  /** With `parked`: the program line (1-based) the ignore is about, in the program as this session's history last had it (br-6). */
+  readonly parkedLine?: number
+  /** With `parked`: the entry is a Code panel "Ignore on this line" key, not a Problems ignore (br-6). */
+  readonly parkedLineIgnore?: true
 }
 
 /** One limit meter (UI-SPEC §14.2). */

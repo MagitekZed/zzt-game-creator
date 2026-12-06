@@ -20,7 +20,7 @@ import {
   assertStatIndex,
   assertTemplate,
 } from './args'
-import { bindGroup, codeOf, codeOwner, detachFromGroup } from './binds'
+import { bindGroup, codeOf, codeOwner, detachFromGroup, dropProgram, takeProgram } from './binds'
 import { BoardDraft, STAT_TEMPLATE_DEFAULT } from './draft'
 import type { StatTemplate } from './draft'
 import type { EditResult } from './report'
@@ -167,7 +167,8 @@ export function updateStat(board: Board, index: number, patch: StatPatch): Board
  * Sets the code stat `index` runs. In a bind group the code is shared, so
  * this writes the group owner's code and every member runs it (04 S-CODE-6).
  * A stat with an invalid bind (self/forward) gets its own code and its bind
- * cleared. Does not touch DataPos (ZZT's editor does not either).
+ * cleared (a new program: no program identity, Stat.pid). Does not touch
+ * DataPos (ZZT's editor does not either).
  */
 export function setStatCode(board: Board, index: number, code: ByteString): Board {
   assertEditable(board)
@@ -180,7 +181,7 @@ export function setStatCode(board: Board, index: number, code: ByteString): Boar
     if (o.code === code) return board
     stats[owner] = { ...o, code }
   } else {
-    stats[index] = { ...(stats[index] as Stat), code, bindIndex: 0 }
+    stats[index] = dropProgram({ ...(stats[index] as Stat), code, bindIndex: 0 })
   }
   return { ...board, stats }
 }
@@ -189,7 +190,8 @@ export function setStatCode(board: Board, index: number, code: ByteString): Boar
  * Gives stat `index` its own copy of the code it runs and takes it out of its
  * bind group; the other members keep sharing (if `index` was the owner, the
  * lowest other member becomes the owner). No-op for a stat that shares with
- * nobody.
+ * nobody. The group keeps its program identity (Stat.pid, moved to the heir
+ * when `index` owned it); `index` starts a new program (its copy has none).
  */
 export function unbindStat(board: Board, index: number): Board {
   assertEditable(board)
@@ -198,7 +200,7 @@ export function unbindStat(board: Board, index: number): Board {
   if (s.bindIndex === 0 && bindGroup(board.stats, index).length === 1) return board
   const stats = board.stats.slice()
   const { code } = detachFromGroup(stats, index)
-  stats[index] = { ...(stats[index] as Stat), code, bindIndex: 0 }
+  stats[index] = dropProgram({ ...(stats[index] as Stat), code, bindIndex: 0 })
   return { ...board, stats }
 }
 
@@ -208,7 +210,9 @@ export function unbindStat(board: Board, index: number): Board {
  * at DataPos 0). `a` leaves its old group first (that group keeps its code).
  * The resulting group is normalized: its owner is its lowest index (>= 1)
  * and holds the code; every other member binds directly to it (04 S-CODE-2).
- * No-op when they already share code.
+ * The group's owner takes the program identity of `b`'s group (Stat.pid);
+ * `a`'s own program is discarded (its old group keeps it when `a` had
+ * members). No-op when they already share code.
  */
 export function bindStats(board: Board, a: number, b: number): Board {
   assertEditable(board)
@@ -218,16 +222,18 @@ export function bindStats(board: Board, a: number, b: number): Board {
   const ra = codeOwner(board.stats, a)
   if (ra >= 0 && ra === codeOwner(board.stats, b)) return board
   const code = codeOf(board.stats, b)
+  const rb = codeOwner(board.stats, b)
+  const program = rb >= 0 ? board.stats[rb] : undefined
   const stats = board.stats.slice()
   detachFromGroup(stats, a)
-  stats[a] = { ...(stats[a] as Stat), code: '', bindIndex: 0 }
+  stats[a] = dropProgram({ ...(stats[a] as Stat), code: '', bindIndex: 0 })
   const members = new Set(bindGroup(stats, b))
   members.add(a)
   const group = [...members].sort((p, q) => p - q)
   const owner = group[0] as number
   for (const m of group) {
     const s = stats[m] as Stat
-    stats[m] = m === owner ? { ...s, code, bindIndex: 0 } : { ...s, code: '', bindIndex: owner }
+    stats[m] = m === owner ? takeProgram(s, program, code) : dropProgram({ ...s, code: '', bindIndex: owner })
   }
   stats[a] = { ...(stats[a] as Stat), dataPos: 0 }
   return { ...board, stats }
@@ -317,7 +323,8 @@ export interface StatReorderResult {
  *   (04 S-CODE-2), so a group whose order the move breaks is normalized like
  *   bindStats: its lowest member becomes the owner and holds the code, the
  *   others bind to it directly (reported in `codeMoves`). Each stat keeps
- *   running the same code and keeps its own DataPos. A bind that was already
+ *   running the same code and keeps its own DataPos (the program identity,
+ *   Stat.pid, moves with the code). A bind that was already
  *   invalid (self, forward or out of range; it loads stale memory in ZZT and
  *   the validator blocks it) is renumbered when it names a stat, so it keeps
  *   naming the same stat, and is otherwise left alone.
@@ -366,12 +373,14 @@ export function reorderStat(board: Board, from: number, to: number): StatReorder
     if (members.every((m) => codeOwner(stats, indexMap[m] as number) === newOwner)) continue
     const placed = members.map((m) => indexMap[m] as number).sort((p, q) => p - q)
     const lowest = placed[0] as number
-    const code = (board.stats[owner] as Stat).code
+    const from = board.stats[owner] as Stat
+    const code = from.code
     for (const m of placed) {
       const s = stats[m] as Stat
       const next = m === lowest ? { code, bindIndex: 0 } : { code: '', bindIndex: lowest }
       if (s.code !== next.code || s.bindIndex !== next.bindIndex) {
-        stats[m] = { ...s, ...next }
+        // The program (and its identity, Stat.pid) moves to the new lowest member.
+        stats[m] = m === lowest ? takeProgram(s, from, code) : dropProgram({ ...s, ...next })
         bindsRenumbered.add(m)
       }
     }

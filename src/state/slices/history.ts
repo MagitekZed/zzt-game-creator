@@ -16,9 +16,14 @@
  *   change's label (it describes the final state: "Object colour $1C").
  * - Meta: an entry with an undoable meta change restores its snapshot plus
  *   the non-undoable meta edits made since (restoreMeta, historyMeta.ts).
+ *   World changes never rewrite meta: entries about a stat or a program name
+ *   its identity (state/identity.ts), which the history worlds carry, so
+ *   undo / redo / jump bring them back exactly by construction.
  * - Board renumbering (HistoryEntry.boardMap): editor references follow their
  *   boards; the flash compares the same board on both sides; a stand-in board
- *   shown for a removed one never becomes the last board.
+ *   shown for a removed one never becomes the last board. A version restore
+ *   (HistoryEntry.replacesWorld) has no known renumbering: a "no longer in
+ *   the world" row last seen across it names no board (identity.lastSeen).
  * - Undo / redo / jump act only in the editor (view.screen 'editor'): on
  *   Home the world kept in memory is detached from storage and must not
  *   change. A read-only tab (another tab holds the world's lock, §15.3)
@@ -33,8 +38,8 @@
 import type { Board, World } from '../../core/model'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
 import type { RootState, SliceCreator, StoreGet } from '../store'
-import type { CellPos, EditorMeta, Rect, Selection } from '../types'
-import { remapStatMeta } from '../validation/statRemap'
+import type { CellPos, CellRef, EditorMeta, Rect, Selection } from '../types'
+import { NO_BOARD, ensureIdentity, followStatRef } from '../identity'
 import { isOffEditor, refuseIfEditLocked } from './docLock'
 import { mergeMeta } from './historyMeta'
 
@@ -77,6 +82,19 @@ export interface HistoryEntry {
    * their board.
    */
   readonly boardMap?: BoardIndexTable
+  /**
+   * Set when the change replaced the whole world with one whose boards are
+   * not numbered after the other side's (ApplyOptions.replacesWorld: Version
+   * history › Restore here); the entry made when crossing it keeps it. No
+   * board numbering connects its two sides: a "no longer in the world" row
+   * last seen across it names no board (identity.lastSeen), and crossing it
+   * puts an inspected stat the other side does not hold on no board
+   * (worldChange, k1-1) and drops an inspected cell of a board other than
+   * the one shown (k2-1), also the one shown once Undo / Redo / a jump has
+   * moved the view (travel, f1-1). Without it and without `boardMap` the
+   * boards kept their numbers.
+   */
+  readonly replacesWorld?: true
   /** Board the change affected (undo switches to it). */
   readonly boardIndex: number
   /**
@@ -139,12 +157,23 @@ export function invertBoardTable(table: BoardIndexTable, count: number): (number
   return out
 }
 
+/** The inspected reference after a board renumbering (remapEditorBoards). */
+function remapInspected(ins: CellRef | null, mapped: number | null): CellRef | null {
+  if (ins === null) return null
+  if (mapped !== null) return mapped === ins.boardIndex ? ins : { ...ins, boardIndex: mapped }
+  // Its board is gone (or it is already away on no board): a reference that names a stat stays on no board,
+  // so followEditorStats keeps its identity and Undo of the delete brings it back (c1-4); a cell is dropped.
+  if (ins.statIndex === undefined && ins.sid === undefined) return null
+  return ins.boardIndex === NO_BOARD ? ins : { ...ins, boardIndex: NO_BOARD }
+}
+
 /**
  * Editor board references after the boards were renumbered (xp-6/st-3): the
  * current board, the last board, the inspected cell and an open placement
- * prompt follow their board. A reference to a board that is gone is cleared;
- * when the current board is gone the view moves to the board before it
- * (with that board's remembered cursor).
+ * prompt follow their board. A reference to a board that is gone is cleared,
+ * except an inspected stat, which goes on no board (NO_BOARD) while it is
+ * away (c1-4); when the current board is gone the view moves to the board
+ * before it (with that board's remembered cursor).
  */
 export function remapEditorBoards(editor: RootState['editor'], table: BoardIndexTable, boardCount: number, meta: EditorMeta): RootState['editor'] {
   const map = (i: number): number | null => (i >= 0 && i < table.length ? (table[i] ?? null) : null)
@@ -153,14 +182,13 @@ export function remapEditorBoards(editor: RootState['editor'], table: BoardIndex
   const gone = mapped === null
   const boardIndex = gone ? Math.max(0, Math.min(last, editor.boardIndex - 1)) : mapped
   const lastMapped = editor.lastBoardIndex === null ? null : map(editor.lastBoardIndex)
-  const inspected = editor.inspected === null ? null : map(editor.inspected.boardIndex)
   const prompt = editor.placementPrompt
   const promptBoard = prompt === null ? null : map(prompt.ref.boardIndex)
   const next = {
     ...editor,
     boardIndex,
     lastBoardIndex: lastMapped === boardIndex ? null : lastMapped,
-    inspected: editor.inspected === null || inspected === null ? null : inspected === editor.inspected.boardIndex ? editor.inspected : { ...editor.inspected, boardIndex: inspected },
+    inspected: remapInspected(editor.inspected, editor.inspected === null ? null : map(editor.inspected.boardIndex)),
     placementPrompt: prompt === null || promptBoard === null ? null : promptBoard === prompt.ref.boardIndex ? prompt : { ...prompt, ref: { ...prompt.ref, boardIndex: promptBoard } },
   }
   if (!gone) return next
@@ -272,6 +300,8 @@ export function recordChange(h: HistoryState, entry: HistoryEntry, windowMs: num
     last !== undefined &&
     entry.boardMap === undefined &&
     last.boardMap === undefined &&
+    !entry.replacesWorld &&
+    !last.replacesWorld &&
     last.coalesceKey === entry.coalesceKey &&
     h.future.length === 0 &&
     entry.updatedAt - last.updatedAt <= windowMs
@@ -299,33 +329,82 @@ export function recordChange(h: HistoryState, entry: HistoryEntry, windowMs: num
   return { past, future: [], bytes }
 }
 
+/** True when a reference names a stat that has an identity: an away stat (`sid`), or a stat >= 1 of `board` (its board before the change) that has one. */
+function namesIdentifiedStat(ref: CellRef, board: Board | undefined): boolean {
+  if (ref.sid !== undefined) return true
+  const i = ref.statIndex
+  return i !== undefined && i >= 1 && board?.stats[i]?.id !== undefined
+}
+
+/**
+ * The inspected cell and an open placement prompt after a world change: the
+ * stat they name follows its identity (index and cell; identity.followStatRef),
+ * so the Inspector and the Stats list's active row keep showing the same stat
+ * through reorders, removals of lower stats, X/Y edits, a Move (lift, then
+ * stamp), Cut + Paste and their undo / redo (bb-7). While the stat is out of
+ * the world the reference keeps its cell and the stat's identity (`sid`);
+ * when its board was deleted, or the change replaced the world
+ * (`replacesWorld`: a version restore, or undo / redo / a jump across one)
+ * with one that does not hold it, it is on no board (identity.NO_BOARD)
+ * until Undo, Redo, a jump, the paste of a Cut or a version restore brings
+ * the stat back (c1-4, k1-1). A reference without an identified stat (a
+ * cell: Ctrl+click, a Select-tool click, the cursor-follow, a Locate without
+ * a stat; or the player, stat 0) has nothing to follow: across a world
+ * replacement it keeps its number only on the board shown, together with the
+ * view, and names no board (null) on any other one, so the Tile tab and
+ * Ctrl+E never take another board's object for it (k2-1). Undo / Redo / a
+ * jump move the view to the change's board after their steps: travel()
+ * then clears such a cell left on another board (f1-1). `editor` is
+ * already board-remapped.
+ */
+function followEditorStats(editor: RootState['editor'], prevEditor: RootState['editor'], prev: World, next: World, replacesWorld: boolean): RootState['editor'] {
+  const ins = editor.inspected
+  const pIns = prevEditor.inspected
+  const names = (r: { readonly statIndex?: number; readonly sid?: string }): boolean => r.statIndex !== undefined || r.sid !== undefined
+  const pBoard = pIns && pIns.boardIndex >= 0 ? prev.boards[pIns.boardIndex] : undefined
+  let followed = ins && pIns && names(ins) ? followStatRef(ins, pBoard, next, replacesWorld) : ins
+  // No board numbering crosses a world replacement (c2-1): a cell of another board than the one shown is dropped.
+  if (replacesWorld && ins !== null && followed === ins && ins.boardIndex !== editor.boardIndex && !namesIdentifiedStat(ins, pBoard)) followed = null
+  // On no board (its board was deleted, or the world was replaced without it) the reference must be an away stat (`sid`, no index); anything else is dropped.
+  const inspected = followed && followed.boardIndex < 0 && (followed.statIndex !== undefined || followed.sid === undefined) ? null : followed
+  const prompt = editor.placementPrompt
+  const pPrompt = prevEditor.placementPrompt
+  const ref = prompt && pPrompt && names(prompt.ref) ? followStatRef(prompt.ref, prev.boards[pPrompt.ref.boardIndex], next, replacesWorld) : prompt?.ref
+  if (inspected === ins && (prompt === null || ref === prompt.ref)) return editor
+  // A placement prompt needs its board (changes that remove boards seal it first; this is a guard).
+  const placementPrompt = prompt === null || ref === prompt.ref || !ref ? prompt : ref.boardIndex < 0 ? null : { ...prompt, ref }
+  return { ...editor, inspected, placementPrompt }
+}
+
 /**
  * The state patch for replacing the live world (and optionally meta): bumps
  * doc.rev, recomputes boardRevs, and keeps editor board references valid when
- * the board count changes. With `boardMap` (the boards were renumbered: old
- * index → new index or null) the editor references follow their boards
- * (remapEditorBoards) before the range clamp. Unless `remapStats` is false
- * (the boards were renumbered, or `metaIn` is a snapshot already in the new
- * world's numbering), stat-indexed meta follows renumbered stats
- * (remapStatMeta). History is not touched.
+ * the board count changes. Every world replacement goes through here, so it
+ * is where new stats get their identity (state/identity.ensureIdentity: the
+ * live world always satisfies I1/I2). With `boardMap` (the boards were
+ * renumbered: old index → new index or null) the editor references follow
+ * their boards (remapEditorBoards) before the range clamp; the inspected stat
+ * and a placement prompt's stat follow their identity. `replacesWorld`: the
+ * change replaced the whole world and no board numbering connects its two
+ * sides (ApplyOptions / HistoryEntry.replacesWorld: a version restore, and
+ * undo / redo / a jump across one), so a referenced stat that `next` does
+ * not hold goes on no board (identity.followStatRef, k1-1) and an inspected
+ * cell of a board other than the one shown is dropped (k2-1; history travel
+ * checks it again against the board it shows afterwards, f1-1). Meta is
+ * never rewritten here. History is not touched.
  */
-export function worldChange(
-  s: RootState,
-  next: World,
-  metaIn: EditorMeta = s.doc.meta,
-  boardMap?: BoardIndexTable,
-  remapStats: boolean = boardMap === undefined,
-): Pick<RootState, 'doc' | 'editor'> {
+export function worldChange(s: RootState, nextIn: World, metaIn: EditorMeta = s.doc.meta, boardMap?: BoardIndexTable, replacesWorld = false): Pick<RootState, 'doc' | 'editor'> {
   const prev = s.doc.world
-  if (next === prev) {
+  if (nextIn === prev) {
     return { doc: metaIn === s.doc.meta ? s.doc : { ...s.doc, meta: metaIn }, editor: s.editor }
   }
-  // Ignored findings and line suppressions follow stats that were renumbered (rg-5).
-  const nextMeta = remapStats ? remapStatMeta(metaIn, prev, next) : metaIn
+  const next = ensureIdentity(prev, nextIn, boardMap)
+  const nextMeta = metaIn
   const rev = s.doc.rev + 1
   const boardRevs = nextBoardRevs(prev, next, s.doc.boardRevs, rev)
   const last = Math.max(0, next.boards.length - 1)
   let editor = boardMap ? remapEditorBoards(s.editor, boardMap, next.boards.length, nextMeta) : s.editor
+  editor = followEditorStats(editor, s.editor, prev, next, replacesWorld)
   if (editor.boardIndex > last || (editor.lastBoardIndex !== null && editor.lastBoardIndex > last) || (editor.inspected !== null && editor.inspected.boardIndex > last)) {
     const boardIndex = Math.min(editor.boardIndex, last)
     editor = {
@@ -344,20 +423,16 @@ export function worldChange(
  * plus whatever changed in the live meta since the change (non-undoable
  * edits made later: ignored findings, line suppressions, map positions,
  * cursor moves …), renumbered into the entry's board numbering through its
- * boardMap; the origin always stays live (historyMeta.mergeMeta). Without a
- * board map the live parts are first renumbered into the entry world's stat
- * order (rg-5), so the result is entirely in the entry's numbering. Without a
- * snapshot the live meta is kept (worldChange renumbers its stats).
+ * boardMap; the origin always stays live (historyMeta.mergeMeta). Entries
+ * about stats and programs name identities, which no renumbering touches.
+ * Without a snapshot the live meta is kept.
  */
-export function restoreMeta(entry: Pick<HistoryEntry, 'meta' | 'metaOther' | 'boardMap' | 'world'>, live: EditorMeta, liveWorld: World): EditorMeta {
+export function restoreMeta(entry: Pick<HistoryEntry, 'meta' | 'metaOther' | 'boardMap'>, live: EditorMeta): EditorMeta {
   const snap = entry.meta
   if (!snap) return live
   const other = entry.metaOther
   if (!other) return { ...snap, origin: live.origin }
-  if (entry.boardMap) return mergeMeta(snap, other, live, entry.boardMap)
-  const l = remapStatMeta(live, liveWorld, entry.world)
-  const o = other === live ? l : remapStatMeta(other, liveWorld, entry.world)
-  return mergeMeta(snap, o, l)
+  return mergeMeta(snap, other, live, entry.boardMap)
 }
 
 // ---------------------------------------------------------------------------
@@ -403,15 +478,16 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     const counterBoard = entry.counterBoardIndex ?? mapped ?? Math.max(0, entry.boardIndex - 1)
     const counterCounter = entry.counterBoardIndex === undefined && mapped === null ? entry.boardIndex : undefined
     const fellBack = entry.boardMap !== undefined && (entry.boardMap[s.editor.boardIndex] ?? null) === null
-    // A meta snapshot is restored in the entry world's numbering (stats included): no stat remap then.
-    const meta = restoreMeta(entry, s.doc.meta, s.doc.world)
-    const patch = worldChange(s, entry.world, meta, entry.boardMap, entry.boardMap === undefined && entry.meta === undefined)
+    const meta = restoreMeta(entry, s.doc.meta)
+    const patch = worldChange(s, entry.world, meta, entry.boardMap, entry.replacesWorld === true)
     const counter: HistoryEntry = {
       label: entry.label,
       world: s.doc.world,
       meta: entry.meta ? s.doc.meta : undefined,
       metaOther: entry.meta ? patch.doc.meta : undefined,
       boardMap: back,
+      // Crossing a world replacement the other way replaces the world too.
+      replacesWorld: entry.replacesWorld,
       boardIndex: counterBoard,
       counterBoardIndex: counterCounter,
       // Where the user was when stepping: undo then redo returns there.
@@ -470,18 +546,36 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     get().view.showHud({ text, kind: 'info' })
   }
 
+  /**
+   * After Undo / Redo / a jump that crossed a world replacement (k2-1, f1-1):
+   * each step kept an inspected cell (no identified stat: a cell, the player)
+   * only together with the view it was on (followEditorStats), and navigate()
+   * has since moved the view to the change's board. Its number goes with the
+   * view, so on any other board than the one shown now it names another
+   * board's cell: it is cleared. An identified stat (followed by its identity,
+   * or away with its `sid`) is never touched here.
+   */
+  const keepCellWithView = (): void => {
+    const s = get()
+    const ins = s.editor.inspected
+    if (ins === null || ins.boardIndex === s.editor.boardIndex || namesIdentifiedStat(ins, s.doc.world.boards[ins.boardIndex])) return
+    set((st) => (st.editor.inspected === ins ? { editor: { ...st.editor, inspected: null } } : st))
+  }
+
   const travel = (dir: Direction, steps: number): boolean => {
     const before = get().doc.world
     let crossed: HistoryEntry | null = null
     let done = 0
     let toBefore: ((i: number) => number | null) | null = null
     let fellBack = false
+    let replaced = false
     for (let i = 0; i < steps; i++) {
       const r = step(dir)
       if (!r) break
       crossed = r.entry
       done++
       if (r.fellBack) fellBack = true
+      if (r.entry.replacesWorld) replaced = true
       const back = r.back
       if (back) {
         const prev: ((i: number) => number | null) | null = toBefore
@@ -493,6 +587,7 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     }
     if (!crossed) return false
     navigate(crossed, before, dir, done, toBefore, fellBack)
+    if (replaced) keepCellWithView()
     return true
   }
 

@@ -185,7 +185,9 @@ export function createValidationService(api: AppStore, opts: ValidationServiceOp
       const oopBoards: number[] = []
       let changed = false
       for (let i = 0; i < world.boards.length; i++) {
-        const suppressionsChanged = prevSuppressions !== suppressions && (prevSuppressions === null || boardSuppressionKey(prevSuppressions, i) !== boardSuppressionKey(suppressions, i))
+        const board = world.boards[i]
+        const suppressionsChanged =
+          prevSuppressions !== suppressions && (prevSuppressions === null || boardSuppressionKey(prevSuppressions, board, i) !== boardSuppressionKey(suppressions, board, i))
         if (!optsChanged && validated[i] === world.boards[i] && !suppressionsChanged) continue
         const list = analyseBoard(world, i, vopts, cache)
         boards[i] = list

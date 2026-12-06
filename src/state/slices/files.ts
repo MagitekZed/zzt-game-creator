@@ -544,8 +544,14 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       }
       const title = bstrToUnicode(parsed.board.title) || file.name
       const label = mode === 'add' ? `Import board ${file.name}` : `Replace board ${index} with ${file.name}`
+      // Computed again inside apply: sealing an open float first must not be undone by a stale result.
+      const compute = (w: typeof world): typeof world => {
+        if (w === world) return result.world
+        const r = importBoard(w, mode === 'add' ? w.boards.length : index, parsed.board)
+        return r.ok ? r.world : w
+      }
       // Refused (read-only tab: doc.apply already said why) or nothing changed: no board switch, no success toast.
-      if (!get().doc.apply(label, () => result.world, { boardIndex: index })) return
+      if (!get().doc.apply(label, compute, { boardIndex: index })) return
       get().editor.switchBoard(index, { via: 'api' })
       const far = result.report.passagesOutOfRange.length
       const exits = parsed.issues.some((i) => i.code === ISSUE.BRD_EXITS_RESET) || result.report.exitsCleared.some((e) => e !== 0)
@@ -613,8 +619,9 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       }
       const when = snap ? fmtTime(snap.at) : 'that time'
       if (mode === 'here') {
-        // The autosave takes a "Before restore" snapshot from the history entry.
-        if (!get().doc.apply(`Restore version from ${when}`, () => world)) {
+        // The autosave takes a "Before restore" snapshot from the history entry. The version's boards are not
+        // numbered after the live world's (replacesWorld: a "no longer in the world" row last seen before it names no board, c2-1).
+        if (!get().doc.apply(`Restore version from ${when}`, () => world, { replacesWorld: true })) {
           // A read-only tab: doc.apply refused with the read-only HUD. Never report a restore that didn't happen.
           if (!isEditLocked(get())) get().view.toast({ kind: 'info', message: `The version from ${when} is the same as the world now.` })
           return

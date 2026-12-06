@@ -49,6 +49,17 @@ export interface ClipStat {
   readonly bindTo: number
   /** On the source board its code was shared with a stat outside the clip. */
   readonly sharedOutside: boolean
+  /**
+   * Editor identity of the copied stat (Stat.id) and, on the head of a clip
+   * group (`bindTo` -1), of the program the group ran on the source board
+   * (Stat.pid of its code owner: the head itself, or an owner outside the
+   * clip). Opaque to core: copyRegion records them, pasteClip writes them
+   * back. The editor decides whether a paste keeps them (a Move or the paste
+   * of a Cut) or strips them first (a copy is a new stat and a new program),
+   * and settles a program identity the board still holds elsewhere.
+   */
+  readonly id?: string
+  readonly pid?: string
 }
 
 /**
@@ -102,6 +113,9 @@ function assertBoardMask(mask: Uint8Array | undefined): void {
  *   the clip carries the code itself (`sharedOutside` records it).
  * - Leader/Follower pointing at a copied stat become clip indices; links to
  *   anything else (including the player) become -1; negative values are kept.
+ * - The editor identities are recorded, never interpreted: every stat's
+ *   Stat.id, and on each clip group head the Stat.pid of the program its
+ *   group runs (also when that program's owner is outside the clip).
  * Reading a read-only (undecodable) board is allowed; its best-effort decode is copied.
  */
 export function copyRegion(board: Board, rect: Rect, opts: { readonly mask?: Uint8Array } = {}): Clip {
@@ -152,6 +166,8 @@ export function copyRegion(board: Board, rect: Rect, opts: { readonly mask?: Uin
       else bindTo = head
       sharedOutside = owners.some((o, j) => o === owner && j !== src && !clipIndex.has(j))
     }
+    // The program the group runs, on its clip head (opaque editor identity).
+    const pid = bindTo < 0 && owner >= 1 ? board.stats[owner]?.pid : undefined
     return {
       dx: s.x - left,
       dy: s.y - top,
@@ -170,6 +186,8 @@ export function copyRegion(board: Board, rect: Rect, opts: { readonly mask?: Uin
       code: codeOf(board.stats, src),
       bindTo,
       sharedOutside,
+      ...(s.id !== undefined ? { id: s.id } : {}),
+      ...(pid !== undefined ? { pid } : {}),
     }
   })
   return { w, h, x: left, y: top, mask, elements, colors, stats }
@@ -249,6 +267,11 @@ interface TargetCell {
  *   pasted member of a group owns the code); a member whose group head is not
  *   pasted owns a copy. Leader/Follower links are remapped, links to stats
  *   that were not pasted become -1.
+ * - Editor identities carried by the clip (ClipStat.id / pid) are written
+ *   back: every pasted stat keeps its `id`; the pasted owner of a group gets
+ *   the program identity its clip group head carried. A member, also one
+ *   bound to an existing owner by 'share-identical', never gets one. (The
+ *   editor removes a program identity the board still holds elsewhere.)
  * - Stat limit: statted cells are accepted in clip order while the board
  *   stays within 151 stats (counting the stats each cell's removal frees);
  *   the others are not placed at all (the target cell is left untouched) and
@@ -374,6 +397,7 @@ export function pasteClip(board: Board, clip: Clip, x: number, y: number, opts: 
       }
     }
     const under = destUnder.get(c.ci) ?? { element: s.underElement, color: s.underColor }
+    const pid = owner === undefined ? clip.stats[root]?.pid : undefined
     const stat: Stat = {
       x: c.bx,
       y: c.by,
@@ -390,6 +414,8 @@ export function pasteClip(board: Board, clip: Clip, x: number, y: number, opts: 
       dataPos: s.dataPos,
       code: owner === undefined ? s.code : '',
       bindIndex: owner ?? 0,
+      ...(s.id !== undefined ? { id: s.id } : {}),
+      ...(pid !== undefined ? { pid } : {}),
     }
     const index = d.pushStat(stat)
     if (owner === undefined) groupOwner.set(root, index)

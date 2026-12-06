@@ -73,7 +73,7 @@ describe('Select tool (UI-SPEC §7.6)', () => {
     env = setup({ boardIndex: 11 })
     const obj = board(env).stats[4]
     select().onPointerDown(pev({ x: obj.x, y: obj.y }, { clickCount: 2 }), env.ctx)
-    expect(env.get().code.buffers).toEqual([{ boardIndex: 11, statIndex: 4 }])
+    expect(env.get().code.buffers).toEqual([expect.objectContaining({ boardIndex: 11, statIndex: 4 })])
   })
 
   it('dragging inside the selection lifts it into a float; Enter commits ONE undo step', () => {

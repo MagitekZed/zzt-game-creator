@@ -41,7 +41,7 @@ import {
   placeBrush,
   refuseIfReadOnly,
   rememberRecentElement,
-  replaceBoard,
+  replaceComputedBoard,
 } from './shared'
 
 /**
@@ -133,8 +133,9 @@ export function placeSingle(get: GetState, at: CellPos, origin: PlacementOrigin,
   if (res.board === before) return false
   const label = brush.element === E.PLAYER ? 'Move player' : `Place ${elementName(brush.element)}`
   const onTop = onTopOf(before, at.x, at.y, brush)
-  s.doc.begin(label, undefined, { boardIndex: bi })
-  get().doc.update((w) => replaceBoard(w, bi, res.board))
+  // begin seals an open float or transaction first: then the placement is computed again on the board as it is now.
+  if (!s.doc.begin(label, undefined, { boardIndex: bi })) return false
+  get().doc.update((w) => replaceComputedBoard(w, bi, before, res.board, (b) => placeBrush(b, at.x, at.y, brush).board))
   rememberRecentElement(get, brush.element)
   followCursor(get, at)
   const decision = concludePlacement(get, { boardIndex: bi, x: at.x, y: at.y }, brush.element, origin)

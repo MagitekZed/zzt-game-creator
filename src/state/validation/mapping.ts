@@ -10,7 +10,7 @@ import { boardBudget } from '../../core/validate'
 import { programName } from '../../core/oop'
 import type { OopDiagnostic } from '../../core/oop'
 import type { CoreDiagnostic, UiDiagnostic } from '../types'
-import { coreDiagnosticBaseId, dedupeIds, oopDiagnosticBaseId } from './ids'
+import { coreDiagnosticBaseId, dedupeIds, lintOwnerField, oopDiagnosticBaseId } from './ids'
 import { coreSeverityOfOop, levelOfCore, levelOfOop } from './levels'
 import { fixesFor } from './fixes'
 
@@ -64,9 +64,9 @@ export function titleFor(d: CoreDiagnostic, world: World): string {
   return d.message
 }
 
-/** Maps one batch (one board's findings, or the world-level ones) to UiDiagnostics with unique stable IDs. */
+/** Maps one batch (one board's findings, or the world-level ones) to UiDiagnostics with unique stable IDs (stat and program rules by identity, ids.ts). */
 export function mapCoreDiagnostics(diags: readonly CoreDiagnostic[], world: World): UiDiagnostic[] {
-  const ids = dedupeIds(diags.map(coreDiagnosticBaseId))
+  const ids = dedupeIds(diags.map((d) => coreDiagnosticBaseId(d, world)))
   return diags.map((d, i) => ({
     rule: d.rule,
     severity: d.severity,
@@ -111,7 +111,8 @@ export function mapOopDiagnostics(
   if (!stat) return []
   const kept = diags.filter((d) => !VALIDATOR_OWNED_LINT.has(d.rule))
   const starts = lineStarts(code)
-  const ids = dedupeIds(kept.map((d) => oopDiagnosticBaseId(d.rule, boardIndex, statIndex, stat.x, stat.y, lineText(code, starts, d.line))))
+  const owner = lintOwnerField(world, boardIndex, statIndex)
+  const ids = dedupeIds(kept.map((d) => oopDiagnosticBaseId(d.rule, owner, lineText(code, starts, d.line))))
   return kept.map((d, i) => ({
     rule: d.rule,
     severity: coreSeverityOfOop(d.severity),
@@ -129,6 +130,18 @@ export function mapOopDiagnostics(
 /** "B3 (12,7) @guard:14" (§14.3 location caption). */
 export function locationCaption(d: UiDiagnostic, world: World): string {
   const { board, stat, x, y } = d.location
+  if (d.parked) {
+    // The program and the line the entry is about, and whether it is an "Ignore on this line" key: two entries of
+    // one program read apart (br-6).
+    const line = d.parkedLine
+    const name = d.parkedName ? ` ${d.parkedName}${line !== undefined ? `:${line}` : ''}` : line !== undefined ? ` line ${line}` : ''
+    const how = d.parkedLineIgnore ? ' · Ignore on this line' : ''
+    // Its board was deleted: never a number (it may name another board now, c1-3).
+    if (d.parkedDeletedBoard !== undefined) return `Last on a deleted board (${d.parkedDeletedBoard})${name}${how}`
+    // Last seen across a version restore (or not in this session's history): no board (c2-1).
+    if (board === undefined) return `No longer in the world${name !== '' ? ` ·${name}` : ''}${how}`
+    return `Last on B${board}${x !== undefined && y !== undefined ? ` (${x},${y})` : ''}${name}${how}`
+  }
   if (board === undefined) return 'World'
   const parts = [`B${board}`]
   if (x !== undefined && y !== undefined) parts.push(`(${x},${y})`)

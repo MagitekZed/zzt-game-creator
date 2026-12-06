@@ -14,7 +14,7 @@ import { LF_GLYPH, textToCode } from './codeText'
 import { problemsFor } from './problems'
 import { suppressedField } from './cmExtensions'
 import { hashString } from '../../state/validation/ids'
-import { ignoredLintSuppressions } from '../../state/validation/suppressions'
+import { ignoredLintSuppressions, programOwner } from '../../state/validation/suppressions'
 
 function world(): World {
   let w = worldWithBoards(2)
@@ -170,12 +170,13 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
   it("a lint finding ignored in Problems is hidden in the editor; un-ignoring the line brings it back", () => {
     ctl.setText('@guard\n#end\n:touch\n#send nowhere')
     ctl.flush()
-    const id = `o|L65|1|1|10,5|${hashString('#send nowhere')}`
+    const owner = programOwner(store.getState().doc.world, 1, 1)
+    const id = `o|L65|${owner.id}|${hashString('#send nowhere')}`
     const text = ctl.text()
     expect(problemsFor(text, { world: store.getState().doc.world, boardIndex: 1, statIndex: 1 }).some((p) => p.rule === 'L65')).toBe(true)
     store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [id] }))
     expect([...ctl.view.state.field(suppressedField)]).toEqual([3])
-    const sup = ignoredLintSuppressions(textToCode(text).code, store.getState().doc.meta.ignoredDiagnostics, 1, 1, 10, 5)
+    const sup = ignoredLintSuppressions(textToCode(text).code, store.getState().doc.meta.ignoredDiagnostics, owner.id)
     expect(problemsFor(text, { world: store.getState().doc.world, boardIndex: 1, statIndex: 1, suppressions: sup }).some((p) => p.rule === 'L65')).toBe(false)
     ctl.unignoreLine(3)
     expect(store.getState().doc.meta.ignoredDiagnostics).toEqual([])
@@ -198,7 +199,7 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     const hasL65 = (): boolean => problems.some((p) => p.rule === 'L65')
     expect(hasL65()).toBe(true)
     // Problems' Ignore.
-    const id = `o|L65|1|1|10,5|${hashString('#send nowhere')}`
+    const id = `o|L65|${programOwner(store.getState().doc.world, 1, 1).id}|${hashString('#send nowhere')}`
     store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [id] }))
     await vi.advanceTimersByTimeAsync(50)
     expect(hasL65()).toBe(false)
@@ -223,7 +224,7 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
       boards[1] = removeStat(boards[1], 1).board
       return { ...w, boards }
     })
-    expect(ctl.buffer).toEqual({ boardIndex: 1, statIndex: 1 })
+    expect(ctl.buffer).toMatchObject({ boardIndex: 1, statIndex: 1 })
     ctl.flush()
     expect(programCode(store.getState().doc.world, { boardIndex: 1, statIndex: 1 })).toBe('@door\r#end\r:x\r')
   })
@@ -238,7 +239,7 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
       return r.world
     }, { boardMap: map })
     expect(ok).toBe(true)
-    expect(ctl.buffer).toEqual({ boardIndex: 2, statIndex: 1 })
+    expect(ctl.buffer).toMatchObject({ boardIndex: 2, statIndex: 1 })
     ctl.flush()
     // The pending typing lands in @guard (now on board 2), not in board 1's program.
     expect(programCode(store.getState().doc.world, { boardIndex: 2, statIndex: 1 })).toBe('@guard\r#end\r:touch\rHello!\r')
@@ -246,7 +247,7 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     ctl.seal()
     store.getState().history.undo()
     store.getState().history.undo()
-    expect(ctl.buffer).toEqual({ boardIndex: 1, statIndex: 1 })
+    expect(ctl.buffer).toMatchObject({ boardIndex: 1, statIndex: 1 })
   })
 
   it('"Stop ignoring on this line" knows the ⊘ lines; Ignore and Stop ignoring are refused in a read-only tab (r2-1, r2-3)', () => {
@@ -288,5 +289,96 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     ctl.setText('@guard\n#end\n:touch\n#send open\n#end\n:open\nHi')
     expect(ctl.goToDefinition(ctl.text().indexOf('send open') + 6)).toBe(true)
     expect(caret?.line).toBe(6)
+  })
+
+  /** Erase the object at (x, y) of board 1 (one undoable change). */
+  const eraseAt = (x: number, y: number): void => {
+    expect(
+      store.getState().doc.apply('Erase', (w) => {
+        const boards = w.boards.slice()
+        boards[1] = removeStat(boards[1], boards[1].stats.findIndex((s, i) => i > 0 && s.x === x && s.y === y)).board
+        return { ...w, boards }
+      }),
+    ).toBe(true)
+  }
+
+  it('Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in a parked (read-only) program reach the app history: Undo brings the program back (br-3)', () => {
+    // keyCode too: CodeMirror reads Ctrl+Shift+Z ('Z') through the key code's base key, as browsers report it.
+    const key = (init: KeyboardEventInit & { keyCode: number }): KeyboardEvent => {
+      const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      ctl.view.contentDOM.dispatchEvent(ev)
+      return ev
+    }
+    const h = () => ({ past: store.getState().history.past.length, future: store.getState().history.future.length })
+    // Timeline: erase @guard (1), erase @door (2); then undo the second: @guard's tab is parked, @door is back.
+    eraseAt(10, 5)
+    eraseAt(12, 5)
+    store.getState().history.undo()
+    expect(ctl.buffer?.parked).toBe(true)
+    expect(ctl.readOnly).toBe(true)
+    expect(h()).toEqual({ past: 1, future: 1 })
+    expect(key({ key: 'y', keyCode: 89, ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(h()).toEqual({ past: 2, future: 0 })
+    expect(store.getState().view.hud?.text).toBe('Redid: Erase')
+    key({ key: 'z', keyCode: 90, ctrlKey: true })
+    expect(h()).toEqual({ past: 1, future: 1 })
+    expect(store.getState().view.hud?.text).toBe('Undid: Erase')
+    key({ key: 'Z', keyCode: 90, ctrlKey: true, shiftKey: true })
+    expect(h()).toEqual({ past: 2, future: 0 })
+    key({ key: 'z', keyCode: 90, ctrlKey: true })
+    key({ key: 'z', keyCode: 90, ctrlKey: true })
+    // @guard is back: the tab with it, editable again; the text is the editor's own.
+    expect(h()).toEqual({ past: 0, future: 2 })
+    expect(ctl.buffer?.parked).toBeUndefined()
+    expect(ctl.readOnly).toBe(false)
+    expect(ctl.text()).toBe('@guard\n#end\n:touch\nHello')
+    // In an editable program Ctrl+Z is the editor's own undo, never the app's.
+    ctl.view.dispatch({ changes: { from: ctl.view.state.doc.length, insert: '!' }, userEvent: 'input.type' })
+    key({ key: 'z', keyCode: 90, ctrlKey: true })
+    expect(ctl.text()).toBe('@guard\n#end\n:touch\nHello')
+    expect(h()).toEqual({ past: 0, future: 2 })
+  })
+
+  it('a parked program keeps its ignored and "Ignore on this line" lines hidden (⊘), never shown as warnings (br-5)', async () => {
+    // jsdom has no Range layout; CodeMirror measures on the (faked) animation frame.
+    const proto = Range.prototype as unknown as Record<string, unknown>
+    const saved = { rects: proto.getClientRects, box: proto.getBoundingClientRect }
+    proto.getClientRects = () => []
+    proto.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 })
+    onTestFinished(() => {
+      proto.getClientRects = saved.rects
+      proto.getBoundingClientRect = saved.box
+    })
+    ctl.setText('@guard\n#send nowhere\n#send elsewhere\n#send away\n#end')
+    ctl.flush()
+    ctl.seal()
+    await vi.advanceTimersByTimeAsync(1000)
+    const l65 = (): number[] => problems.filter((p) => p.rule === 'L65').map((p) => p.line)
+    const hidden = (): number[] => [...ctl.view.state.field(suppressedField)].sort()
+    expect(l65()).toEqual([1, 2, 3])
+    // Line 2 ignored in Problems, line 3 with "Ignore on this line"; line 4 stays a warning.
+    const owner = programOwner(store.getState().doc.world, 1, 1)
+    store.getState().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [`o|L65|${owner.id}|${hashString('#send nowhere')}`] }))
+    ctl.ignore('L65', 2)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(l65()).toEqual([3])
+    expect(hidden()).toEqual([1, 2])
+    // @guard leaves the world: the tab parks; its ignores are only parked, so the lines stay ⊘.
+    eraseAt(10, 5)
+    expect(ctl.buffer?.parked).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(l65()).toEqual([3])
+    expect(hidden()).toEqual([1, 2])
+    // Unignore the parked line suppression (Problems › Ignored › Unignore): its finding shows again.
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [] }))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(l65()).toEqual([2, 3])
+    expect(hidden()).toEqual([1])
+    // Undo brings @guard back with its Problems ignore.
+    store.getState().history.undo()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(ctl.buffer?.parked).toBeUndefined()
+    expect(l65()).toEqual([2, 3])
+    expect(hidden()).toEqual([1])
   })
 })

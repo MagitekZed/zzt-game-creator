@@ -176,6 +176,29 @@ describe('session: editor changes become one undoable transaction (§11.11)', ()
     expect(doc().world.boards[1].elements[0]).not.toBe(E.SOLID)
   })
 
+  it('queued code follows its program by identity: dropped when the stroke erases it, never written into the stat that takes its place', () => {
+    let w = world()
+    w = withTile(w, 1, 20, 5, E.OBJECT, 0x0f)
+    w = withStat(w, 1, { x: 20, y: 5, code: '@last\r' })
+    const store = storeWith(w)
+    let dragging = true
+    const session = new CodeSession(store.getState, { subscribe: (l) => store.subscribe(l), gestureActive: () => dragging })
+    const doc = () => store.getState().doc
+    doc().begin('Draw', undefined, { boardIndex: 1 })
+    session.push({ boardIndex: 1, statIndex: 4 }, '@last\rtyped\r')
+    // The stroke erases @last and puts a new object with the same bytes at its index and cell.
+    doc().update((x) => {
+      const boards = x.boards.slice()
+      const b = removeStat(boards[1], 4).board
+      boards[1] = { ...b, stats: [...b.stats, { ...b.stats[1]!, id: undefined, pid: undefined, x: 20, y: 5, code: '@last\r' }] }
+      return { ...x, boards }
+    })
+    dragging = false
+    doc().commit()
+    expect(programCode(doc().world, { boardIndex: 1, statIndex: 4 })).toBe('@last\r')
+    expect(store.getState().history.past.map((e) => e.label)).toEqual(['Draw'])
+  })
+
   it('without a subscription, queued code is written by the next push or seal; typing undone drops it', () => {
     const store = storeWith(world())
     let dragging = true

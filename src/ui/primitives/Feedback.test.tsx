@@ -249,6 +249,66 @@ describe('Toasts (§3.7)', () => {
     expect(screen.getByRole('alert')).toBeTruthy()
   })
 
+  it('later toasts still auto-dismiss after an action button was clicked: the clicked toast leaves under the pointer and focus (br-4)', () => {
+    const add: { current: (t: ToastItem) => void } = { current: () => {} }
+    function Host() {
+      const [list, setList] = useState<ToastItem[]>([{ id: '1', message: 'The copy is new objects', action: { label: 'Copy 2 ignores', onAction: () => {} } }])
+      add.current = (t) => setList((l) => [...l, t])
+      return <Toasts toasts={list} onDismiss={(id) => setList((l) => l.filter((t) => t.id !== id))} />
+    }
+    render(<Host />)
+    const region = screen.getByRole('region', { name: 'Notifications' })
+    const button = screen.getByRole('button', { name: 'Copy 2 ignores' })
+    // Pointer and keyboard focus on the action button (a click focuses it), then the click.
+    fireEvent.pointerOver(button)
+    act(() => button.focus())
+    expect(region.contains(document.activeElement)).toBe(true)
+    fireEvent.click(button)
+    act(() => {
+      vi.advanceTimersByTime(200) // exit animation: the clicked toast (and its focused button) is gone
+    })
+    expect(screen.queryByText('The copy is new objects')).toBeNull()
+    expect(region.contains(document.activeElement)).toBe(false)
+    // A later toast, with nothing hovered or focused on the stack, goes after its 6 s.
+    act(() => add.current({ id: '2', message: "Deleted board 4 'Bears (copy)'.", action: { label: 'Undo', onAction: () => {} } }))
+    expect(screen.getByText("Deleted board 4 'Bears (copy)'.")).toBeTruthy()
+    act(() => {
+      vi.advanceTimersByTime(6000)
+    })
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(screen.queryByText("Deleted board 4 'Bears (copy)'.")).toBeNull()
+  })
+
+  it('a toast keeps waiting while another toast of the stack keeps the focus after one was dismissed (br-4)', () => {
+    function Host() {
+      const [list, setList] = useState<ToastItem[]>([
+        { id: '1', message: 'First', action: { label: 'Do first', onAction: () => {} } },
+        { id: '2', message: 'Second', action: { label: 'Do second', onAction: () => {} } },
+      ])
+      return <Toasts toasts={list} onDismiss={(id) => setList((l) => l.filter((t) => t.id !== id))} />
+    }
+    render(<Host />)
+    const second = screen.getByRole('button', { name: 'Do second' })
+    act(() => screen.getByRole('button', { name: 'Do first' }).focus())
+    fireEvent.click(screen.getByRole('button', { name: 'Do first' }))
+    // Focus moves on to the other toast's button (Tab): the stack is still in use, so nothing expires.
+    act(() => second.focus())
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(screen.getByText('Second')).toBeTruthy()
+    act(() => second.blur())
+    act(() => {
+      vi.advanceTimersByTime(6000)
+    })
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(screen.queryByText('Second')).toBeNull()
+  })
+
   it('runs the action and dismisses', () => {
     const onAction = vi.fn()
     render(<Stack initial={[{ id: '1', message: 'Exits on the copy were cleared', action: { label: 'Keep them', onAction } }]} />)

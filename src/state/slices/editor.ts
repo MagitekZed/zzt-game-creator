@@ -35,6 +35,8 @@ import {
 import { PLAYER_START_X, PLAYER_START_Y } from '../../core/create'
 import { bstrToUnicode } from '../../core/cp437'
 import { copyRegion, deleteRegion, freeStatSlots, pasteClip, statAt, statTemplate } from '../../core/ops'
+import { clipWithoutIdentity, noteCutPasted, prepareClipForPaste, settleStampedIdentity, stampPutBackIdentity } from '../identity'
+import type { MarkedClip } from '../identity'
 import type { Clip, FloodMode } from '../../core/ops'
 import type { RootState, SliceCreator, StoreGet } from '../store'
 import type {
@@ -137,9 +139,15 @@ export interface EditorActions {
   /**
    * Lift the selection into a float (Move) or a copy offset +1,+1 (Duplicate). Needs floatOps.
    * False when nothing was lifted (no selection, opaque board, or the document refused the transaction).
+   * A Move's clip keeps the stats' identities (state/identity.ts), so the stamp puts the same stats
+   * back and everything that follows them (ignores, code tabs) stays with them; a Duplicate's has none.
    */
   liftFloat(opts?: { copy?: boolean }): boolean
-  /** Paste a clip as a float at the cursor (keyboard) / hover cell (mouse), or `at`. False when refused. */
+  /**
+   * Paste a clip as a float at the cursor (keyboard) / hover cell (mouse), or `at`. False when refused.
+   * The clip keeps stat identities only for the first paste of a Cut that is still in effect
+   * (identity.prepareClipForPaste): every other paste makes new stats running new programs.
+   */
   pasteFloat(clip: ClipRef, opts?: { inPlace?: boolean; at?: CellPos }): boolean
   moveFloat(dx: number, dy: number): void
   setFloatOption<K extends FloatOptionKey>(k: K, v: Float[K]): void
@@ -840,8 +848,10 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
       }
       const st = get()
       const bi = st.editor.boardIndex
-      const clip = ops.copy(board, sel, { worldId: st.doc.worldId, boardIndex: bi })
       const copy = opts.copy === true
+      const copied = ops.copy(board, sel, { worldId: st.doc.worldId, boardIndex: bi })
+      // A Move carries the stats themselves (their identities come back with the stamp); a duplicate is new stats.
+      const clip = copy && isCoreClip(copied) ? clipWithoutIdentity(copied) : copied
       // Refused in a read-only tab (§15.3 Multi-tab): no float, the selection stays.
       if (!st.doc.begin(`${copy ? 'Duplicate' : 'Move'} ${clip.w}×${clip.h}`, undefined, { boardIndex: bi })) return false
       if (!copy) {
@@ -879,10 +889,15 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
       const pos = clampFloatPos(at.x, at.y, clip.w, clip.h)
       const prevSelection = st.editor.selection
       if (!st.doc.begin(`Paste ${clip.w}×${clip.h}`, undefined, { boardIndex: st.editor.boardIndex })) return false
+      // Only the first paste of a Cut that is still in effect puts the same stats back; anything else is a copy
+      // (identity.ts). Judged after `begin`, which sealed any open transaction (e.g. the Code panel's, whose base
+      // may be the world the Cut produced) into history, so the Cut's lineage is complete (c1-1).
+      const ready = get()
+      const prepared = isCoreClip(clip) ? prepareClipForPaste(clip as MarkedClip, { world: ready.doc.world, past: ready.history.past, base: ready.doc.txn?.base }) : clip
       setEditor((e) => ({
         selection: null,
         float: {
-          clip,
+          clip: prepared,
           x: pos.x,
           y: pos.y,
           origin: 'paste',
@@ -925,11 +940,18 @@ export const createEditorSlice: SliceCreator<EditorSlice> = (set, get) => {
         get().view.showHud({ text: result.refused, kind: 'refusal' })
         return false
       }
+      // The clip's identities (a Move, the paste of a Cut) that the world still holds elsewhere after the stamp
+      // (e.g. a moved bind owner's program kept by its heir) are not stamped twice (identity.settleStampedIdentity).
+      const stamped = isCoreClip(f.clip) ? settleStampedIdentity(s.doc.world, f.boardIndex, result.board, f.clip, f.x, f.y) : result.board
       setEditor({ float: null })
       if (!get().doc.txn) get().doc.begin(`Paste ${f.clip.w}×${f.clip.h}`, undefined, { boardIndex: f.boardIndex })
-      get().doc.update((w) => replaceBoard(w, f.boardIndex, result.board))
+      get().doc.update((w) => replaceBoard(w, f.boardIndex, stamped))
       if (result.label) get().doc.relabel(result.label)
       get().doc.commit()
+      // The Cut's stats are back: later pastes of its clip are copies while this paste stands. A paste that put
+      // none of them back (all on the player's cell, tiles only) leaves the Cut pastable (c1-2).
+      const cut = (f.clip as MarkedClip).cut
+      if (f.origin === 'paste' && cut && isCoreClip(f.clip) && stampPutBackIdentity(stamped, f.clip, f.x, f.y)) noteCutPasted(cut.token, get().doc.world)
       for (const message of result.messages ?? []) get().view.toast({ kind: 'info', message })
       return true
     },

@@ -4,8 +4,10 @@
  * Toolbar: scope [This board | All boards], level chips with counts, search,
  * "Checking…" while results are stale, [Apply all tidy-ups (n)]. A tree
  * (§23) grouped by board (sticky headers), then severity, then position;
- * "Ignored (n)" collapsed at the end. Rows: icon · title · location caption ·
- * rule chip (Expert) · hover actions [Locate] [Fix] [Explain] [Ignore].
+ * "Ignored (n)" collapsed at the end (with ignores whose stat or program is
+ * no longer in the world, and [Forget all] for those). Rows: icon · title ·
+ * location caption · rule chip (Expert) · hover actions [Locate] [Fix]
+ * [Explain] [Ignore].
  *
  * Keyboard (list scope): ↑/↓ Home End move · → expand / open group · ←
  * collapse / to group · Enter locate · Space explain · Shift+Enter or
@@ -15,6 +17,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { appStore, useStore } from '../../state/store'
+import { clipIdentityTokens, lastSeen } from '../../state/identity'
 import { HUD_EDIT_LOCKED, selectIsEditLocked } from '../../state/selectors'
 import type { UiDiagnostic, UiLevel } from '../../state/types'
 import {
@@ -22,6 +25,7 @@ import {
   LEVEL_WORDS,
   boardBytesBreakdown,
   buildProblemsModel,
+  canLocate,
   formatBreakdown,
   isIgnorableLevel,
   lineSuppressedDiagnostics,
@@ -80,12 +84,18 @@ export function ProblemsView({ className }: ProblemsViewProps = {}) {
   const locked = useStore(selectIsEditLocked)
   // Only labels, captions and line-ignored findings read the world: deferred, so painting never waits for this list.
   const world = useDeferredValue(useStore((s) => s.doc.world))
-  // Findings the Code panel's "Ignore on this line" hides, and ignores whose program is no longer on its
-  // board (erased or cut; parked until it comes back, fc1-3): listed under Ignored, where Unignore removes them.
-  const hidden = useMemo(
-    () => [...lineSuppressedDiagnostics(world, suppressions), ...parkedIgnoreDiagnostics(ignoredIds, suppressions)],
-    [world, suppressions, ignoredIds],
-  )
+  // Findings the Code panel's "Ignore on this line" hides, and ignores whose stat or program is no longer in
+  // the world (erased, cut, cleared; parked until it comes back, fc1-3): listed under Ignored, where Unignore
+  // removes them. A Move float's (or a pasted Cut's) stats are not gone: they come back when it is placed.
+  const history = useDeferredValue(useStore((s) => s.history))
+  const floatClip = useStore((s) => s.editor.float?.clip)
+  const hidden = useMemo(() => {
+    const floating = clipIdentityTokens(floatClip as Parameters<typeof clipIdentityTokens>[0])
+    // lastSeen gives the board in the live numbering (a deleted board, or one seen before a version restore: no location, c1-3, c2-1).
+    const parked = parkedIgnoreDiagnostics(world, ignoredIds, suppressions, { floating, lastSeen: (f) => lastSeen(history, f, world) })
+    return [...lineSuppressedDiagnostics(world, suppressions), ...parked]
+  }, [world, suppressions, ignoredIds, history, floatClip])
+  const parkedCount = useMemo(() => hidden.filter((d) => d.parked).length, [hidden])
 
   const model = useMemo(
     () => buildProblemsModel({ byBoard, world: worldDiags, oop }, filter, { boardIndex, expert, ignored: ignoredIds, world, hidden }),
@@ -368,6 +378,17 @@ export function ProblemsView({ className }: ProblemsViewProps = {}) {
             Apply all tidy-ups ({tidyTotal})
           </Button>
         )}
+        {parkedCount > 0 && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={locked}
+            title="Forget the ignores whose object or program is no longer in the world (erased, cut, cleared). Not undoable."
+            onClick={() => getState().validation.forgetParked()}
+          >
+            Forget ignores no longer in the world ({parkedCount})
+          </Button>
+        )}
       </div>
 
       {emptyNoProblems ? (
@@ -529,9 +550,11 @@ const ProblemRow = memo(
             </span>
           </div>
           <div className={styles.actions} onClick={stop}>
-            <Button size="sm" variant="ghost" tabIndex={-1} icon={<LocateIcon aria-hidden />} onClick={() => p.onLocate(d)}>
-              Locate
-            </Button>
+            {canLocate(d) && (
+              <Button size="sm" variant="ghost" tabIndex={-1} icon={<LocateIcon aria-hidden />} onClick={() => p.onLocate(d)}>
+                Locate
+              </Button>
+            )}
             {fix && !p.ignored && (
               <Button size="sm" variant="primary" tabIndex={-1} onClick={() => p.onFix(d, fix.id)} title={fix.label}>
                 {d.level === 'tidy' ? 'Apply' : 'Fix'}

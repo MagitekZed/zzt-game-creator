@@ -292,11 +292,15 @@ export function codeActionsAt(text: string, pos: number, problems: readonly Code
 // ---------------------------------------------------------------------------
 
 // Shared with the diagnostics feed (src/state/validation/suppressions.ts), so an ignored line is hidden in Problems too.
-export { lineHash, suppressionKey, suppressionsFor } from '../../state/validation/suppressions'
+export { lineHash, programOwner, suppressionKey, suppressionsFor } from '../../state/validation/suppressions'
 
-/** Lines of the text that carry a suppression (the faint ⊘ gutter mark); `extra` adds lines hidden elsewhere (Problems › Ignore). */
-export function suppressedLines(text: string, keys: readonly string[], boardIndex: number, ownerStat: number, extra: readonly OopSuppression[] = []): Set<number> {
+/**
+ * Lines of the text that carry a suppression (the faint ⊘ gutter mark): the
+ * program's keys (`owner`: suppressions.programOwner(…).key, its identity);
+ * `extra` adds lines hidden elsewhere (Problems › Ignore).
+ */
+export function suppressedLines(text: string, keys: readonly string[], owner: string, extra: readonly OopSuppression[] = []): Set<number> {
   const out = new Set<number>()
-  for (const s of [...suppressionsFor(text, keys, boardIndex, ownerStat), ...extra]) if (s.line !== undefined) out.add(s.line)
+  for (const s of [...suppressionsFor(text, keys, owner), ...extra]) if (s.line !== undefined) out.add(s.line)
   return out
 }

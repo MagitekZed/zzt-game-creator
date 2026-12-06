@@ -19,7 +19,20 @@
 
 export { LEVEL_ORDER, LEVEL_RANK, LEVEL_WORDS, levelOfCore, levelOfOop, worstLevel, isIgnorableLevel } from './levels'
 export type { LevelWords } from './levels'
-export { hashString, messageShape, coreDiagnosticBaseId, oopDiagnosticBaseId, dedupeIds } from './ids'
+export { hashString, messageShape, coreDiagnosticBaseId, oopDiagnosticBaseId, lintOwnerField, dedupeIds } from './ids'
+export {
+  RULE_SCOPES,
+  ruleScope,
+  statField,
+  programField,
+  parseIdentityField,
+  entryIdentity,
+  identityPresent,
+  isParkedEntry,
+  withEntryIdentity,
+  migrateLegacyKeys,
+} from './identityKeys'
+export type { RuleScope } from './identityKeys'
 export { validateOptionsFor, fileStemOf, memoryFreeBytesFor, optionsKey } from './options'
 export {
   CORE_FIX_LABELS,
@@ -70,6 +83,7 @@ export {
 } from './analyse'
 export {
   lineHash,
+  programOwner,
   suppressionKey,
   suppressionsFor,
   boardSuppressionKey,
@@ -79,9 +93,13 @@ export {
   ignoredLintSuppressions,
   ignoredIdsOnLine,
   lintBaseId,
+  entryBaseId,
   suppressionKeysForLintId,
+  suppressedPrograms,
 } from './suppressions'
-export { PARKED_IGNORE_NOTE, parkedIgnoreDiagnostics } from './parked'
+export type { ProgramOwner } from './suppressions'
+export { PARKED_IGNORE_NOTE, parkedEntries, parkedIgnoreDiagnostics } from './parked'
+export type { ParkedOptions } from './parked'
 export {
   inspectorRequestStore,
   requestInspectorField,
@@ -103,7 +121,7 @@ export {
   stepProblem,
 } from './problems'
 export type { ProblemsFilter, ProblemsScope, ProblemGroup, ProblemsModel, ProblemsModelOptions, ValidationLists } from './problems'
-export { exitEdge, locateDiagnostic, locateTargetFor } from './locate'
+export { canLocate, exitEdge, locateDiagnostic, locateTargetFor } from './locate'
 export { checkBlockers, checkStateBlockers, worldBlockers, passExportGate, guardPlaytest, playableAnyway, readExportGateProps, gateContinuation, gateOverride } from './gate'
 export type { GateCheck, ExportAction, ExportGateProps, PlaytestGuardRequest } from './gate'
 export { preflightStore } from './preflight'

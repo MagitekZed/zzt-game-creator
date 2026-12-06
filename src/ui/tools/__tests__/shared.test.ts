@@ -5,12 +5,62 @@ import { tileIndex } from '../../../core/model'
 import { worldWithBoards, withStat, withTile } from '../../../state/testUtils'
 import type { Brush } from '../../../state/types'
 import { budgetLabel, budgetOf, changedCellCount, eraseAt, isSameAsBrush, placeBrush } from '../shared'
-import { demoWorld, resetToolGlobals } from './helpers'
+import { demoWorld, resetToolGlobals, setup } from './helpers'
+import type { TestEnv } from './helpers'
+import { rectSelection } from '../../../state/slices/editor'
+import { commitRect } from '../tools/shapes'
+import { eraseAtCursor } from '../keyboardDrawing'
+import { placeSingle } from '../placementPrompt'
 
 const solid: Brush = { element: E.SOLID, colour: 0x0e, source: 'palette' }
 const lion: Brush = { element: E.LION, colour: 0x0c, source: 'palette', stat: { cycle: 2, p1: 4, p2: 0, p3: 0, stepX: 0, stepY: 0 } }
 
-afterEach(resetToolGlobals)
+let env: TestEnv | null = null
+afterEach(() => {
+  env?.dispose()
+  env = null
+  resetToolGlobals()
+})
+
+describe('an edit computed before doc.apply seals an open float (latent stale results)', () => {
+  function floating(): TestEnv {
+    let w = worldWithBoards(2)
+    w = withStat(withTile(w, 1, 10, 5, E.OBJECT, 0x0f), 1, { x: 10, y: 5, code: '@a\r' })
+    const e = setup({ world: w, boardIndex: 1 })
+    e.get().editor.setSelection(rectSelection({ x: 10, y: 5 }, { x: 10, y: 5 }))
+    expect(e.get().editor.liftFloat()).toBe(true)
+    e.get().editor.moveFloat(10, 5)
+    return e
+  }
+  const at = (e: TestEnv, x: number, y: number) => e.get().doc.world.boards[1]!.elements[tileIndex(x, y)]
+
+  it('a rectangle drawn while a Move floats keeps the placed float', () => {
+    env = floating()
+    env.get().editor.setBrush(solid, 'palette')
+    expect(commitRect(env.get, { x: 30, y: 2 }, { x: 31, y: 3 }, true)).toBe(true)
+    expect(at(env, 20, 10)).toBe(E.OBJECT)
+    expect(statAt(env.get().doc.world.boards[1]!, 20, 10)).toBe(1)
+    expect(at(env, 31, 3)).toBe(E.SOLID)
+  })
+
+  it('an erase at the cursor and a single placement while a Move floats keep the placed float', () => {
+    env = floating()
+    env.get().editor.setCursor(40, 20)
+    env.get().doc.apply('Wall', (w) => ({ ...w, boards: w.boards.map((b, i) => (i === 1 ? placeBrush(b, 40, 20, solid).board : b)) }))
+    env.get().editor.setSelection(rectSelection({ x: 20, y: 10 }, { x: 20, y: 10 }))
+    expect(env.get().editor.liftFloat()).toBe(true)
+    env.get().editor.moveFloat(1, 0)
+    expect(eraseAtCursor(env.get)).toBe(true)
+    expect(at(env, 21, 10)).toBe(E.OBJECT)
+    expect(at(env, 40, 20)).toBe(E.EMPTY)
+    env.get().editor.setSelection(rectSelection({ x: 21, y: 10 }, { x: 21, y: 10 }))
+    expect(env.get().editor.liftFloat()).toBe(true)
+    env.get().editor.moveFloat(1, 0)
+    expect(placeSingle(env.get, { x: 45, y: 20 }, 'palette', solid)).toBe(true)
+    expect(at(env, 22, 10)).toBe(E.OBJECT)
+    expect(at(env, 45, 20)).toBe(E.SOLID)
+  })
+})
 
 describe('placeBrush (UI-SPEC §7.0, core placeElement)', () => {
   it('writes a statless element with the exact brush colour', () => {

@@ -33,6 +33,7 @@ import {
   AnalysisCache,
   flagsKeyOf,
   suppressionKey,
+  programOwner,
   parseLintId,
   ignoredLintSuppressions,
   ignoredIdsOnLine,
@@ -219,18 +220,20 @@ describe('hidden lint findings (shared with the Code panel)', () => {
     const store = storeWith(withObject(oneWayWorld(), 1, 10, 10, CODE))
     await vi.advanceTimersByTimeAsync(600)
     expect(store.getState().validation.oop['1:1']?.map((d) => d.rule)).toEqual(['L65'])
-    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L65', '#send nowhere')] }))
+    const owner = programOwner(store.getState().doc.world, 1, 1)
+    expect(owner.key).toMatch(/^p[0-9a-z]+\.[0-9a-z]+$/)
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(owner.key, 'L65', '#send nowhere')] }))
     await vi.advanceTimersByTimeAsync(600)
     expect(store.getState().validation.oop['1:1']).toBeUndefined()
-    // A key of another board leaves this one alone.
-    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(2, 1, 'L65', '#send nowhere')] }))
+    // A key of another program leaves this one alone.
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey('pzzzzzzzz.1', 'L65', '#send nowhere')] }))
     await vi.advanceTimersByTimeAsync(600)
     expect(store.getState().validation.oop['1:1']?.map((d) => d.rule)).toEqual(['L65'])
   })
 
   it('never hides lint errors', () => {
     const w = withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#fly\r')
-    const lint = analyseBoardLint(w, 1, flagsKeyOf(w), new AnalysisCache(), [suppressionKey(1, 1, 'L30', '#fly')])
+    const lint = analyseBoardLint(w, 1, flagsKeyOf(w), new AnalysisCache(), [suppressionKey(programOwner(w, 1, 1).key, 'L30', '#fly')])
     expect(lint['1:1']?.some((d) => d.rule === 'L30')).toBe(true)
   })
 
@@ -238,12 +241,15 @@ describe('hidden lint findings (shared with the Code panel)', () => {
     const store = storeWith(withObject(oneWayWorld(), 1, 10, 10, CODE))
     await store.getState().validation.validateNow()
     const d = store.getState().validation.oop['1:1']![0]
-    expect(parseLintId(d.id)).toMatchObject({ rule: 'L65', board: 1, stat: 1, x: 10, y: 10 })
-    expect(ignoredLintSuppressions(CODE, [d.id], 1, 1, 10, 10)).toEqual([{ rule: 'L65', line: 3 }])
-    // Another stat, position or board: not this program's.
-    expect(ignoredLintSuppressions(CODE, [d.id], 1, 1, 11, 10)).toEqual([])
-    expect(ignoredLintSuppressions(CODE, [d.id], 2, 1, 10, 10)).toEqual([])
-    expect(ignoredIdsOnLine([d.id, 'v|X|warn|1|-|-,-'], 1, 1, '#send nowhere')).toEqual([d.id])
+    const owner = programOwner(store.getState().doc.world, 1, 1)
+    // The ID names the program's identity, not its board, index or cell.
+    expect(d.id).toMatch(/^o\|L65\|p[0-9a-z.]+\|[0-9a-z]+$/)
+    expect(parseLintId(d.id)).toMatchObject({ rule: 'L65', owner: owner.id })
+    expect(ignoredLintSuppressions(CODE, [d.id], owner.id)).toEqual([{ rule: 'L65', line: 3 }])
+    // Another program: not this program's.
+    expect(ignoredLintSuppressions(CODE, [d.id], 'pzzzzzzzz.1')).toEqual([])
+    expect(ignoredLintSuppressions(CODE, [d.id], '1|1|10,10')).toEqual([])
+    expect(ignoredIdsOnLine([d.id, 'v|X|warn|1|-|-,-'], owner.id, '#send nowhere')).toEqual([d.id])
     expect(programEditorText(CODE)).toBe('@guard\n#end\n:touch\n#send nowhere')
   })
 })
@@ -529,7 +535,7 @@ describe('Stage 5: one finding per issue, one ignore store, read-only tabs', () 
     await store.getState().validation.validateNow()
     const rules = (): string[] => all(store).filter((d) => d.location.board === 1 && (d.rule === 'O-NAME-1' || d.rule === 'L10')).map((d) => `${d.rule}@${d.location.stat}`)
     expect(rules().sort()).toEqual(['L10@1', 'O-NAME-1@2'])
-    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L10', '@other')] }))
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(programOwner(store.getState().doc.world, 1, 1).key, 'L10', '@other')] }))
     await store.getState().validation.validateNow()
     expect(rules()).toEqual(['O-NAME-1@2'])
   })
@@ -545,7 +551,8 @@ describe('Stage 5: one finding per issue, one ignore store, read-only tabs', () 
     store.getState().validation.ignore(ids[0])
     expect([...store.getState().doc.meta.ignoredDiagnostics].sort()).toEqual([...ids].sort())
     // The Code panel hides exactly what Problems hides: both lines.
-    expect(ignoredLintSuppressions(CODE, store.getState().doc.meta.ignoredDiagnostics, 1, 1, 10, 5).filter((x) => x.rule === 'L46').map((x) => x.line)).toEqual([1, 4])
+    const owner = programOwner(store.getState().doc.world, 1, 1)
+    expect(ignoredLintSuppressions(CODE, store.getState().doc.meta.ignoredDiagnostics, owner.id).filter((x) => x.rule === 'L46').map((x) => x.line)).toEqual([1, 4])
     const s = store.getState()
     const model = buildProblemsModel(s.validation, { ...DEFAULT_PROBLEMS_FILTER, scope: 'all' }, { boardIndex: 1, expert: false, ignored: s.doc.meta.ignoredDiagnostics, world: s.doc.world })
     expect(model.flat.some((d) => d.rule === 'L46')).toBe(false)
@@ -559,7 +566,7 @@ describe('Stage 5: one finding per issue, one ignore store, read-only tabs', () 
     const store = storeWith(withObject(worldWithBoards(2), 1, 10, 5, CODE))
     await store.getState().validation.validateNow()
     const id = store.getState().validation.oop['1:1']?.find((d) => d.rule === 'L46')?.id ?? ''
-    const key = suppressionKey(1, 1, 'L46', '#if energize thing')
+    const key = suppressionKey(programOwner(store.getState().doc.world, 1, 1).key, 'L46', '#if energize thing')
     store.getState().doc.setMeta((m) => ({ ...m, suppressions: [key] }))
     await store.getState().validation.validateNow()
     const s = store.getState()

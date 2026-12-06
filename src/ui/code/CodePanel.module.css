@@ -102,6 +102,16 @@
   border-color: var(--border-strong);
 }
 
+/* A parked buffer: its program is not in the world (erased, cut, being moved). */
+.chipParked {
+  opacity: 0.55;
+}
+
+.chipParked .chipText {
+  font-style: italic;
+}
+
+
 .chipLabel {
   display: inline-flex;
   align-items: center;

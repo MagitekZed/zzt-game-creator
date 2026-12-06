@@ -12,6 +12,19 @@
  *   (CodeMirror's own undo history restarts), keeping the caret line.
  * - Each buffer's editor state (caret, scroll, local undo) is cached and
  *   restored on return while its program is unchanged.
+ * - The buffer follows its program (code.followBufferRef, by the program's
+ *   identity) through every world change, so pending typing is never written
+ *   into another stat. While the program is not in the world (erased, cut,
+ *   lifted by a Move float) the buffer is parked: read-only, nothing is
+ *   pushed, the text stays as it was (a buffer that parked while no editor
+ *   showed it, with the panel closed or another tab shown, shows its
+ *   program's last bytes, CodeBufferRef.lastCode: br-2, f1-2).
+ * - "Ignore on this line" keys and the Problems IDs the editor hides name the
+ *   program's identity (state/validation/suppressions.programOwner); a parked
+ *   program's are found by its own identity, so its lines stay ⊘ (br-5).
+ * - A read-only editor (parked, opaque board, read-only tab) has no edits of
+ *   its own to undo: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z there are the app's Undo
+ *   and Redo (br-3), and it shows no empty-program starter.
  */
 
 import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
@@ -26,11 +39,12 @@ import type { ByteString, World } from '../../core/model'
 import type { OopLintOptions, OopSuppression } from '../../core/oop/lint'
 import { codeOwner } from '../../core/oop/context'
 import { toByteString, zztOopHighlighting, zztOopTheme } from '../../editor/zztOop'
-import { ignoredIdsOnLine, ignoredLintSuppressions } from '../../state/validation/suppressions'
+import { ignoredIdsOnLine, ignoredLintSuppressions, programOwner } from '../../state/validation/suppressions'
+import { programField } from '../../state/validation/identityKeys'
+import type { ProgramOwner } from '../../state/validation/suppressions'
 import type { RootState } from '../../state/store'
 import type { CodeBufferRef, CodeReveal } from '../../state/slices/code'
-import { bufferKey, changeBoardTable, remapBufferRef, sameRef } from '../../state/slices/code'
-import type { BoardIndexTable } from '../../state/slices/history'
+import { bufferKey, followBufferRef, identifyBufferRef, sameRef } from '../../state/slices/code'
 import { refuseIfEditLocked } from '../../state/slices/docLock'
 import {
   analysisField,
@@ -72,6 +86,8 @@ export const SEAL_AFTER_BLUR_MS = 2000
 export const FLASH_MS = 1200
 /** HUD for an edit attempted in a program on a board that could not be read (opaque, read-only). */
 export const HUD_OPAQUE_PROGRAM = 'This board could not be read completely, so it cannot be edited.'
+/** HUD for an edit attempted in a parked buffer (its program is not in the world). */
+export const HUD_PARKED_PROGRAM = 'This program is no longer in the world (erased, cut or being moved). Undo, Paste or placing the move brings it back.'
 
 export interface CaretInfo {
   /** 1-based. */
@@ -164,12 +180,24 @@ export class CodeEditorController {
   private storeCode: ByteString = ''
   /** The editor text matching storeCode. */
   private syncedText = ''
+  /** The bytes the panel last asked this editor to show: the program's, or a parked one's last bytes (`ref.lastCode`). */
+  private shownCode: ByteString = ''
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private sealTimer: ReturnType<typeof setTimeout> | null = null
   private flashTimer: ReturnType<typeof setTimeout> | null = null
   private relintTimer: ReturnType<typeof setTimeout> | null = null
-  private readonly cache = new Map<string, { state: EditorState; code: ByteString }>()
+  /**
+   * Editor states of the buffers not shown, with the bytes and text they were
+   * in sync with (`code`, `synced`): text beyond `synced` is typing not pushed
+   * yet (a parked tab's waiting typing, a refused push), and stays so when
+   * the tab is shown again. `shownAs` is what the tab showed when it was left
+   * (shownCode): a parked tab gets its waiting typing back only while it
+   * would show those same bytes (its program did not change meanwhile).
+   */
+  private readonly cache = new Map<string, { state: EditorState; code: ByteString; synced: string; shownAs: ByteString }>()
   private readonly editable = new Compartment()
+  /** The empty-program starter ghost: only while the program can be edited (Tab inserts it). */
+  private readonly ghost = placeholder(ghostElement())
   private readonly label = new Compartment()
   private readonly extensions: Extension[]
   private readonly unsubscribe: Array<() => void> = []
@@ -183,7 +211,7 @@ export class CodeEditorController {
   ) {
     const getContext = (): OopLintOptions | null => this.context()
     this.extensions = [
-      this.editable.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
+      this.editable.of([EditorState.readOnly.of(false), EditorView.editable.of(true), this.ghost]),
       this.label.of(EditorView.contentAttributes.of({ 'aria-label': 'ZZT-OOP program' })),
       EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', translate: 'no' }),
       lineNumbers(),
@@ -212,11 +240,14 @@ export class CodeEditorController {
         applyFix: (view, problem, fix) => this.applyFix(problem, fix, view),
         why: (rule) => this.hooks.onWhy(rule),
       }),
-      placeholder(ghostElement()),
       Prec.highest(
         keymap.of([
           { key: 'Tab', run: (v) => this.tab(v) },
           { key: 'Escape', run: () => this.escape() },
+          // Read-only (parked, …): CodeMirror's own undo / redo can do nothing, so the keys reach the app history.
+          { key: 'Mod-z', run: (v) => this.appHistory(v, 'undo') },
+          { key: 'Mod-y', run: (v) => this.appHistory(v, 'redo') },
+          { key: 'Mod-Shift-z', run: (v) => this.appHistory(v, 'redo') },
           { key: 'Mod-.', run: () => (this.hooks.onQuickFix(), true) },
           { key: 'Mod-/', run: (v) => this.toggleQuote(v) },
         ]),
@@ -244,7 +275,7 @@ export class CodeEditorController {
     this.unsubscribe.push(
       hooks.subscribe((s, prev) => {
         if (s.doc.world !== prev.doc.world) {
-          this.followRemap(prev.doc.world, s.doc.world, changeBoardTable(s, prev))
+          this.followRemap(prev.doc.world, s.doc.world)
           this.scheduleRelint()
         }
         // Hidden here ("Ignore on this line") or in Problems ("Ignore"): both hide the finding everywhere.
@@ -265,29 +296,54 @@ export class CodeEditorController {
     return this.ref
   }
 
-  /** Show a program (or nothing). `code` is the program as stored now. */
-  setBuffer(ref: CodeBufferRef | null, code: ByteString, readOnly: boolean, label: string): void {
+  /**
+   * Show a program (or nothing). `code` is the program as stored now. A
+   * parked buffer (its program is not in the world) is shown read-only: the
+   * editor showing it when it parked keeps its own text; one chosen later
+   * shows the program's last bytes (`ref.lastCode`, else `code`), from its
+   * cached editor state (caret, scroll) only while that state holds those
+   * bytes, so a program that changed while its tab was not shown never comes
+   * back with stale text (br-2, f1-2). The shown editor of a tab that parks
+   * reloads those bytes too when it has no unpushed typing: one event (a
+   * History jump) can change the program and take it away before the panel
+   * renders, so the editor never saw its last bytes (f2-1). Unpushed typing
+   * waits instead.
+   */
+  setBuffer(input: CodeBufferRef | null, code: ByteString, readOnly: boolean, label: string): void {
+    // Follow the program by its identity (a plain location is identified in the current world).
+    const ref = input && input.pid === undefined && !input.parked ? identifyBufferRef(this.hooks.getState().doc.world, input) : input
+    const parked = ref?.parked === true
+    // A parked program shows the bytes it left the world with, like one still in the world shows its bytes now.
+    const shown = parked ? (ref.lastCode ?? code) : code
     if (ref && this.ref && sameRef(ref, this.ref)) {
+      this.ref = ref
+      this.shownCode = shown
       this.setReadOnly(readOnly, label)
-      this.syncExternal(code)
+      if (!parked) this.syncExternal(code)
+      else if (this.view.state.doc.toString() === this.syncedText) this.syncExternal(shown)
       return
     }
     if (this.ref) {
       this.flush()
       this.seal()
-      this.cache.set(bufferKey(this.ref), { state: this.view.state, code: this.storeCode })
+      this.cache.set(bufferKey(this.ref), { state: this.view.state, code: this.storeCode, synced: this.syncedText, shownAs: this.shownCode })
       this.remember()
       if (this.musicKey === bufferKey(this.ref)) musicPlayer().stop()
     }
     this.ref = ref
+    this.shownCode = shown
     this.refusedFor = null
-    this.storeCode = code
     const cached = ref ? this.cache.get(bufferKey(ref)) : undefined
-    if (cached && cached.code === code) {
+    // A parked tab's waiting typing comes back with its tab, as it was before the switch (f2-1 check: D1–D3),
+    // unless its program changed while the tab was not shown (it then shows the program's last bytes: R3, R5).
+    const waiting = parked && cached !== undefined && cached.shownAs === shown && cached.state.doc.toString() !== cached.synced
+    if (cached && (cached.code === shown || waiting)) {
       this.view.setState(cached.state)
-      this.syncedText = cached.state.doc.toString()
+      this.storeCode = cached.code
+      this.syncedText = cached.synced
     } else {
-      this.syncedText = codeToText(code)
+      this.storeCode = shown
+      this.syncedText = codeToText(shown)
       this.view.setState(this.makeState(this.syncedText))
       this.recall()
     }
@@ -324,7 +380,8 @@ export class CodeEditorController {
   flush(): void {
     this.clearFlush()
     const ref = this.ref
-    if (!ref || this.destroyed) return
+    // A parked program is not in the world: nothing can be written (the text waits until it is back).
+    if (!ref || this.destroyed || ref.parked) return
     const text = this.view.state.doc.toString()
     if (text === this.syncedText) return
     const { code } = textToCode(text)
@@ -440,15 +497,15 @@ export class CodeEditorController {
     view.focus()
   }
 
-  /** "Ignore on this line": a suppression in editor metadata (never in the program bytes). Refused in a read-only tab. */
+  /** "Ignore on this line": a suppression in editor metadata (never in the program bytes), keyed by the program's identity. Refused in a read-only tab. */
   ignore(rule: string, line: number): void {
     const ref = this.ref
     if (!ref || refuseIfEditLocked(this.hooks.getState)) return
     const s = this.hooks.getState()
-    const board = s.doc.world.boards[ref.boardIndex]
-    if (!board || !board.stats[ref.statIndex]) return
+    const owner = this.owner()
+    if (!owner) return
     const lineText = this.view.state.doc.line(Math.min(line + 1, this.view.state.doc.lines)).text
-    const key = suppressionKey(ref.boardIndex, codeOwner(board, ref.statIndex), rule, lineText)
+    const key = suppressionKey(owner.key, rule, lineText)
     s.doc.setMeta((m) => (m.suppressions.includes(key) ? m : { ...m, suppressions: [...m.suppressions, key] }))
   }
 
@@ -462,14 +519,13 @@ export class CodeEditorController {
     const ref = this.ref
     if (!ref || refuseIfEditLocked(this.hooks.getState)) return
     const s = this.hooks.getState()
-    const board = s.doc.world.boards[ref.boardIndex]
-    if (!board || !board.stats[ref.statIndex]) return
-    const owner = codeOwner(board, ref.statIndex)
+    const owner = this.owner()
+    if (!owner) return
     const lineText = this.view.state.doc.line(Math.min(line + 1, this.view.state.doc.lines)).text
-    const prefix = `oop:${ref.boardIndex}:${owner}:`
+    const prefix = `oop:${owner.key}:`
     const suffix = `:${lineHash(lineText)}`
     // Findings of this line ignored in Problems come back too.
-    const ids = new Set(ignoredIdsOnLine(s.doc.meta.ignoredDiagnostics, ref.boardIndex, owner, toByteString(lineText).code))
+    const ids = new Set(ignoredIdsOnLine(s.doc.meta.ignoredDiagnostics, owner.id, toByteString(lineText).code))
     s.doc.setMeta((m) => ({
       ...m,
       suppressions: m.suppressions.filter((k) => !(k.startsWith(prefix) && k.endsWith(suffix))),
@@ -544,15 +600,25 @@ export class CodeEditorController {
   // -------------------------------------------------------------------------
 
   /**
-   * Follow the buffer when its stat index or board index shifts (the code
-   * slice re-maps buffers the same way), so pending typing is never written
-   * into the wrong stat. A vanished program drops its pending typing.
+   * Follow the buffer's program (code.followBufferRef, the same rule the code
+   * slice uses), so pending typing is never written into the wrong stat. A
+   * program that left the world parks the buffer (read-only, nothing pushed);
+   * a buffer that cannot be followed (no identity) drops its pending typing.
    */
-  private followRemap(prev: World, next: World, boardTable?: BoardIndexTable): void {
+  private followRemap(prev: World, next: World): void {
     const ref = this.ref
     if (!ref) return
-    const r = remapBufferRef(ref, prev, next, boardTable)
-    if (r && sameRef(r, ref)) return
+    const r = followBufferRef(ref, prev, next)
+    if (r === ref) return
+    if (r && r.parked !== ref.parked) {
+      this.ref = r
+      this.applyReadOnlyAgain()
+      return
+    }
+    if (r && bufferKey(r) === bufferKey(ref)) {
+      this.ref = r
+      return
+    }
     const key = bufferKey(ref)
     const cached = this.cache.get(key)
     this.cache.delete(key)
@@ -591,22 +657,39 @@ export class CodeEditorController {
   }
 
   private lintContext(text: string): OopLintOptions {
-    const ctx = this.programContext()
-    if (!ctx) return {}
-    const board = ctx.world.boards[ctx.boardIndex]
-    const owner = board ? codeOwner(board, ctx.statIndex) : ctx.statIndex
+    const owner = this.owner()
+    if (!owner) return {}
     const keys = this.hooks.getState().doc.meta.suppressions
-    return { ...ctx, suppressions: [...suppressionsFor(text, keys, ctx.boardIndex, owner), ...this.ignoredInProblems(text, ctx.boardIndex, owner)] }
+    const suppressions = [...suppressionsFor(text, keys, owner.key), ...this.ignoredInProblems(text, owner)]
+    // A parked program has no place in the world (no world context), but its ignores still apply (br-5).
+    const ctx = this.programContext()
+    return ctx ? { ...ctx, suppressions } : { suppressions }
+  }
+
+  /**
+   * How the keys and IDs of the shown program name it (its identity). A
+   * parked program is not in the world, but its entries are only parked: they
+   * still name its identity (br-5). Null without an identity to name.
+   */
+  private owner(): ProgramOwner | null {
+    const ref = this.ref
+    if (!ref) return null
+    if (ref.parked) {
+      if (ref.pid === undefined) return null
+      const f = programField(ref.pid)
+      return { key: f, id: f }
+    }
+    const world = this.hooks.getState().doc.world
+    const board = world.boards[ref.boardIndex]
+    if (!board || !board.stats[ref.statIndex]) return null
+    return programOwner(world, ref.boardIndex, codeOwner(board, ref.statIndex))
   }
 
   /** Lint findings of this program the author ignored in Problems (doc.meta.ignoredDiagnostics), as line suppressions. */
-  private ignoredInProblems(text: string, boardIndex: number, owner: number): OopSuppression[] {
-    const s = this.hooks.getState()
-    const ignored = s.doc.meta.ignoredDiagnostics
+  private ignoredInProblems(text: string, owner: ProgramOwner): OopSuppression[] {
+    const ignored = this.hooks.getState().doc.meta.ignoredDiagnostics
     if (ignored.length === 0) return []
-    const stat = s.doc.world.boards[boardIndex]?.stats[owner]
-    if (!stat) return []
-    return ignoredLintSuppressions(textToCode(text).code, ignored, boardIndex, owner, stat.x, stat.y)
+    return ignoredLintSuppressions(textToCode(text).code, ignored, owner.id)
   }
 
   private readOnlyValue = false
@@ -621,7 +704,7 @@ export class CodeEditorController {
   /** Says why the program can't be changed here: the read-only tab's HUD, else the opaque board's. */
   private refuseReadOnly(): void {
     if (refuseIfEditLocked(this.hooks.getState)) return
-    this.hooks.getState().view.showHud({ text: HUD_OPAQUE_PROGRAM, kind: 'refusal' })
+    this.hooks.getState().view.showHud({ text: this.ref?.parked ? HUD_PARKED_PROGRAM : HUD_OPAQUE_PROGRAM, kind: 'refusal' })
   }
 
   /** A DOM edit attempt in a read-only program: refused with a HUD (CodeMirror ignores it anyway). */
@@ -637,24 +720,24 @@ export class CodeEditorController {
   }
 
   private applyReadOnlyAgain(): void {
+    const readOnly = this.readOnlyValue || this.ref?.parked === true
     this.view.dispatch({
       effects: [
-        // Only the state is read-only: the content stays focusable (caret, selection, copy, Find; bb-4).
-        this.editable.reconfigure([EditorState.readOnly.of(this.readOnlyValue), EditorView.editable.of(true)]),
+        // Only the state is read-only: the content stays focusable (caret, selection, copy, Find; bb-4). No starter
+        // ghost then: Tab cannot insert it (a parked tab shows its program's text, never "Tab inserts…": br-2).
+        this.editable.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(true), ...(readOnly ? [] : [this.ghost])]),
         this.label.reconfigure(EditorView.contentAttributes.of({ 'aria-label': this.labelValue })),
       ],
     })
   }
 
   private refreshSuppressed(): void {
-    const ref = this.ref
     const s = this.hooks.getState()
-    const board = ref ? s.doc.world.boards[ref.boardIndex] : undefined
+    const owner = this.owner()
     let lines = new Set<number>()
-    if (ref && board?.stats[ref.statIndex]) {
-      const owner = codeOwner(board, ref.statIndex)
+    if (owner) {
       const text = this.text()
-      lines = suppressedLines(text, s.doc.meta.suppressions, ref.boardIndex, owner, this.ignoredInProblems(text, ref.boardIndex, owner))
+      lines = suppressedLines(text, s.doc.meta.suppressions, owner.key, this.ignoredInProblems(text, owner))
     }
     const cur = this.view.state.field(suppressedField)
     if (cur.size === lines.size && [...lines].every((l) => cur.has(l))) return
@@ -733,6 +816,21 @@ export class CodeEditorController {
       return true
     }
     return false
+  }
+
+  /**
+   * Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z: CodeMirror's own undo and redo while the
+   * program can be edited; in a read-only editor (parked, opaque board,
+   * read-only tab), which has no edits of its own to undo, the app's Undo and
+   * Redo, which is what brings a parked program back (br-3). history refuses
+   * them itself where it must (a read-only tab).
+   */
+  private appHistory(v: EditorView, dir: 'undo' | 'redo'): boolean {
+    if (!v.state.readOnly) return false
+    const h = this.hooks.getState().history
+    if (dir === 'undo') h.undo()
+    else h.redo()
+    return true
   }
 
   private escape(): boolean {

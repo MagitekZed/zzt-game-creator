@@ -62,7 +62,7 @@ describe('WP6 commands', () => {
     store.getState().editor.inspect({ boardIndex: 1, x: 10, y: 5 })
     expect(registry.run('code.toggle')).toBe(true)
     expect(store.getState().code.panelOpen).toBe(true)
-    expect(store.getState().code.buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(store.getState().code.buffers).toEqual([expect.objectContaining({ boardIndex: 1, statIndex: 1 })])
     registry.run('code.toggle')
     expect(store.getState().code.panelOpen).toBe(false)
     // Reopens the existing buffers when nothing programmable is inspected.

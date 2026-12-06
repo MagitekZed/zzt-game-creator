@@ -16,6 +16,7 @@ import { CloseIcon, ErrorIcon, EyeIcon, HelpIcon, LinkIcon, LocateIcon, StyleIco
 import { getState, useStore } from '../../state/store'
 import { meter } from '../../state/slices/validation'
 import type { CodeBufferRef } from '../../state/slices/code'
+import { bufferKey } from '../../state/slices/code'
 import { useSignal } from './signal'
 import type { Signal } from './signal'
 import type { CaretInfo } from './controller'
@@ -46,19 +47,18 @@ export function CodeBufferChips() {
   const buffers = useStore((s) => s.code.buffers)
   const active = useStore((s) => s.code.active)
   const current = useStore((s) => s.editor.boardIndex)
-  const names = useStore((s) => buffers.map((b) => chipName(s.doc.world.boards[b.boardIndex], b)).join('\u0000'))
+  const names = useStore((s) => buffers.map((b) => (b.parked ? (b.label ?? 'Object') : chipName(s.doc.world.boards[b.boardIndex], b))).join('\u0000'))
   const labels = names.split('\u0000')
   return (
     <div className={styles.chips} role="tablist" aria-label="Open programs" data-testid="CodeBufferChips">
       {buffers.map((b, i) => {
         const label = labels[i] ?? ''
-        const full = `${b.boardIndex !== current ? `Board ${b.boardIndex} · ` : ''}#${b.statIndex} ${label}`
+        // A parked buffer: its program is not in the world (erased, cut or being moved); it comes back with it.
+        const full = b.parked ? `${label} (no longer in the world)` : `${b.boardIndex !== current ? `Board ${b.boardIndex} · ` : ''}#${b.statIndex} ${label}`
         return (
-          <span key={`${b.boardIndex}:${b.statIndex}`} className={cx(styles.chip, i === active && styles.chipActive)}>
+          <span key={bufferKey(b)} className={cx(styles.chip, i === active && styles.chipActive, b.parked && styles.chipParked)} data-parked={b.parked || undefined}>
             <button type="button" role="tab" aria-selected={i === active} className={styles.chipLabel} title={full} onClick={() => getState().code.setActive(i)}>
-              <span className={styles.chipIndex}>
-                {b.boardIndex !== current ? `B${b.boardIndex} ` : ''}#{b.statIndex}
-              </span>
+              <span className={styles.chipIndex}>{b.parked ? '–' : `${b.boardIndex !== current ? `B${b.boardIndex} ` : ''}#${b.statIndex}`}</span>
               <span className={styles.chipText}>{label}</span>
             </button>
             <button type="button" className={styles.chipClose} aria-label={`Close ${full}`} title="Close (Alt+W)" onClick={() => getState().code.closeBuffer(i)}>
@@ -181,7 +181,10 @@ export function BindBanner({ bufferRef, readOnly }: { readonly bufferRef: CodeBu
         size="sm"
         variant="secondary"
         disabled={readOnly}
-        onClick={() => getState().doc.apply('Unbind program', mapBoard(boardIndex, (b) => unbindStat(b, statIndex)), { boardIndex })}
+        onClick={() => {
+          // The group keeps its program (the tab would follow it there); this object gets its own copy: keep showing it.
+          if (getState().doc.apply('Unbind program', mapBoard(boardIndex, (b) => unbindStat(b, statIndex)), { boardIndex })) getState().code.retarget({ boardIndex, statIndex })
+        }}
       >
         Unbind this one
       </Button>

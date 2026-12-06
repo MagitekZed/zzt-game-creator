@@ -5,7 +5,9 @@
  *
  * - copy: core copyRegion of the selected cells (the player is recorded as
  *   its Under tile), tagged with its source {worldId, boardIndex}, the board
- *   it came from and the player's clip cell.
+ *   it came from and the player's clip cell. It records the stats'
+ *   identities (state/identity.ts); the editor keeps them for a Move and
+ *   strips them for anything that copies (Duplicate, Copy, pastes).
  * - lift (Move): vacated stat cells reveal their Under (core removeStat);
  *   vacated statless cells get the erase rule (core eraseTile, "Erase leaves"
  *   setting); the player's cell is skipped.
@@ -39,6 +41,8 @@ export interface ToolClip extends Clip {
   readonly sourceMask?: Uint8Array
   /** Clip cell index (row-major) where the player stood (copied as its Under tile), or -1. */
   readonly playerCell?: number
+  /** Set by a Cut: its token (state/identity CutMark; its stats keep their identities while the Cut is pastable). */
+  readonly cut?: { readonly token: string }
 }
 
 let contextGet: GetState | null = null
@@ -246,11 +250,15 @@ function makeIndependent(boardIndex: number, indices: readonly number[]): void {
   )
 }
 
-/** The float with its stat cells dropped ("Paste only tiles without stats", §8.4). */
+/**
+ * The float with its stat cells dropped ("Paste only tiles without stats", §8.4). It carries no stats, so
+ * it is no paste of a Cut either: the Cut mark is dropped and the Cut stays pastable (c1-2).
+ */
 export function floatWithoutStats(f: Float): Float | null {
   const clip = asToolClip(f.clip)
   if (!clip) return null
-  return { ...f, clip: { ...clipWithoutStats(clip), ...(clip.source ? { source: clip.source } : {}), playerCell: -1 } as ToolClip }
+  const { cut: _cut, ...tiles } = clipWithoutStats(clip) as ToolClip
+  return { ...f, clip: { ...tiles, ...(clip.source ? { source: clip.source } : {}), playerCell: -1 } as ToolClip }
 }
 
 /** The FloatOps WP3 installs (see module comment). */

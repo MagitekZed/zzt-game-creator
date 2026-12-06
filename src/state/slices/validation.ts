@@ -15,7 +15,10 @@ import { autoFixAll } from '../../core/validate'
 import type { SliceCreator } from '../store'
 import type { Meters, UiDiagnostic } from '../types'
 import { AnalysisCache, analyseBoard, analyseWorldLevel, oopKey, oopKeyBoard } from '../validation/analyse'
-import { lintBaseId, parseLintId, suppressionKeysForLintId } from '../validation/suppressions'
+import { entryBaseId, lintBaseId, suppressionKeysForLintId } from '../validation/suppressions'
+import { parkedEntries } from '../validation/parked'
+import { isParkedEntry } from '../validation/identityKeys'
+import { clipIdentityTokens } from '../identity'
 import { refuseIfEditLocked } from './docLock'
 import { runFix } from '../validation/fixes'
 import { findDiagnostic } from '../validation/guards'
@@ -85,10 +88,17 @@ export interface ValidationActions {
    * Show a finding again: its ID and lint siblings leave the ignored list,
    * and the "Ignore on this line" keys that hide it are removed. `id` may
    * also be a parked entry Problems › Ignored lists (validation/parked.ts):
-   * a parked Problems ID (with its siblings) or a parked line key, which is
-   * then forgotten. Refused (HUD) in a read-only tab.
+   * a Problems ID (with its siblings) or a line key whose stat or program is
+   * no longer in the world, which is then forgotten. Refused (HUD) in a
+   * read-only tab.
    */
   unignore(id: string): void
+  /**
+   * Problems › Ignored › "Forget all": drops every ignore whose stat or
+   * program is no longer in the world (not undoable, like Ignore). Returns how
+   * many entries were dropped; refused (HUD, 0) in a read-only tab.
+   */
+  forgetParked(): number
   /** Applies a fix of a finding (default: its first). Returns true when something changed. */
   applyFix(id: string, fixId?: string): boolean
   /** Applies every tidy-up (04 AUTO-FIX) as one undoable change; returns how many findings it fixed. */
@@ -183,9 +193,9 @@ export const createValidationSlice: SliceCreator<ValidationSlice> = (set, get, a
     ignore(id) {
       if (refuseIfEditLocked(get)) return
       const base = lintBaseId(id)
-      const p = base === null ? null : parseLintId(id)
+      const ref = base === null ? undefined : findDiagnostic(get().validation, id)?.codeRef
       // Lint findings on identical lines share a base ID: hide them together (r2-4).
-      const siblings = p ? (get().validation.oop[oopKey(p.board, p.stat)] ?? []).map((d) => d.id).filter((x) => x !== id && lintBaseId(x) === base) : []
+      const siblings = ref ? (get().validation.oop[oopKey(ref.board, ref.stat)] ?? []).map((d) => d.id).filter((x) => x !== id && lintBaseId(x) === base) : []
       const ids = [id, ...siblings]
       get().doc.setMeta((m) => {
         const add = ids.filter((x) => !m.ignoredDiagnostics.includes(x))
@@ -195,19 +205,34 @@ export const createValidationSlice: SliceCreator<ValidationSlice> = (set, get, a
 
     unignore(id) {
       if (refuseIfEditLocked(get)) return
-      // A parked "Ignore on this line" key that Problems › Ignored lists (its program is off the board, fc1-3): forget it.
+      // A parked "Ignore on this line" key that Problems › Ignored lists (its program is not in the world, fc1-3): forget it.
       if (id.startsWith('oop:')) {
         get().doc.setMeta((m) => (m.suppressions.includes(id) ? { ...m, suppressions: m.suppressions.filter((k) => k !== id) } : m))
         return
       }
-      const base = lintBaseId(id)
-      const same = (x: string): boolean => x === id || (base !== null && lintBaseId(x) === base)
+      // Lint IDs act on their '#n' siblings (r2-4); a parked validator row stands for every sibling of its entry.
+      const base = id.startsWith('o|') ? lintBaseId(id) : isParkedEntry(id, get().doc.world) ? entryBaseId(id) : null
+      const same = (x: string): boolean => x === id || (base !== null && entryBaseId(x) === base)
       const keys = suppressionKeysForLintId(get().doc.world, get().doc.meta.suppressions, id)
       get().doc.setMeta((m) => {
         const ignoredDiagnostics = m.ignoredDiagnostics.some(same) ? m.ignoredDiagnostics.filter((x) => !same(x)) : m.ignoredDiagnostics
         const suppressions = keys.length > 0 ? m.suppressions.filter((k) => !keys.includes(k)) : m.suppressions
         return ignoredDiagnostics === m.ignoredDiagnostics && suppressions === m.suppressions ? m : { ...m, ignoredDiagnostics, suppressions }
       })
+    },
+
+    forgetParked() {
+      if (refuseIfEditLocked(get)) return 0
+      const s = get()
+      const floating = clipIdentityTokens(s.editor.float?.clip as Parameters<typeof clipIdentityTokens>[0])
+      const gone = new Set(parkedEntries(s.doc.world, s.doc.meta.ignoredDiagnostics, s.doc.meta.suppressions, floating))
+      if (gone.size === 0) return 0
+      s.doc.setMeta((m) => ({
+        ...m,
+        ignoredDiagnostics: m.ignoredDiagnostics.filter((k) => !gone.has(k)),
+        suppressions: m.suppressions.filter((k) => !gone.has(k)),
+      }))
+      return gone.size
     },
 
     applyFix(id, fixId) {

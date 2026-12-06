@@ -26,7 +26,7 @@ import {
   plural,
   refuseIfReadOnly,
   rememberRecentElement,
-  replaceBoard,
+  replaceComputedBoard,
 } from '../shared'
 import type { ToolPreview } from '../types'
 
@@ -137,7 +137,10 @@ export function commitLine(get: GetState, a: CellPos, b: CellPos): boolean {
   }
   followCursor(get, b)
   if (res.board === board) return false
-  const ok = get().doc.apply(`Line ${plural(budget.tiles, 'tile')} (${elementName(brush.element)})`, (w) => replaceBoard(w, bi, res.board), { boardIndex: bi })
+  const conn = connectivityFor(s, brush)
+  const ok = get().doc.apply(`Line ${plural(budget.tiles, 'tile')} (${elementName(brush.element)})`, (w) => replaceComputedBoard(w, bi, board, res.board, (x) => lineResult(x, a, b, brush, conn).board), {
+    boardIndex: bi,
+  })
   if (ok) rememberRecentElement(get, brush.element)
   return ok
 }
@@ -164,7 +167,7 @@ export function commitRect(get: GetState, a: CellPos, b: CellPos, filled: boolea
   const w = Math.abs(b.x - a.x) + 1
   const h = Math.abs(b.y - a.y) + 1
   const label = `${filled ? 'Filled rectangle' : 'Rectangle'} ${w}×${h} (${elementName(brush.element)})`
-  const ok = get().doc.apply(label, (wld) => replaceBoard(wld, bi, res.board), { boardIndex: bi })
+  const ok = get().doc.apply(label, (wld) => replaceComputedBoard(wld, bi, board, res.board, (x) => rectResult(x, a, b, brush, filled).board), { boardIndex: bi })
   if (ok) rememberRecentElement(get, brush.element)
   return ok
 }

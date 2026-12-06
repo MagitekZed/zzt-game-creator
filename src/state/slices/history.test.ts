@@ -326,14 +326,13 @@ describe('board renumbering and per-board cursors (review fix)', () => {
   })
 
   it('restoreMeta keeps the origin from the live meta either way', () => {
-    const world = worldWithBoards(3)
     const live = { ...createDefaultMeta({ fileName: 'NEW.ZZT', mode: 'preserve' }), cursorByBoard: { 1: { x: 2, y: 2 } } }
     const snap = { ...createDefaultMeta({ fileName: 'OLD.ZZT', mode: 'clean' }), cursorByBoard: { 2: { x: 3, y: 3 } } }
     // Nothing changed since the entry: its snapshot comes back (cursors included), with the live origin.
-    expect(restoreMeta({ world, meta: snap, metaOther: live }, live, world).cursorByBoard).toBe(snap.cursorByBoard)
-    expect(restoreMeta({ world, meta: snap, metaOther: live }, live, world).origin).toBe(live.origin)
-    expect(restoreMeta({ world, meta: snap }, live, world).origin).toBe(live.origin)
-    expect(restoreMeta({ world }, live, world)).toBe(live)
+    expect(restoreMeta({ meta: snap, metaOther: live }, live).cursorByBoard).toBe(snap.cursorByBoard)
+    expect(restoreMeta({ meta: snap, metaOther: live }, live).origin).toBe(live.origin)
+    expect(restoreMeta({ meta: snap }, live).origin).toBe(live.origin)
+    expect(restoreMeta({}, live)).toBe(live)
   })
 })
 
@@ -515,5 +514,54 @@ describe('later non-undoable meta edits survive undo / redo of a board operation
     get().history.redo()
     expect(get().doc.meta.ignoredDiagnostics).toBe(after.ignoredDiagnostics)
     expect(get().doc.meta.atlasPositions).toBe(after.atlasPositions)
+  })
+})
+
+describe('a change that replaces the world (Version history › Restore here, c2-1)', () => {
+  const version = (): ReturnType<typeof worldWithBoards> => structuredClone(worldWithBoards(2))
+
+  it('its entry, and the entries made when it is crossed (undo, redo, jumps), say so', () => {
+    const store = storeWith(worldWithBoards(3))
+    const get = store.getState
+    get().doc.apply('Paint', (w) => withTile(w, 1, 5, 5, E.SOLID, 0x0e))
+    expect(get().doc.apply('Restore version', () => version(), { replacesWorld: true })).toBe(true)
+    expect(get().history.past.map((e) => e.replacesWorld)).toEqual([undefined, true])
+    get().history.undo()
+    expect(get().history.future.map((e) => e.replacesWorld)).toEqual([true])
+    get().history.redo()
+    expect(get().history.past.map((e) => e.replacesWorld)).toEqual([undefined, true])
+    get().history.jumpTo(0)
+    expect(get().history.future.map((e) => e.replacesWorld)).toEqual([true, undefined])
+    get().history.jumpTo(2)
+    expect(get().history.past.map((e) => e.replacesWorld)).toEqual([undefined, true])
+    // A plain change never says so; a restore that changes nothing makes no entry.
+    get().doc.apply('Paint', (w) => withTile(w, 1, 6, 5, E.SOLID, 0x0e))
+    expect(get().history.past.at(-1)?.replacesWorld).toBeUndefined()
+    expect(get().doc.apply('Restore version', (w) => w, { replacesWorld: true })).toBe(false)
+  })
+
+  it('it never coalesces and is never folded into an open placement prompt', () => {
+    const store = storeWith(worldWithBoards(3))
+    const get = store.getState
+    get().doc.apply('Paint', (w) => withTile(w, 1, 5, 5, E.SOLID, 0x0e), { coalesceKey: 'k' })
+    get().doc.apply('Restore version', () => version(), { replacesWorld: true, coalesceKey: 'k' })
+    get().doc.apply('Paint', (w) => withTile(w, 1, 6, 5, E.SOLID, 0x0e), { coalesceKey: 'k' })
+    expect(get().history.past.map((e) => [e.label, e.replacesWorld])).toEqual([
+      ['Paint', undefined],
+      ['Restore version', true],
+      ['Paint', undefined],
+    ])
+    // A placement prompt is open: the restore seals it (its own entry) and is an entry of its own.
+    get().doc.begin('Place Lion')
+    get().doc.update((w) => withStat(withTile(w, 1, 9, 9, E.LION, 0x0c), 1, { x: 9, y: 9, cycle: 2 }))
+    get().editor.startPrompt({ boardIndex: 1, x: 9, y: 9 })
+    expect(get().editor.placementPrompt).not.toBeNull()
+    expect(get().doc.apply('Restore version', () => version(), { replacesWorld: true })).toBe(true)
+    expect(get().editor.placementPrompt).toBeNull()
+    expect(get().doc.txn).toBeNull()
+    expect(get().history.past.slice(-2).map((e) => [e.label, e.replacesWorld])).toEqual([
+      ['Place Lion', undefined],
+      ['Restore version', true],
+    ])
   })
 })

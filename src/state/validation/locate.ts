@@ -43,6 +43,11 @@ export function locateTargetFor(d: UiDiagnostic, world: World): LocateTarget | n
   return edge ? { boardIndex: bi, rect: edge } : { boardIndex: bi, rect: { x: 1, y: 1, w: BOARD_WIDTH, h: BOARD_HEIGHT } }
 }
 
+/** True when Locate has somewhere to go for `d` (a "no longer in the world" row needs a board it was last seen on). */
+export function canLocate(d: UiDiagnostic): boolean {
+  return !d.parked || d.location.board !== undefined
+}
+
 export function locateDiagnostic(get: () => RootState, d: UiDiagnostic): void {
   const s = get()
   const target = locateTargetFor(d, s.doc.world)
@@ -50,7 +55,8 @@ export function locateDiagnostic(get: () => RootState, d: UiDiagnostic): void {
     s.view.locate(target)
     return
   }
-  if (d.location.board === undefined) {
+  // A parked row without a board (unknown, or deleted since: c1-3) is no world finding: nothing to open.
+  if (d.location.board === undefined && !d.parked) {
     s.view.openDialog({ kind: 'worldSettings', props: { focus: worldSettingsFocusFor(d.rule), rule: d.rule } })
   }
 }

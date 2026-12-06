@@ -62,7 +62,11 @@ export function TileInspector() {
   const boardIndex = useStore((s) => s.editor.boardIndex)
   const ref = useStore((s) => s.editor.inspected)
   if (selection && selection.count > 1) return <SelectionSummary boardIndex={boardIndex} />
-  if (!ref) {
+  // An inspected stat on no board: its board was deleted, or a version restore (or undo / redo across one) replaced
+  // the world with one that does not hold it. History keeps it there until Undo or Redo brings it back (c1-4, k1-1):
+  // when Undo itself took it away (the undo of a restore or of an added board), only Redo does (k2-2).
+  const away = ref !== null && ref.boardIndex < 0
+  if (!ref || away) {
     return (
       <div className={shared.panel}>
         <EmptyState
@@ -71,8 +75,12 @@ export function TileInspector() {
               <Glyph char={2} attr={0x1f} scale={4} />
             </span>
           }
-          title="Nothing inspected yet"
-          description="Ctrl+click a tile, or press Enter at the cursor, to inspect it. Tiles you place appear here automatically."
+          title={away ? 'No longer in the world' : 'Nothing inspected yet'}
+          description={
+            away
+              ? 'The inspected stat went with a deleted board or a version restore. Undo or Redo brings it back. Ctrl+click a tile, or press Enter at the cursor, to inspect another.'
+              : 'Ctrl+click a tile, or press Enter at the cursor, to inspect it. Tiles you place appear here automatically.'
+          }
         />
       </div>
     )

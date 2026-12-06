@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { World } from '../../core/model'
 import { EXIT_EAST, EXIT_NORTH, EXIT_SOUTH, EXIT_WEST, resolveCode, tileIndex } from '../../core/model'
 import { E } from '../../core/elements'
-import { placeElement, setStatCode, setTileRaw } from '../../core/ops'
+import { eraseTile, placeElement, setStatCode, setTileRaw } from '../../core/ops'
 import { appStore } from '../../state/store'
 import { ParamSlider } from './widgets/ParamSlider'
 import { DirectionPad } from './widgets/DirectionPad'
@@ -196,7 +196,7 @@ describe('TileInspector (§10.1)', () => {
     expect(get().doc.world.boards[1].stats[stat].p1).toBe(65)
     fireEvent.click(screen.getByRole('button', { name: /Edit program/ }))
     expect(get().code.panelOpen).toBe(true)
-    expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+    expect(get().code.buffers[0]).toMatchObject({ boardIndex: 1, statIndex: stat })
   })
 
   it('player: speed locked at 1 and Move player… arms the one-shot pointer', () => {
@@ -430,6 +430,143 @@ describe('StatsList (§10.5)', () => {
     expect(activeName()).toContain('Tiger')
     expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 12, y: 4, statIndex: 2 })
   })
+
+  it('no row is active while the inspected stat is out of the world (erased or cut); the row keys act on nothing; Undo brings its row back (br-1)', () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c).world
+    world = place(world, 1, 9, 3, E.BEAR, 0x06).world
+    resetStore(world)
+    act(() => {
+      get().prefs.set('experience', 'expert')
+      get().editor.switchBoard(1)
+    })
+    render(<StatsList />)
+    const grid = screen.getByRole('grid')
+    const selected = () => within(grid).queryAllByRole('row').filter((r) => r.getAttribute('aria-selected') === 'true')
+    fireEvent.click(within(grid).getByText('Lion').closest('[role="row"]') as HTMLElement)
+    expect(selected().map((r) => r.textContent)).toEqual([expect.stringContaining('Lion')])
+    // The lion leaves the world (an erase, as Ctrl+X leaves it): the bear moves into its index (1).
+    act(() => {
+      get().doc.apply('Erase', (w) => mapBoard(w, 1, (b) => eraseTile(b, 5, 5).board))
+    })
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 5, y: 5 })
+    expect(get().editor.inspected?.statIndex).toBeUndefined()
+    expect(get().doc.world.boards[1].stats.map((s) => `${s.x},${s.y}`).slice(1)).toEqual(['9,3'])
+    // No active row (not the bear, which holds index 1 now).
+    expect(selected()).toEqual([])
+    expect(grid.getAttribute('aria-activedescendant')).toBeNull()
+    const before = { world: get().doc.world, past: get().history.past.length, inspected: get().editor.inspected, code: get().code.buffers.length }
+    // Delete, Alt+↑/↓, Enter and Ctrl+E act on nothing.
+    for (const key of [{ key: 'Delete' }, { key: 'Backspace' }, { key: 'ArrowUp', altKey: true }, { key: 'ArrowDown', altKey: true }, { key: 'Enter' }, { key: 'e', ctrlKey: true }]) {
+      fireEvent.keyDown(grid, key)
+    }
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(get().doc.world).toBe(before.world)
+    expect(get().history.past).toHaveLength(before.past)
+    expect(get().editor.inspected).toBe(before.inspected)
+    expect(get().code.buffers).toHaveLength(before.code)
+    // Undo brings the lion back, and its row.
+    act(() => {
+      get().history.undo()
+    })
+    expect(get().editor.inspected).toEqual({ boardIndex: 1, x: 5, y: 5, statIndex: 1 })
+    expect(selected().map((r) => r.textContent)).toEqual([expect.stringContaining('Lion')])
+    // ↓ from no active row starts at the first row.
+    act(() => {
+      get().doc.apply('Erase', (w) => mapBoard(w, 1, (b) => eraseTile(b, 5, 5).board))
+    })
+    expect(selected()).toEqual([])
+    fireEvent.keyDown(grid, { key: 'ArrowDown' })
+    expect(selected()).toHaveLength(1)
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, statIndex: 0 })
+  })
+
+  it('a deleted board takes the inspected stat away (no cell of another board is shown); Undo brings it and its row back (c1-4)', () => {
+    let world = place(makeWorld(3), 2, 5, 5, E.LION, 0x0c).world
+    world = place(world, 2, 12, 4, E.TIGER, 0x0b).world
+    world = place(world, 1, 12, 4, E.BEAR, 0x06).world
+    resetStore(world)
+    act(() => get().editor.switchBoard(2))
+    render(
+      <>
+        <TileInspector />
+        <StatsList />
+      </>,
+    )
+    const grid = screen.getByRole('grid')
+    fireEvent.click(within(grid).getByText('Tiger').closest('[role="row"]') as HTMLElement)
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 2, x: 12, y: 4, statIndex: 2 })
+    // Delete board 2 (the renumbering change boards.deleteBoardAt makes): the editor shows board 1, which has a bear at (12,4).
+    act(() => {
+      get().doc.apply('Delete board 2', (w) => ({ ...w, boards: w.boards.slice(0, 2) }), { boardMap: (i) => (i < 2 ? i : null) })
+    })
+    expect(get().editor.boardIndex).toBe(1)
+    // The Tile tab shows the empty state, not the bear at (12,4) of board 1.
+    expect(screen.getByText('No longer in the world')).toBeTruthy()
+    act(() => {
+      get().history.undo()
+    })
+    expect(get().editor.boardIndex).toBe(2)
+    expect(get().editor.inspected).toEqual({ boardIndex: 2, x: 12, y: 4, statIndex: 2 })
+    expect(screen.queryByText('No longer in the world')).toBeNull()
+    const id = grid.getAttribute('aria-activedescendant')
+    const row = id ? document.getElementById(id) : grid.querySelector('[data-active="true"]')
+    expect(row?.textContent ?? '').toContain('Tiger')
+  })
+
+  it('a version restore without the inspected stat shows nothing of the board that has its number now; Undo brings it back (k1-1)', () => {
+    // The stored version has a bear at (12,4) on board 2; the live board 2 has a tiger there, which is inspected.
+    const version = structuredClone(place(makeWorld(3), 2, 12, 4, E.BEAR, 0x06).world)
+    resetStore(place(makeWorld(3), 2, 12, 4, E.TIGER, 0x0b).world)
+    inspect(2, 12, 4, 1)
+    render(<TileInspector />)
+    expect(screen.getByText('Tiger')).toBeTruthy()
+    // Version history › Restore here (files.restoreSnapshot): the world is replaced, its numbering unknown.
+    act(() => {
+      get().doc.apply('Restore version from 10:00', () => structuredClone(version), { replacesWorld: true })
+    })
+    expect(get().editor.inspected).toMatchObject({ boardIndex: -1, x: 12, y: 4 })
+    expect(screen.getByText('No longer in the world')).toBeTruthy()
+    expect(screen.queryByText('Bear')).toBeNull()
+    act(() => {
+      get().history.undo()
+    })
+    expect(get().editor.inspected).toEqual({ boardIndex: 2, x: 12, y: 4, statIndex: 1 })
+    expect(screen.queryByText('No longer in the world')).toBeNull()
+    expect(screen.getByText('Tiger')).toBeTruthy()
+  })
+
+  it('when Undo itself took the inspected stat away (the undo of a restore), the empty state does not promise that Undo brings it back: Redo does (k2-2)', () => {
+    // The stored version has a bear at (12,4) on board 2, a stat this history never had; the live board 2 has a tiger there.
+    const version = structuredClone(place(makeWorld(3), 2, 12, 4, E.BEAR, 0x06).world)
+    resetStore(place(makeWorld(3), 2, 12, 4, E.TIGER, 0x0b).world)
+    act(() => get().editor.switchBoard(2))
+    render(<TileInspector />)
+    act(() => {
+      get().doc.apply('Restore version from 10:00', () => structuredClone(version), { replacesWorld: true })
+    })
+    inspect(2, 12, 4, 1)
+    expect(screen.getByText('Bear')).toBeTruthy()
+    const hint = 'The inspected stat went with a deleted board or a version restore. Undo or Redo brings it back. Ctrl+click a tile, or press Enter at the cursor, to inspect another.'
+    // Undo of the restore: the bear is away, and only Redo can bring it back (nothing is left to undo).
+    act(() => {
+      get().history.undo()
+    })
+    expect(get().editor.inspected).toMatchObject({ boardIndex: -1, x: 12, y: 4 })
+    expect(get().history.past).toHaveLength(0)
+    expect(screen.getByText('No longer in the world')).toBeTruthy()
+    expect(screen.getByText(hint)).toBeTruthy()
+    expect(screen.queryByText(/(^|\. )Undo brings it back/)).toBeNull()
+    act(() => {
+      get().history.redo()
+    })
+    expect(get().editor.inspected).toEqual({ boardIndex: 2, x: 12, y: 4, statIndex: 1 })
+    expect(screen.getByText('Bear')).toBeTruthy()
+    // A deleted board (Undo brings it back) shows the same words.
+    act(() => {
+      get().doc.apply('Delete board 2', (w) => ({ ...w, boards: w.boards.slice(0, 2) }), { boardMap: (i) => (i < 2 ? i : null) })
+    })
+    expect(screen.getByText(hint)).toBeTruthy()
+  })
 })
 
 describe('RightDock', () => {
@@ -491,7 +628,7 @@ describe('Program templates (§10.1 [Templates ▾])', () => {
     expect(resolveCode(get().doc.world.boards[1], stat)).toBe(textToCode(talker.text).code)
     expect(get().history.past.at(-1)?.label).toBe('Program from template: Talker')
     expect(get().code.panelOpen).toBe(true)
-    expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+    expect(get().code.buffers[0]).toMatchObject({ boardIndex: 1, statIndex: stat })
     act(() => get().code.closePanel())
 
     fireEvent.click(screen.getByRole('button', { name: /^Templates/ }))
@@ -554,7 +691,7 @@ describe('Program templates (§10.1 [Templates ▾])', () => {
       expect(edit.getAttribute('aria-disabled')).toBeNull()
       fireEvent.click(edit)
       expect(get().code.panelOpen).toBe(true)
-      expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+      expect(get().code.buffers[0]).toMatchObject({ boardIndex: 1, statIndex: stat })
       // Advanced still opens to show the raw values.
       const advanced = screen.getByRole('button', { name: 'Advanced' })
       fireEvent.click(advanced)

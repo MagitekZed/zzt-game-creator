@@ -57,14 +57,18 @@ function mapKeyBoard(key: string, sep: string, at: number, map: BoardMapFn): str
   return parts.join(sep)
 }
 
-/** Ignored finding IDs (state/validation/ids.ts): validator `v|RULE|sev|board|…`, lint `o|RULE|board|…`; world findings (`w`) have no board. */
+/**
+ * Ignored finding IDs (state/validation/ids.ts): positional validator IDs
+ * `v|RULE|sev|board|…` follow their board; identity IDs (`o|RULE|p…|hash`,
+ * `v|RULE|sev|s…`) and world findings (`w`) have no board field (kept).
+ */
 export function mapDiagnosticBoard(id: string, map: BoardMapFn): string | null {
   if (id.startsWith('v|')) return mapKeyBoard(id, '|', 3, map)
   if (id.startsWith('o|')) return mapKeyBoard(id, '|', 2, map)
   return id
 }
 
-/** Line suppression keys `oop:board:stat:rule:hash` (ui/code/problems.ts; a parked key has `@x,y` as its stat). */
+/** Line suppression keys: identity keys `oop:p<pid>:rule:hash` are kept; positional `oop:board:stat:…` ones follow their board. */
 export function mapSuppressionBoard(key: string, map: BoardMapFn): string | null {
   return key.startsWith('oop:') ? mapKeyBoard(key, ':', 1, map) : key
 }
@@ -129,8 +133,8 @@ function mergeRecord<T>(
  * The meta to restore when crossing a history entry: `snapshot` plus the
  * changes made to the live meta since `other` (see the module comment).
  * `boardTable` is the entry's boardMap (live board → the entry's board);
- * absent, the board numbering is the same on both sides. The stat numbering
- * of `live` and `other` must already be the entry's (history.restoreMeta).
+ * absent, the board numbering is the same on both sides. Entries about
+ * stats and programs name their identities and need no renumbering.
  */
 export function mergeMeta(snapshot: EditorMeta, other: EditorMeta, live: EditorMeta, boardTable?: BoardTable): EditorMeta {
   if (live === other) return live.origin === snapshot.origin ? snapshot : { ...snapshot, origin: live.origin }
