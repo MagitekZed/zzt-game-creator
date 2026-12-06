@@ -203,12 +203,12 @@
 
 .rule {
   font: var(--t-mono);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-scale));
 }
 
 .ruleInline {
   font: var(--t-mono);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-scale));
 }
 
 .more {
@@ -232,7 +232,7 @@
 .kbdHint {
   margin-left: var(--sp-3);
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   opacity: 0.8;
 }
 

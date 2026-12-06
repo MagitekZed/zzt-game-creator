@@ -30,6 +30,7 @@ import {
   SearchResults,
   ToolsPage,
 } from './pages'
+import { scrollWithin } from './scroll'
 import { searchHelp, staticSearchIndex } from './search'
 import type { SearchEntry } from './search'
 import { NAV, PAGES, navTopicFor, parseTopic, routeTitle } from './topics'
@@ -106,7 +107,7 @@ export function HelpDrawer(): ReactElement | null {
     if (!open || !root) return
     const anchor = route.kind === 'page' ? route.anchor : undefined
     const target = anchor ? findAnchor(root, anchor) : null
-    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
+    if (target) scrollWithin(root, target)
     else root.scrollTop = 0
   }, [open, route, zztView])
 

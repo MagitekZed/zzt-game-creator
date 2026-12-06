@@ -41,5 +41,6 @@ export function resetPaletteTestState(): void {
     },
     view: { ...st.view, layout: DEFAULT_LAYOUT, hud: null, toasts: [] },
   }))
-  paletteStore.setState({ category: 'items', query: '', view: 'list', colourView: null, recentColours: [], matrix: null })
+  // No search-focus request left pending by an earlier test (a palette that mounts takes one).
+  paletteStore.setState({ category: 'items', query: '', view: 'list', colourView: null, recentColours: [], matrix: null, searchFocus: 0, searchFocusHandled: 0 })
 }

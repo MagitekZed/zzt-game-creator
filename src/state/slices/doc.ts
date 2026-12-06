@@ -25,9 +25,14 @@
  *   `apply(..., { meta })` (undoable together with the world change).
  * - Multi-tab (UI-SPEC §15.3): while another tab holds this world's lock
  *   (docLock.isEditLocked), `apply` and `begin` refuse with a HUD and change
- *   nothing, and `update` without an open transaction is ignored. A
+ *   nothing, `update` without an open transaction is ignored, and `setMeta`
+ *   refuses edits of the author's metadata (docLock.USER_META_FIELDS). A
  *   transaction that was already open when the lock was lost may finish
  *   (its float or stroke is not left half-done).
+ * - Home (rg-3/xp-4, docLock.isOffEditor): the world kept in memory is
+ *   detached from storage, so `apply` and `begin` refuse quietly (a toast
+ *   action clicked after leaving the editor changes nothing). loadWorld is
+ *   unaffected.
  */
 
 import type { World } from '../../core/model'
@@ -47,7 +52,7 @@ import {
 } from './history'
 import type { HistoryEntry, ViewSnapshot } from './history'
 import { editorStateForWorld } from './editor'
-import { isEditLocked, refuseIfEditLocked } from './docLock'
+import { isEditLocked, isOffEditor, isUserMetaEdit, refuseIfEditLocked } from './docLock'
 
 export interface Transaction {
   readonly label: string
@@ -112,8 +117,12 @@ export interface DocActions {
   cancel(): void
   /** Rename the open transaction's history label (e.g. a float commit reporting what it pasted). */
   relabel(label: string): void
-  /** Non-undoable metadata change. */
-  setMeta(fn: (m: EditorMeta) => EditorMeta): void
+  /**
+   * Non-undoable metadata change. Returns false (with a HUD, nothing changed)
+   * when a read-only tab refuses an edit of the author's metadata
+   * (docLock.USER_META_FIELDS); volatile fields change quietly.
+   */
+  setMeta(fn: (m: EditorMeta) => EditorMeta): boolean
 }
 
 export type DocSlice = DocState & DocActions
@@ -191,7 +200,7 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     },
 
     apply(label, fn, opts = {}) {
-      if (refuseIfEditLocked(get)) return false
+      if (isOffEditor(get()) || refuseIfEditLocked(get)) return false
       const pre = get()
       if (pre.doc.txn && pre.editor.placementPrompt && !opts.boardMap) {
         // Fold into the placement transaction (see module comment).
@@ -212,28 +221,29 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
       const now = Date.now()
       // Renumbered boards: forward table for the live editor, its inverse on the entry (other side → `before`).
       const forward = opts.boardMap && after !== before ? boardIndexTable(opts.boardMap, before.boards.length) : undefined
-      const entry: HistoryEntry = {
-        label,
-        world: before,
-        meta: metaAfter !== metaBefore ? metaBefore : undefined,
-        metaCursors: metaAfter !== metaBefore && metaAfter.cursorByBoard !== metaBefore.cursorByBoard ? true : undefined,
-        boardMap: forward ? invertBoardTable(forward, after.boards.length) : undefined,
-        boardIndex: opts.boardIndex ?? inferBoardIndex(before, after, s.editor.boardIndex),
-        view: snapshotView(s),
-        ts: now,
-        updatedAt: now,
-        coalesceKey: opts.coalesceKey,
-        bytes: estimateSnapshotBytes(before, after),
-      }
-      set((st) => ({
-        ...worldChange(st, after, metaAfter, forward),
-        history: { ...st.history, ...recordChange(st.history, entry, opts.coalesceWindowMs ?? COALESCE_MS) },
-      }))
+      set((st) => {
+        const patch = worldChange(st, after, metaAfter, forward)
+        const entry: HistoryEntry = {
+          label,
+          world: before,
+          meta: metaAfter !== metaBefore ? metaBefore : undefined,
+          // The meta as set live (stat-renumbered by worldChange): undo keeps what changes after it.
+          metaOther: metaAfter !== metaBefore ? patch.doc.meta : undefined,
+          boardMap: forward ? invertBoardTable(forward, after.boards.length) : undefined,
+          boardIndex: opts.boardIndex ?? inferBoardIndex(before, after, s.editor.boardIndex),
+          view: snapshotView(s),
+          ts: now,
+          updatedAt: now,
+          coalesceKey: opts.coalesceKey,
+          bytes: estimateSnapshotBytes(before, after),
+        }
+        return { ...patch, history: { ...st.history, ...recordChange(st.history, entry, opts.coalesceWindowMs ?? COALESCE_MS) } }
+      })
       return true
     },
 
     begin(label, coalesceKey, opts = {}) {
-      if (refuseIfEditLocked(get)) return false
+      if (isOffEditor(get()) || refuseIfEditLocked(get)) return false
       seal()
       const s = get()
       const txn: Transaction = {
@@ -253,8 +263,8 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     update(fn) {
       const s = get()
       if (!s.doc.txn) {
-        // Read-only tab: the refused begin already said why (a stroke calls update per cell).
-        if (isEditLocked(s)) return
+        // Read-only tab: the refused begin already said why (a stroke calls update per cell). Home: nothing changes.
+        if (isEditLocked(s) || isOffEditor(s)) return
         console.warn('doc.update() without an open transaction; recording it as a single change')
         get().doc.apply('Edit', fn)
         return
@@ -306,7 +316,13 @@ export const createDocSlice: SliceCreator<DocSlice> = (set, get) => {
     },
 
     setMeta(fn) {
-      setDoc((s) => ({ meta: fn(s.doc.meta) }))
+      const s = get()
+      const next = fn(s.doc.meta)
+      if (next === s.doc.meta) return true
+      // A read-only tab never writes: refuse the author's own metadata edits rather than drop them later (r1-5).
+      if (isUserMetaEdit(s.doc.meta, next) && refuseIfEditLocked(get)) return false
+      setDoc(() => ({ meta: next }))
+      return true
     },
   }
 }

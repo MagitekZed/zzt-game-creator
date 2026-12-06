@@ -183,14 +183,31 @@ export function problemMarkers(diags: readonly UiDiagnostic[], board: Board, ign
   return [...best.entries()].map(([i, level]) => ({ x: (i % BOARD_WIDTH) + 1, y: Math.floor(i / BOARD_WIDTH) + 1, level }))
 }
 
+/** The element at (x, y), or Board edge outside the playfield (ZZT's Tiles[0..61][0..26] border). */
+function elementAt(board: Board, x: number, y: number): number {
+  return inBoard(x, y) ? board.elements[tileIndex(x, y)] : E.BOARD_EDGE
+}
+
 /**
  * The cells a Blink wall's ray covers when it fires (UI-SPEC §10.2 inspect
- * preview), following ELEMENTS.PAS ElementBlinkWallTick: from the wall it
- * steps (StepX, StepY); Empty cells (and rays of this wall's colour already
- * there) take the ray; a Destructible tile is destroyed first (its stat is
- * removed, leaving its Under) and takes the ray when that leaves Empty; the
- * player, the board edge or anything else stops it. Empty when (x, y) is not
- * a Blink wall with a stat or its step is (0, 0).
+ * preview), following ELEMENTS.PAS ElementBlinkWallTick (L802-868): from the
+ * wall it steps (StepX, StepY).
+ * - Rays of this wall's colour in a run starting next to the wall are the
+ *   ray already out (the wall clears that run, then fires the next time).
+ * - Empty cells take the ray.
+ * - A Destructible tile is damaged first (BoardDamageTile): a statless tile
+ *   becomes Empty; a stat is removed, leaving its Under; either way the cell
+ *   takes the ray when that leaves Empty.
+ * - The player (stat 0) is hurt, then pushed aside by MoveStat — for an EW
+ *   ray to the Empty cell above, else below; for an NS ray to the right when
+ *   the cell right or left of it is Empty (the engine moves it right in both
+ *   cases) — leaving its Under, and the ray goes on when that is Empty. With
+ *   Re-enter when zapped the hurt player already went back to the start
+ *   (GAME.PAS DamageStat), so the ray goes on. A boxed-in player is zapped
+ *   and stops the ray.
+ * - Anything else stops it: walls, the board edge, a ray of another colour
+ *   or one of this colour further out.
+ * Empty when (x, y) is not a Blink wall with a stat or its step is (0, 0).
  */
 export function blinkRayCells(board: Board, x: number, y: number): CellPos[] {
   const i = tileIndex(x, y)
@@ -201,18 +218,42 @@ export function blinkRayCells(board: Board, x: number, y: number): CellPos[] {
   const ray = st.stepX !== 0 ? E.BLINK_RAY_EW : E.BLINK_RAY_NS
   const colour = board.colors[i]
   const out: CellPos[] = []
+  // Still in the run of this wall's rays that starts next to it (the while loop at L821-829).
+  let ownRun = true
   let cx = x + st.stepX
   let cy = y + st.stepY
   while (inBoard(cx, cy) && out.length < BOARD_WIDTH + BOARD_HEIGHT) {
     const j = tileIndex(cx, cy)
     const el = board.elements[j]
-    if (el === E.EMPTY || (el === ray && board.colors[j] === colour)) {
+    if (ownRun && el === ray && board.colors[j] === colour) {
       out.push({ x: cx, y: cy })
-    } else if (el !== E.PLAYER && getElement(el).destructible) {
-      // BoardDamageTile: a stat is removed (RemoveStat restores its Under); a statless tile becomes Empty.
+      cx += st.stepX
+      cy += st.stepY
+      continue
+    }
+    ownRun = false
+    if (el === E.EMPTY) {
+      out.push({ x: cx, y: cy })
+    } else if (getElement(el).destructible) {
       const k = statAt(board, cx, cy)
-      if (k === 0) break // DamageStat(0) hurts the player; the tile stays
-      const after = k > 0 ? board.stats[k].underElement : E.EMPTY
+      let after: number
+      if (k === 0) {
+        // The player: DamageStat(0), then pushed aside (or back to the start with Re-enter when zapped).
+        if (el !== E.PLAYER) break // stat 0 on another element: hurt, the tile stays
+        if (board.info.reenterWhenZapped !== 0) {
+          after = E.EMPTY
+        } else {
+          const aside =
+            st.stepX !== 0
+              ? elementAt(board, cx, cy - 1) === E.EMPTY || elementAt(board, cx, cy + 1) === E.EMPTY
+              : elementAt(board, cx + 1, cy) === E.EMPTY || elementAt(board, cx - 1, cy) === E.EMPTY
+          if (!aside) break // boxed in: zapped until dead, the ray stops
+          after = board.stats[0].underElement
+        }
+      } else {
+        // BoardDamageTile: a stat is removed (RemoveStat restores its Under); a statless tile becomes Empty.
+        after = k > 0 ? board.stats[k].underElement : E.EMPTY
+      }
       if (after !== E.EMPTY) break
       out.push({ x: cx, y: cy })
     } else {

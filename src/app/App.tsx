@@ -7,7 +7,8 @@
 import type { CommandRegistry } from '../state/commands'
 import { CommandRegistryContext, commandRegistry } from '../state/commands'
 import { InputDispatcher } from '../ui/input'
-import { AppShell } from '../ui/shell'
+// The leaf module, not the shell barrel: the barrel re-exports the lazy dialogs (r4-2).
+import { AppShell } from '../ui/shell/AppShell'
 import { RegionBoundary } from '../ui/shell/RegionBoundary'
 
 export interface AppProps {

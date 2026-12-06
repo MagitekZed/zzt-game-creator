@@ -86,7 +86,7 @@ export function buildContextMenuItems(get: () => RootState, registry: Registry, 
     label: 'Inspect',
     shortcut: 'Ctrl+click',
     // Exactly Ctrl+click (§4.6): cursor there, inspect, reveal the Tile tab of an open right dock.
-    onSelect: () => inspectCell(get, x, y),
+    onSelect: () => inspectCell(get, x, y, { reveal: true }),
   })
   if ((element === E.OBJECT || element === E.SCROLL) && statIndex > 0) {
     out.push({

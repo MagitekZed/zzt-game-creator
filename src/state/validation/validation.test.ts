@@ -40,7 +40,10 @@ import {
   inspectorRequestStore,
   takeInspectorFieldRequest,
   isDirectFix,
+  lineSuppressedDiagnostics,
+  suppressionKeysForLintId,
 } from './index'
+import { HUD_EDIT_LOCKED } from '../slices/docLock'
 
 const DEMO = new Uint8Array(readFileSync(new URL('../../core/__fixtures__/DEMO.ZZT', import.meta.url)))
 
@@ -498,5 +501,110 @@ describe('budget', () => {
     }
     times.sort((a, b) => a - b)
     expect(times[Math.floor(times.length / 2)]).toBeLessThan(5)
+  })
+})
+
+describe('Stage 5: one finding per issue, one ignore store, read-only tabs', () => {
+  /** Puts the store in a read-only tab (another tab holds the stored world's lock). */
+  function lock(store: AppStore): void {
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly', currentKey: 'k1' } }))
+  }
+
+  it('board summaries count blockers, errors and warnings only: tidy-ups never make a dot (bb-8)', async () => {
+    const parsed = parseWorld(DEMO)
+    const store = storeWith(parsed.world)
+    await store.getState().validation.validateNow()
+    const s = store.getState()
+    // Board 0 of DEMO has only tidy-ups (B-INFO-7, S-PLR-5).
+    expect(s.validation.byBoard[0]?.every((d) => d.level === 'tidy')).toBe(true)
+    expect(selectBoardSummaries(s)[0]).toBeUndefined()
+    for (const sum of Object.values(selectBoardSummaries(s))) expect(['blocker', 'error', 'warning']).toContain(sum.level)
+  })
+
+  it("an '@' line after the first is one finding (lint L10, not also O-NAME-1), and 'Ignore on this line' hides it everywhere (r2-5)", async () => {
+    let w = withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#end\r@other\r')
+    // A non-program stat with stray code keeps the validator's O-NAME-1 (lint does not cover it).
+    w = withStat(withTile(w, 1, 20, 10, E.LION, 0x0c), 1, { x: 20, y: 10, p1: 2, cycle: 2, code: '#end\r@x\r' })
+    const store = storeWith(w)
+    await store.getState().validation.validateNow()
+    const rules = (): string[] => all(store).filter((d) => d.location.board === 1 && (d.rule === 'O-NAME-1' || d.rule === 'L10')).map((d) => `${d.rule}@${d.location.stat}`)
+    expect(rules().sort()).toEqual(['L10@1', 'O-NAME-1@2'])
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L10', '@other')] }))
+    await store.getState().validation.validateNow()
+    expect(rules()).toEqual(['O-NAME-1@2'])
+  })
+
+  it('ignoring one of two identical lines in Problems hides both, as the Code panel does; unignoring brings both back (r2-4)', async () => {
+    const CODE = '@guard\r#if energize a\r#end\r:x\r#if energize a\r#end\r'
+    const store = storeWith(withObject(worldWithBoards(2), 1, 10, 5, CODE))
+    await store.getState().validation.validateNow()
+    const l46 = (): string[] => (store.getState().validation.oop['1:1'] ?? []).filter((d) => d.rule === 'L46').map((d) => d.id)
+    const ids = l46()
+    expect(ids).toHaveLength(2)
+    expect(ids[1]).toBe(`${ids[0]}#2`)
+    store.getState().validation.ignore(ids[0])
+    expect([...store.getState().doc.meta.ignoredDiagnostics].sort()).toEqual([...ids].sort())
+    // The Code panel hides exactly what Problems hides: both lines.
+    expect(ignoredLintSuppressions(CODE, store.getState().doc.meta.ignoredDiagnostics, 1, 1, 10, 5).filter((x) => x.rule === 'L46').map((x) => x.line)).toEqual([1, 4])
+    const s = store.getState()
+    const model = buildProblemsModel(s.validation, { ...DEFAULT_PROBLEMS_FILTER, scope: 'all' }, { boardIndex: 1, expert: false, ignored: s.doc.meta.ignoredDiagnostics, world: s.doc.world })
+    expect(model.flat.some((d) => d.rule === 'L46')).toBe(false)
+    expect(model.ignored.filter((d) => d.rule === 'L46')).toHaveLength(2)
+    store.getState().validation.unignore(ids[1])
+    expect(store.getState().doc.meta.ignoredDiagnostics).toEqual([])
+  })
+
+  it("Problems lists findings hidden by 'Ignore on this line' under Ignored, and Unignore there removes the line's key (r2-1, bb-2)", async () => {
+    const CODE = '@guard\r#if energize thing\r#end\r'
+    const store = storeWith(withObject(worldWithBoards(2), 1, 10, 5, CODE))
+    await store.getState().validation.validateNow()
+    const id = store.getState().validation.oop['1:1']?.find((d) => d.rule === 'L46')?.id ?? ''
+    const key = suppressionKey(1, 1, 'L46', '#if energize thing')
+    store.getState().doc.setMeta((m) => ({ ...m, suppressions: [key] }))
+    await store.getState().validation.validateNow()
+    const s = store.getState()
+    expect(s.validation.oop['1:1']?.some((d) => d.rule === 'L46')).toBe(false)
+    const hidden = lineSuppressedDiagnostics(s.doc.world, s.doc.meta.suppressions)
+    expect(hidden.map((d) => d.id)).toEqual([id])
+    const model = buildProblemsModel(s.validation, { ...DEFAULT_PROBLEMS_FILTER, scope: 'all' }, { boardIndex: 1, expert: false, ignored: [], world: s.doc.world, hidden })
+    expect(model.ignored.map((d) => d.id)).toEqual([id])
+    // Hidden findings are listed, never counted.
+    expect(model.counts).toEqual(buildProblemsModel(s.validation, { ...DEFAULT_PROBLEMS_FILTER, scope: 'all' }, { boardIndex: 1, expert: false, ignored: [], world: s.doc.world }).counts)
+    expect(suppressionKeysForLintId(s.doc.world, s.doc.meta.suppressions, id)).toEqual([key])
+    store.getState().validation.unignore(id)
+    expect(store.getState().doc.meta.suppressions).toEqual([])
+    await store.getState().validation.validateNow()
+    expect(store.getState().validation.oop['1:1']?.some((d) => d.rule === 'L46')).toBe(true)
+  })
+
+  it('a read-only tab refuses Ignore and Unignore with the lock HUD (r2-3)', async () => {
+    const store = storeWith(withObject(worldWithBoards(2), 1, 10, 5, '@guard\r#send nowhere\r'))
+    await store.getState().validation.validateNow()
+    const id = store.getState().validation.oop['1:1']?.[0]?.id ?? ''
+    store.getState().validation.ignore(id)
+    expect(store.getState().doc.meta.ignoredDiagnostics).toEqual([id])
+    lock(store)
+    const meta = store.getState().doc.meta
+    store.getState().validation.unignore(id)
+    expect(store.getState().doc.meta).toBe(meta)
+    expect(store.getState().view.hud).toMatchObject({ kind: 'refusal', text: HUD_EDIT_LOCKED })
+    store.getState().view.showHud({ text: 'x' })
+    store.getState().validation.ignore('o|L65|1|1|10,5|other')
+    expect(store.getState().doc.meta).toBe(meta)
+    expect(store.getState().view.hud?.text).toBe(HUD_EDIT_LOCKED)
+  })
+
+  it('a fix refused by the read-only tab says only that, not "no free cell" (r1-4)', async () => {
+    let w = worldWithBoards(3)
+    w = { ...w, info: { ...w.info, currentBoard: 1, name: 'TEST' } }
+    w = withStat(withTile(w, 1, 20, 10, E.PASSAGE, 0x1e), 1, { x: 20, y: 10, p3: 2, cycle: 0 })
+    const store = storeWith(w)
+    await store.getState().validation.validateNow()
+    const d = store.getState().validation.byBoard[1].find((x) => x.rule === 'P-PASS-4')!
+    lock(store)
+    const toasts = store.getState().view.toasts.length
+    expect(store.getState().validation.applyFix(d.id, 'ui.addMatchingPassage')).toBe(false)
+    expect(store.getState().view.toasts).toHaveLength(toasts)
+    expect(store.getState().view.hud?.text).toBe(HUD_EDIT_LOCKED)
   })
 })

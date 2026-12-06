@@ -65,6 +65,42 @@ describe('exit editing from the chips (§5.2)', () => {
     }
   })
 
+  it('"+ New board here" on an edge that has an exit (missing, or Alt+click) replaces that exit; undo restores it (r5-5)', () => {
+    const start = appStore.getState().doc.world
+    const boards = start.boards.slice()
+    boards[1] = { ...boards[1], info: { ...boards[1].info, exits: [0, 0, 0, 9] } }
+    appStore.getState().doc.loadWorld({ ...start, boards }, undefined, { fileName: null, mode: 'clean' })
+    appStore.getState().editor.switchBoard(1, { via: 'load' })
+    const before = appStore.getState().doc.world
+    expect(exitChip(before, 1, EXIT_EAST).state).toBe('missing')
+    addLinkedBoard(1, EXIT_EAST)
+    const w = appStore.getState().doc.world
+    expect(w.boards).toHaveLength(4)
+    expect(w.boards[1].info.exits[EXIT_EAST]).toBe(2)
+    expect(w.boards[2].info.exits[EXIT_WEST]).toBe(1)
+    expect(w.boards[2].title).toBe('East of Board 1')
+    expect(appStore.getState().editor.boardIndex).toBe(2)
+    expect(appStore.getState().view.hud).toMatchObject({ kind: 'info', text: 'Board 2 added to the east' })
+    // One undo step (boardOps replaceExisting), not 'Remove exit' + 'Add board'.
+    expect(appStore.getState().history.past).toHaveLength(1)
+    appStore.getState().history.undo()
+    expect(appStore.getState().doc.world).toBe(before)
+    expect(appStore.getState().doc.world.boards[1].info.exits[EXIT_EAST]).toBe(9)
+  })
+
+  it('"+ New board here" leaves an existing exit alone when the add is refused (a full world)', () => {
+    let w = worldWithBoards(3)
+    const boards = w.boards.slice()
+    boards[1] = { ...boards[1], info: { ...boards[1].info, exits: [0, 0, 0, 2] } }
+    while (boards.length < 101) boards.push(boards[2])
+    w = { ...w, boards }
+    appStore.getState().doc.loadWorld(w, undefined, { fileName: null, mode: 'clean' })
+    addLinkedBoard(1, EXIT_EAST)
+    expect(appStore.getState().doc.world).toBe(w)
+    expect(appStore.getState().history.past).toHaveLength(0)
+    expect(appStore.getState().view.hud?.kind).toBe('refusal')
+  })
+
   it('"+ New board here" refuses the title screen (no exit can lead back to board 0)', () => {
     addLinkedBoard(0, EXIT_EAST)
     expect(appStore.getState().doc.world.boards).toHaveLength(3)

@@ -21,6 +21,7 @@ const session = new PlaytestSession()              // options: bootTimeoutMs, re
 session.mount(containerDiv, import.meta.env.BASE_URL) // creates <iframe src="<base>playtest/index.html">
 session.on('ready', ({ canInjectKeys, canReadScreen }) => {}) // ZZT.EXE is running (title screen)
 session.on('started', ({ confirmed }) => {})       // P was pressed; confirmed = "Pausing..." seen on screen
+session.on('paused', ({ paused, state }) => {})    // what ZZT shows: state 'playing' | 'paused' | 'title' | 'busy'
 session.on('error', ({ message }) => {})
 session.on('focusLost', () => {})                  // show "Click the game to play"
 session.on('focusGained', () => {})
@@ -65,6 +66,7 @@ All messages are plain objects with a `type`. Both sides post with `targetOrigin
 | `zgc:hello` | — | The page script is loaded and listening. The session posts `zgc:start` only after this (and again if the page reloads itself). |
 | `zgc:ready` | `canInjectKeys`, `canReadScreen` (booleans) | Zeta booted `ZZT.EXE`. `canInjectKeys` is the capability check for Zeta's internal `emu._zzt_key`; when false, ask the player to type (UI-SPEC §17.3). |
 | `zgc:started` | `confirmed: boolean` | Auto-play pressed P. `confirmed` is true when "Pausing..." appeared on the emulated screen (play started, paused, on the header's CurrentBoard). |
+| `zgc:paused` | `paused: boolean`, `state: 'playing' \| 'paused' \| 'title' \| 'busy'` | What ZZT is doing, read from the screen on every watch tick (`playtest.js` `readGameState`). Checked in this order: **busy** when a text window is fully open (`TXTWIND.PAS` `TextWindowInit(5, 3, 50, 18)`: scrolls, object messages, help, high scores, file lists) or the high-score name popup frame is drawn; **paused** = `Pausing...` at (64, 5); **title** = `Pick a command:` at (62, 5); **playing** = the player's sidebar (` Health:` at (64, 7)), sidebar row 5 clear (`SidebarClearLine`) and no prompt arrow on row 4; anything else is **busy** (sidebar prompts such as `End this game?`, the save name, `?`, `Saving...`, `Loading.....`). `paused` = `state !== 'playing'`. Sent on change only; never before play is first seen paused, never before `zgc:started` with auto play, and `playing` only after 200 ms of emulated time (`PLAYING_SETTLE_MS`). |
 | `zgc:error` | `message` | Boot failure (download, missing Zeta, watchdog), invalid start, or a key-injection problem. |
 | `zgc:file` | `requestId`, `data: Uint8Array \| null` | Answer to `zgc:getFile`. |
 | `zgc:fileList` | `requestId`, `names: string[]` | Answer to `zgc:listFiles`. |
@@ -80,6 +82,12 @@ All messages are plain objects with a `type`. Both sides post with `targetOrigin
 4. If the screen cannot be read (another Zeta build), it falls back to "P after `pDelayMs`" and `confirmed: false`.
 
 Play always starts paused: the first arrow key touches the target tile and, if it is walkable, moves the player one step and resumes (05 B.3.3).
+
+### What the editor does with it
+
+- The playtest slice keeps `PlaytestState.gameState` (`playtest.setGameState(runId, state)`, fed by `ui/playtest/host.ts` from the session's `'paused'` event; without a state it falls back to `setGamePaused`). `'title'` (the game ended and ZZT is back on its title screen) moves the step back to `'title'` (the Press P pill returns) and resets `gamePaused` and `gameKeyPressed`; `'playing'` or `'paused'` seen while the step is `'title'` moves it to `'playing'`; `'busy'` never moves the step, because windows open over the title screen too.
+- The cheat sheet's **Type it** is disabled on the title screen, while ZZT shows a prompt or window (`'busy'`) and while it is paused; `injectCheat` refuses `'busy'` and `'title'` with a toast, so typed keys never answer `End this game?` or a save prompt.
+- Saved games (`.SAV`) written during a run are offered when the run ends or restarts. Several files download **one per click**: the toast's action is `Download A.SAV (1 of n)`, and each click posts the next one, so every download has its own user gesture and none is lost to the browser's multiple-downloads limit. A second Restart or a Stop during the collection joins it, and only the first caller offers the files.
 
 ### Keys
 

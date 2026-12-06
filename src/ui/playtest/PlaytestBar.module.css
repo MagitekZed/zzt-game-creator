@@ -49,7 +49,7 @@
 
 .world {
   color: var(--text-1);
-  font: 600 13px/18px var(--font-mono);
+  font: 600 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-mono);
 }
 
 .origin {

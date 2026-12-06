@@ -36,6 +36,13 @@ export interface PaletteUiState {
   readonly matrix: MatrixRequest | null
   /** Incremented to ask the visible element search field to take focus (`/`). */
   readonly searchFocus: number
+  /**
+   * The last `searchFocus` request an ElementPalette has answered. A palette
+   * that mounts while `searchFocus` is ahead of it takes the request: '/'
+   * can bring the palette up in the same tick (left flyout, Focus mode, a
+   * collapsed dock, the Boards tab), so mounting must not swallow it (r4-11).
+   */
+  readonly searchFocusHandled: number
   /** Mounted brush hosts (BrushPanel, MiniToolbelt) that can show the matrix; the last one shows it. */
   readonly matrixHosts: readonly string[]
   /** "Move player" pointer armed from the Player row (§9.1). */
@@ -49,6 +56,8 @@ export interface PaletteUiState {
   requestMatrix(via: 'keyboard' | 'mouse', anchor?: HTMLElement | null): void
   closeMatrix(): void
   requestSearchFocus(): void
+  /** Take a pending search-focus request: true (and marks it answered) when there is one. */
+  takeSearchFocus(): boolean
   addMatrixHost(id: string): () => void
   setMovePlayerArmed(b: boolean): void
 }
@@ -62,6 +71,7 @@ export function createPaletteStore() {
     recentColours: [],
     matrix: null,
     searchFocus: 0,
+    searchFocusHandled: 0,
     matrixHosts: [],
     movePlayerArmed: false,
     setCategory: (category) => {
@@ -83,6 +93,12 @@ export function createPaletteStore() {
       if (get().matrix) set({ matrix: null })
     },
     requestSearchFocus: () => set((s) => ({ searchFocus: s.searchFocus + 1 })),
+    takeSearchFocus: () => {
+      const { searchFocus, searchFocusHandled } = get()
+      if (searchFocus === searchFocusHandled) return false
+      set({ searchFocusHandled: searchFocus })
+      return true
+    },
     addMatrixHost: (id) => {
       set((s) => ({ matrixHosts: [...s.matrixHosts.filter((h) => h !== id), id] }))
       return () => set((s) => ({ matrixHosts: s.matrixHosts.filter((h) => h !== id) }))

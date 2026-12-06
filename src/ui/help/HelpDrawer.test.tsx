@@ -5,6 +5,9 @@ import { E } from '../../core/elements'
 import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
 import { keys } from '../../state/keymaps'
 import { appStore } from '../../state/store'
+import { DEFAULT_PREFS } from '../../state/slices/prefs'
+import { createWorld } from '../../core/create'
+import { TUTORIAL_WORLD_NAME } from './onboarding/tutorialStore'
 import { ElementFactsCard } from './ElementFactsCard'
 import { GlossaryTerm } from './GlossaryTerm'
 import { HelpDrawer } from './HelpDrawer'
@@ -115,6 +118,25 @@ describe('HelpDrawer', () => {
     expect(screen.queryByText('B')).toBeNull()
   })
 
+  it('a flashed entry scrolls the help content only, never its ancestors (bb-14)', () => {
+    const proto = Element.prototype as { scrollIntoView?: unknown }
+    const had = Object.prototype.hasOwnProperty.call(proto, 'scrollIntoView')
+    const saved = proto.scrollIntoView
+    let calls = 0
+    proto.scrollIntoView = () => {
+      calls++
+    }
+    try {
+      renderDrawer()
+      act(() => appStore.getState().view.openHelp('rule:B-SIZE-1'))
+      expect(document.querySelector('[data-anchor="B-SIZE-1"]')).toBeTruthy()
+      expect(calls).toBe(0)
+    } finally {
+      if (had) proto.scrollIntoView = saved
+      else delete proto.scrollIntoView
+    }
+  })
+
   it('shows the rule page at a bare rule id and the about page with the notices', () => {
     renderDrawer()
     act(() => appStore.getState().view.openHelp('L30'))
@@ -123,6 +145,31 @@ describe('HelpDrawer', () => {
     act(() => appStore.getState().view.openHelp('licences'))
     expect(screen.getByRole('heading', { name: 'About & licences' })).toBeTruthy()
     expect(screen.getAllByText(/Adrian Siekierka/).length).toBeGreaterThan(0)
+  })
+})
+
+describe('Getting started › Start the tutorial (r4-9)', () => {
+  afterEach(() => {
+    act(() => {
+      appStore.getState().prefs.set('onboarding', DEFAULT_PREFS.onboarding)
+      appStore.getState().view.setScreen('editor')
+    })
+  })
+
+  it('on Home runs help.restartTutorial: creates MYFIRST, opens the editor and starts the tour there (xp-5)', () => {
+    act(() => {
+      const s = appStore.getState()
+      s.doc.loadWorld(createWorld(), undefined, { fileName: 'OTHER.ZZT', mode: 'clean' })
+      s.prefs.set('onboarding', DEFAULT_PREFS.onboarding)
+      s.view.setScreen('home')
+      s.view.openHelp('start')
+    })
+    renderDrawer()
+    fireEvent.click(screen.getByRole('button', { name: 'Start the tutorial' }))
+    const s = appStore.getState()
+    expect(s.view.screen).toBe('editor')
+    expect(s.doc.world.info.name).toBe(TUTORIAL_WORLD_NAME)
+    expect(s.prefs.onboarding.tourStep).toBe(0)
   })
 })
 

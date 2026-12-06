@@ -379,3 +379,39 @@ describe('editor board references follow board operations (xp-6, st-3)', () => {
     expect(get().editor.inspected?.boardIndex).toBe(4)
   })
 })
+
+describe('read-only tab (UI-SPEC §15.3 Multi-tab; r1-3, r3-7, bb-3)', () => {
+  const LOCKED = 'Read-only: this world is open in another tab · choose "Edit here instead" to edit it here'
+
+  it('every board operation is refused with the read-only explanation, never "Nothing to change."', () => {
+    const { store, get } = setup(worldWithBoards(4), 1)
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly', currentKey: 'k1' } }))
+    const world = get().doc.world
+    const huds: string[] = []
+    const unsub = store.subscribe((s, p) => {
+      if (s.view.hud !== p.view.hud && s.view.hud) huds.push(s.view.hud.text)
+    })
+    const brd = serializeBrd(createBoard(), 'clean')
+    const outcomes = [
+      addNewBoard(get),
+      addLinkedBoard(get, 1, EXIT_EAST),
+      duplicateBoardAt(get, 1),
+      deleteBoardAt(get, 2),
+      clearBoardAt(get, 1),
+      moveBoardTo(get, 1, 2),
+      useAsTitleScreen(get, 2),
+      renameBoard(get, 1, 'New name'),
+      setStartingBoard(get, 2),
+      makeExitsTwoWay(get, 1),
+      linkBoards(get, 1, EXIT_NORTH, 2, true),
+      unlinkExit(get, 1, EXIT_NORTH, false),
+      importBrdBytes(get, brd, 'add'),
+    ]
+    unsub()
+    for (const out of outcomes) expect(out).toEqual({ ok: false, error: LOCKED })
+    expect(get().doc.world).toBe(world)
+    expect(get().view.hud?.text).toBe(LOCKED)
+    expect(huds.length).toBeGreaterThan(0)
+    expect(huds.every((t) => t === LOCKED)).toBe(true)
+  })
+})

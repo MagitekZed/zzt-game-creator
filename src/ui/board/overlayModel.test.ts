@@ -212,21 +212,70 @@ describe('blinkRayCells (§10.2, ELEMENTS.PAS ElementBlinkWallTick)', () => {
     expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('11,10 12,10 13,10 14,10 15,10')
   })
 
-  it('stops at the player and draws nothing for a zero step or a non-wall cell', () => {
+  /** The player (stat 0) moved to (x, y) on board 1, its old tile emptied. */
+  function playerAt(w: World, x: number, y: number, under: number = E.EMPTY): World {
+    const p = w.boards[1].stats[0]
+    let out = withTile(w, 1, p.x, p.y, E.EMPTY, 0x00)
+    out = withTile(out, 1, x, y, E.PLAYER, 0x1f)
+    return withBoard(out, 1, (b) => ({ ...b, stats: [{ ...b.stats[0], x, y, underElement: under }, ...b.stats.slice(1)] }))
+  }
+
+  it('pushes the player aside and goes on (MoveStat to an Empty cell beside it, L838-847)', () => {
+    // EW ray: the player at (7,10) steps up to the Empty (7,9); its Under (Empty) takes the ray, which runs to the west border.
+    const w = playerAt(wallAt(-1, 0), 7, 10)
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('9,10 8,10 7,10 6,10 5,10 4,10 3,10 2,10')
+    // Above blocked, below Empty: still pushed aside.
+    expect(blinkRayCells(withTile(w, 1, 7, 9, E.NORMAL, 0x0e).boards[1], 10, 10)).toHaveLength(8)
+  })
+
+  it('moves the player right on an NS ray even when only its left is Empty (the engine bug), and goes on', () => {
+    let w = playerAt(wallAt(0, -1), 10, 7)
+    w = withTile(w, 1, 11, 7, E.NORMAL, 0x0e)
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('10,9 10,8 10,7 10,6 10,5 10,4 10,3 10,2')
+  })
+
+  it('stops at a boxed-in player (zapped), and at a player whose Under is not Empty', () => {
+    let boxed = playerAt(wallAt(-1, 0), 7, 10)
+    boxed = withTile(boxed, 1, 7, 9, E.NORMAL, 0x0e)
+    boxed = withTile(boxed, 1, 7, 11, E.SOLID, 0x0e)
+    expect(xs(blinkRayCells(boxed.boards[1], 10, 10))).toBe('9,10 8,10')
+    let ns = playerAt(wallAt(0, 1), 10, 13)
+    ns = withTile(ns, 1, 9, 13, E.NORMAL, 0x0e)
+    ns = withTile(ns, 1, 11, 13, E.NORMAL, 0x0e)
+    expect(xs(blinkRayCells(ns.boards[1], 10, 10))).toBe('10,11 10,12')
+    // Pushed aside, but it stood on a Fake wall: the Fake wall stays and stops the ray.
+    const onFake = playerAt(wallAt(-1, 0), 7, 10, E.FAKE)
+    expect(xs(blinkRayCells(onFake.boards[1], 10, 10))).toBe('9,10 8,10')
+  })
+
+  it('goes through a boxed-in player with Re-enter when zapped (DamageStat sends it to the start)', () => {
+    let w = playerAt(wallAt(-1, 0), 7, 10)
+    w = withTile(w, 1, 7, 9, E.NORMAL, 0x0e)
+    w = withTile(w, 1, 7, 11, E.NORMAL, 0x0e)
+    w = withBoard(w, 1, (b) => ({ ...b, info: { ...b.info, reenterWhenZapped: 1 } }))
+    expect(blinkRayCells(w.boards[1], 10, 10)).toHaveLength(8)
+  })
+
+  it('clears a statless player tile like any destructible', () => {
+    const w = withTile(wallAt(1, 0), 1, 13, 10, E.PLAYER, 0x1f) // stat 0 stays at (30,12)
+    expect(blinkRayCells(w.boards[1], 10, 10)).toHaveLength(49)
+  })
+
+  it('draws nothing for a zero step or a non-wall cell', () => {
     const w = wallAt(-1, 0)
-    const p = w.boards[1].stats[0] // (30, 12): not on row 10
-    expect(p.y).not.toBe(10)
-    let w2 = withTile(w, 1, 7, 10, E.PLAYER, 0x1f)
-    w2 = { ...w2, boards: w2.boards.map((b, i) => (i === 1 ? { ...b, stats: [{ ...b.stats[0], x: 7, y: 10 }, ...b.stats.slice(1)] } : b)) }
-    expect(xs(blinkRayCells(w2.boards[1], 10, 10))).toBe('9,10 8,10')
     expect(blinkRayCells(wallAt(0, 0).boards[1], 10, 10)).toEqual([])
     expect(blinkRayCells(w.boards[1], 11, 10)).toEqual([])
   })
 
-  it('treats a ray of the wall’s own colour already there as part of the ray', () => {
+  it('treats the run of the wall’s own rays next to it as part of the ray; other rays stop it', () => {
     let w = wallAt(1, 0)
     w = withTile(w, 1, 11, 10, E.BLINK_RAY_EW, 0x0e)
-    w = withTile(w, 1, 13, 10, E.BLINK_RAY_EW, 0x0c)
-    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('11,10 12,10')
+    w = withTile(w, 1, 12, 10, E.BLINK_RAY_EW, 0x0e)
+    w = withTile(w, 1, 14, 10, E.BLINK_RAY_EW, 0x0c)
+    expect(xs(blinkRayCells(w.boards[1], 10, 10))).toBe('11,10 12,10 13,10')
+    // A ray of the wall's colour further out (not in the run next to the wall) is not cleared: it stops the ray.
+    let far = wallAt(1, 0)
+    far = withTile(far, 1, 13, 10, E.BLINK_RAY_EW, 0x0e)
+    expect(xs(blinkRayCells(far.boards[1], 10, 10))).toBe('11,10 12,10')
   })
 })

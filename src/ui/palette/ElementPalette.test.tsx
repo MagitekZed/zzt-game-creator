@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { E } from '../../core/elements'
 import { appStore } from '../../state/store'
@@ -75,6 +78,33 @@ describe('ElementPalette (UI-SPEC §9.1)', () => {
     const anchor = document.querySelector('[data-palette-tabs]')
     expect(anchor).not.toBeNull()
     expect(anchor?.contains(screen.getByRole('radiogroup', { name: 'Element categories' }))).toBe(true)
+  })
+
+  it('the Grid view toggle sits in the search row: the six tabs have their row to themselves (r4-5, bb-9)', () => {
+    render(<ElementPalette />)
+    const tabs = document.querySelector('[data-palette-tabs]') as HTMLElement
+    const toggle = screen.getByRole('button', { name: 'Grid view' })
+    // Nothing in the tab row but the tabs, so nothing can sit on top of 'All' in a narrow dock.
+    expect(tabs.contains(toggle)).toBe(false)
+    expect(Array.from(tabs.children)).toEqual([screen.getByRole('radiogroup', { name: 'Element categories' })])
+    expect(within(tabs).getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['Favourites and recent', 'Items', 'Creatures', 'Terrain', 'Text', 'All'])
+    expect(toggle.parentElement?.contains(screen.getByRole('searchbox', { name: 'Search elements' }))).toBe(true)
+  })
+
+  it('the category tabs wrap instead of scrolling under a hidden scrollbar (CSS contract, r4-5, bb-9)', () => {
+    // jsdom has no layout: check the stylesheet. At 125 % UI scale the six labels need ~242 px of a 196–336 px row.
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ElementPalette.module.css'), 'utf8')
+    const rule = (selector: string): string => {
+      const at = css.indexOf(`${selector} {`)
+      expect(at, selector).toBeGreaterThanOrEqual(0)
+      return css.slice(at, css.indexOf('}', at))
+    }
+    const categories = rule('.tabsRow .categories')
+    expect(categories).toMatch(/flex-wrap:\s*wrap/)
+    expect(categories).toMatch(/height:\s*auto/)
+    expect(css).not.toMatch(/scrollbar-width:\s*none/)
+    expect(css).not.toMatch(/\.categories::-webkit-scrollbar/)
+    expect(rule('.tabsRow .categories button')).toMatch(/flex:\s*1 0 auto/)
   })
 
   it('grid view: 6-column tiles with the same options and 2-D arrow keys (§9.1)', () => {
@@ -210,5 +240,16 @@ describe('ElementPalette (UI-SPEC §9.1)', () => {
     render(<ElementPalette />)
     act(() => paletteStore.getState().requestSearchFocus())
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search elements' }))
+  })
+
+  it('a palette that mounts with a pending / request takes it; an answered one is not taken again (r4-11, bb-5)', () => {
+    // '/' asks before the palette exists (it brings the flyout / dock / Elements tab up in the same tick).
+    paletteStore.getState().requestSearchFocus()
+    const first = render(<ElementPalette />)
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search elements' }))
+    first.unmount()
+    act(() => document.body.focus())
+    render(<ElementPalette />)
+    expect(document.activeElement).not.toBe(screen.getByRole('searchbox', { name: 'Search elements' }))
   })
 })

@@ -148,6 +148,29 @@ describe('BoardsTab problems and gestures', () => {
     act(() => appStore.setState({ validation: prev }))
   })
 
+  it('tidy-ups never make a dot or a count; a warning with two tidy-ups is "1 problem (worst: warning)" (r3-2)', () => {
+    const prev = get().validation
+    act(() =>
+      appStore.setState((s) => ({
+        validation: {
+          ...s.validation,
+          byBoard: {
+            1: [diag('v|B-INFO-7|autofix|1|-|-,-', 'tidy', 1)],
+            2: [diag('v|P-EXIT-2|warn|2|-|-,-', 'warning', 2), diag('v|S-PLR-5|autofix|2|-|-,-', 'tidy', 2), diag('v|B-INFO-7|autofix|2|-|-,-', 'tidy', 2)],
+          },
+          oop: {},
+        },
+      })),
+    )
+    render(<BoardsTab />)
+    const rows = within(grid()).getAllByRole('row')
+    expect(rows[1].textContent).not.toMatch(/undefined/)
+    expect(within(rows[1]).queryByTitle(/problem/)).toBeNull()
+    expect(within(rows[1]).getAllByRole('gridcell')[0].getAttribute('aria-label')).not.toMatch(/problem|undefined/)
+    expect(within(rows[2]).getByTitle('1 problem (worst: warning)')).toBeTruthy()
+    act(() => appStore.setState({ validation: prev }))
+  })
+
   it('a row drag the browser cancels (pointercancel) moves nothing, even on a later release (q-7)', () => {
     render(<BoardsTab />)
     const rows = within(grid()).getAllByRole('row')

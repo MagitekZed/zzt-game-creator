@@ -44,7 +44,7 @@
 }
 
 .title {
-  font: 500 13px/18px var(--font-ui);
+  font: var(--t-button);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,7 +107,7 @@
 .rowTitle {
   flex: 1;
   min-width: 0;
-  font: 500 13px/18px var(--font-ui);
+  font: var(--t-button);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

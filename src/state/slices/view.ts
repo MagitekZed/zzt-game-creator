@@ -54,6 +54,12 @@ export interface ViewActions {
   toggleOverlay(k: OverlayKey): void
   setOverlays(patch: Partial<OverlayFlags>): void
   setCenterMode(m: CenterMode): void
+  /**
+   * Switches between Home and the editor. Leaving the editor dismisses the
+   * toasts whose actions run a callback: they act on the world that is now
+   * closed ("Keep them", "Go there", …; r1-9). Command actions stay (the
+   * command registry disables editor commands on Home).
+   */
   setScreen(s: Screen): void
   setLayout(patch: LayoutPatch): void
   openDrawer(tab: DrawerTab): void
@@ -190,7 +196,11 @@ export const createViewSlice: SliceCreator<ViewSlice> = (set, get) => {
     },
 
     setScreen(screen) {
-      setView({ screen })
+      setView((v) => {
+        if (v.screen !== 'editor' || screen === 'editor') return { screen }
+        const toasts = v.toasts.filter((t) => !t.actions?.some((a) => a.run !== undefined))
+        return toasts.length === v.toasts.length ? { screen } : { screen, toasts }
+      })
     },
 
     setLayout(patch) {

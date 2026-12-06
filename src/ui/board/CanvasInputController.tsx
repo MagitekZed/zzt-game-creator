@@ -149,8 +149,10 @@ export function CanvasInputController({
   const gesture = useRef<Gesture | null>(null)
   const travel = useRef<{ x: number; y: number } | null>(null)
   const lastHoverCell = useRef<CellPos | null>(null)
-  /** The last hover event delivered to the tool (inside the board, no gesture), re-sent when the board under it changes. */
+  /** The last hover event delivered to the tool (inside the board, no gesture, mouse modality), replayed by `replayHover`. */
   const lastHover = useRef<ToolPointerEvent | null>(null)
+  /** True while a replayed hover is being delivered (a tool's hover handler must not re-trigger the replay). */
+  const replaying = useRef(false)
   const wheel = useRef({ acc: 0, last: 0 })
   const cbs = useRef({ getGeometry, panBy, zoomAt, focusBoard })
   cbs.current = { getGeometry, panBy, zoomAt, focusBoard }
@@ -183,6 +185,64 @@ export function CanvasInputController({
     else cursor = toolPreviewStore.getState().cursor !== 'default' ? toolPreviewStore.getState().cursor : (activeToolModule(s.editor.tool)?.cursor(ctx) ?? 'default')
     if (el.style.cursor !== cursor) el.style.cursor = cursor
   }
+
+  const updateHover = (hit: { cell: CellPos; inside: boolean } | null): void => {
+    pointerStore.getState().setHover(hit && hit.inside ? hit.cell : null)
+  }
+
+  /**
+   * Hover previews describe the board shown and the cell under the pointer (§7.0.6, rg-8): re-deliver a
+   * resting pointer's hover to the active tool so it recomputes its preview (Fill's region and count).
+   * The pointer is hit-tested again with the current geometry, so after a wheel pan, a zoom or a pan
+   * gesture the tool gets the cell under the pointer now, not the one recorded before (r5-1).
+   * `force` re-delivers an unchanged cell too: the board under it, the brush or a tool option (Fill's
+   * match mode, r5-2) changed. Mouse modality only (§4.2: keyboard modality hides the hover), never
+   * during a gesture, and not in Text mode: every typed character changes the board, and a replay would
+   * cut the caret's 200 ms player-skip flash short (§7.8, r5-3).
+   */
+  const replayHover = (force: boolean): void => {
+    const ev = lastHover.current
+    if (!ev || gesture.current || replaying.current) return
+    const s = appStore.getState()
+    if (s.editor.modality !== 'mouse' || s.editor.mode === 'text') return
+    const { x, y } = pointerClient
+    const hit = hitAt(x, y)
+    if (!hit) return
+    const moved = hit.inside !== ev.inside || hit.cell.x !== ev.cell.x || hit.cell.y !== ev.cell.y
+    if (!moved && !force) return
+    const next: ToolPointerEvent = { ...ev, cell: hit.cell, inside: hit.inside, button: -1, buttons: 0, clientX: x, clientY: y, handle: handleAt(x, y) }
+    // The hover cell (HoverCard, status readout) changes only when another cell is under the pointer.
+    if (moved) updateHover(hit)
+    lastHoverCell.current = hit.inside ? hit.cell : null
+    lastHover.current = hit.inside ? next : null
+    const mod = activeToolModule(s.editor.tool)
+    if (!mod) return
+    replaying.current = true
+    try {
+      mod.onPointerMove(next, ctx)
+    } finally {
+      replaying.current = false
+    }
+  }
+
+  /**
+   * Keyboard modality hides the hover (§4.2, ba-3): when an arrow, Tab, Enter or F-key takes over, the
+   * tool's hover ghost and label (Fill's region and count) go, instead of staying painted and going stale
+   * on the next board switch, undo or brush change. Keyboard shape previews are drawn after this (the
+   * dispatcher sets the modality before it runs the key's command). Text mode keeps no hover preview.
+   */
+  const hideHover = (): void => {
+    if (gesture.current) return
+    const had = lastHover.current !== null
+    lastHover.current = null
+    lastHoverCell.current = null
+    const s = appStore.getState()
+    if (!had || s.editor.mode === 'text') return
+    activeToolModule(s.editor.tool)?.onCancel(ctx)
+  }
+
+  const hoverFns = useRef({ replayHover, hideHover })
+  hoverFns.current = { replayHover, hideHover }
 
   // Wheel (non-passive so Ctrl+wheel / pinch never zooms the page), cursor style and Space tracking.
   useEffect(() => {
@@ -222,25 +282,24 @@ export function CanvasInputController({
       () => setCursorStyle(),
     )
     // Hover previews describe the board shown (§7.0.6, rg-8): when the board under a resting pointer changes
-    // (board switch, undo, a keyboard edit) or the brush does, the tool gets the hover again and recomputes
-    // its preview (Fill's region and count) instead of keeping the previous board's.
-    let rehovering = false
-    const rehover = (): void => {
-      const ev = lastHover.current
-      if (!ev || gesture.current || rehovering) return
-      const s = appStore.getState()
-      if (s.editor.modality !== 'mouse') return
-      const mod = activeToolModule(s.editor.tool)
-      if (!mod) return
-      rehovering = true
-      try {
-        mod.onPointerMove({ ...ev, buttons: 0 }, ctx)
-      } finally {
-        rehovering = false
-      }
-    }
+    // (board switch, undo, a keyboard edit), the brush does or a tool option does (G toggling Fill's match
+    // mode, the options bar), the tool gets the hover again and recomputes its preview (Fill's region and
+    // count) instead of keeping the old one. A pan or zoom moves the board under the pointer: the hover
+    // follows the cell under it now. Keyboard modality hides the hover.
+    const rehover = (): void => hoverFns.current.replayHover(true)
     const unsubBoard = appStore.subscribe((s) => s.doc.world.boards[s.editor.boardIndex], rehover)
     const unsubBrush = appStore.subscribe((s) => s.editor.brush, rehover)
+    const unsubOptions = appStore.subscribe((s) => s.editor.toolOptions, rehover)
+    const unsubGeometry = boardUiStore.subscribe(
+      (s) => s.geometry,
+      () => hoverFns.current.replayHover(false),
+    )
+    const unsubModality = appStore.subscribe(
+      (s) => s.editor.modality,
+      (m) => {
+        if (m !== 'mouse') hoverFns.current.hideHover()
+      },
+    )
     // Space+drag pans in mouse modality (§4.6). Tracking only: never consumes the key.
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== ' ' && e.code !== 'Space') return
@@ -266,6 +325,9 @@ export function CanvasInputController({
       unsubUi()
       unsubBoard()
       unsubBrush()
+      unsubOptions()
+      unsubGeometry()
+      unsubModality()
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('keyup', onKey, true)
       window.removeEventListener('blur', onBlur)
@@ -287,10 +349,6 @@ export function CanvasInputController({
       s.editor.setModality('mouse')
       travel.current = null
     }
-  }
-
-  const updateHover = (hit: { cell: CellPos; inside: boolean } | null): void => {
-    pointerStore.getState().setHover(hit && hit.inside ? hit.cell : null)
   }
 
   const deliverMoves = (g: Extract<Gesture, { kind: 'tool' }>, e: ReactPointerEvent<HTMLDivElement>): CellPos | null => {
@@ -370,7 +428,13 @@ export function CanvasInputController({
       deliverMoves(g, e)
       return
     }
-    // Hover: tools draw their ghost previews.
+    // Hover: tools draw their ghost previews, in mouse modality only (§4.2: keyboard modality hides the
+    // hover; a nudge under 4 px must not paint a preview that nothing refreshes or clears, ba-3).
+    if (appStore.getState().editor.modality !== 'mouse') {
+      lastHoverCell.current = null
+      lastHover.current = null
+      return
+    }
     const prev = lastHoverCell.current
     const tool = appStore.getState().editor.tool
     if (prev && prev.x === hit.cell.x && prev.y === hit.cell.y && hit.inside && tool !== 'select' && tool !== 'hand') return
@@ -400,6 +464,9 @@ export function CanvasInputController({
         // Cursor follows clicks (§4.2) is done by WP3's tool modules themselves.
         g.mod.onPointerUp(makeToolEvent(e.nativeEvent, hit, g.button), ctx)
       }
+    } else {
+      // A pan clamped at the scroll limits leaves another cell under the pointer (r5-1).
+      replayHover(false)
     }
     setCursorStyle()
   }

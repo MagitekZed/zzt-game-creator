@@ -31,7 +31,7 @@
 import { buildPlaytest } from '../../core/playtest'
 import type { PlaytestInventory, PlaytestOptions as CorePlaytestOptions } from '../../core/playtest'
 import { debugCommandKeys, KEYS } from '../../playtest/keys'
-import type { KeyStroke, PlaytestStartPayload } from '../../playtest/protocol'
+import type { KeyStroke, PlaytestGameState, PlaytestStartPayload } from '../../playtest/protocol'
 import type { RootState, SliceCreator } from '../store'
 import type { CoreDiagnostic, PlaytestOptions, PlaytestOverrides } from '../types'
 import { guardPlaytest } from '../validation/gate'
@@ -108,6 +108,13 @@ export interface PlaytestState {
    * the screen can't be read): then `gameKeyPressed` is the best guess.
    */
   readonly gamePaused: boolean | null
+  /**
+   * What ZZT is doing, read from the screen (zgc:paused `state`; r3-3, r3-4):
+   * 'playing', 'paused', 'title' (the title screen, also after a game ends)
+   * or 'busy' (a prompt or window is open: keys answer it). Null when unknown
+   * (no report yet, or the screen can't be read).
+   */
+  readonly gameState: PlaytestGameState | null
   /** Non-fatal problem reported after the engine started (e.g. keys cannot be injected). */
   readonly warning: string | null
   /** stop() is collecting saved games and closing (the overlay fades out). */
@@ -146,8 +153,14 @@ export interface PlaytestActions {
    * screen (step 'title') P starts play: the step becomes 'playing'.
    */
   markGameKey(runId: number, key?: string): void
-  /** ZZT's paused state changed (session event 'paused'); unpausing also counts as the first game key. */
+  /** ZZT's paused state changed (session event 'paused' without a state); unpausing also counts as the first game key. */
   setGamePaused(runId: number, paused: boolean): void
+  /**
+   * ZZT's game state changed (session event 'paused' with its `state`). Back
+   * on the title screen after a game ends, the step returns to 'title' (Press
+   * P); P from the title screen starts play again (step 'playing').
+   */
+  setGameState(runId: number, state: PlaytestGameState): void
 }
 
 export type PlaytestSlice = PlaytestState & PlaytestActions
@@ -345,6 +358,7 @@ const RUN_RESET = {
   focusLost: false,
   gameKeyPressed: false,
   gamePaused: null,
+  gameState: null,
   warning: null,
   stopping: false,
   cheat: null,
@@ -515,6 +529,15 @@ export const createPlaytestSlice: SliceCreator<PlaytestSlice> = (set, get) => {
         get().view.toast({ kind: 'warning', message: errorMessage(e) })
         return
       }
+      // A prompt or window is open, or the game has ended: the keys would answer "End this game?", name a
+      // saved game or drive the title screen (r3-4). Only play reads the '?' prompt.
+      if (cur.gameState === 'busy' || cur.gameState === 'title') {
+        get().view.toast({
+          kind: 'info',
+          message: cur.gameState === 'busy' ? `ZZT is asking a question or showing a window. Finish it in the game, then type ${text}.` : `The game has ended. Press P to play again, then type ${text}.`,
+        })
+        return
+      }
       const d = driver
       if (d === null || cur.capabilities === null || !cur.capabilities.canInjectKeys) {
         d?.copyText(text)
@@ -606,6 +629,28 @@ export const createPlaytestSlice: SliceCreator<PlaytestSlice> = (set, get) => {
       const cur = pt()
       if (cur.gamePaused === paused && (paused || cur.gameKeyPressed)) return
       setPlaytest(paused ? { gamePaused: true } : { gamePaused: false, gameKeyPressed: true })
+    },
+
+    setGameState(runId, state) {
+      if (!isCurrent(runId)) return
+      const cur = pt()
+      if (state === 'title') {
+        // GAME.PAS › GameTitleLoop again (the game ended): Press P, and the next game starts paused (r3-4).
+        if (cur.gameState === 'title' && cur.step === 'title') return
+        setPlaytest({
+          gameState: 'title',
+          gamePaused: null,
+          gameKeyPressed: false,
+          ...(cur.step === 'playing' ? { status: 'running' as const, step: 'title' as const, confirmed: null, pressPAt: null } : {}),
+        })
+        return
+      }
+      // Play (paused or not) seen on screen: P from the title screen started a game. A window or prompt ('busy')
+      // can also open over the title screen, so it never moves the step.
+      const toPlay = cur.step === 'title' && state !== 'busy' ? { status: 'running' as const, step: 'playing' as const, confirmed: null } : {}
+      const paused = state !== 'playing'
+      if (cur.gameState === state && cur.gamePaused === paused && Object.keys(toPlay).length === 0 && (paused || cur.gameKeyPressed)) return
+      setPlaytest({ gameState: state, gamePaused: paused, ...(paused ? {} : { gameKeyPressed: true }), ...toPlay })
     },
   }
 }

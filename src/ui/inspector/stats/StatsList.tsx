@@ -12,6 +12,7 @@ import type { SortKey, StatRow } from '../logic/statsQuery'
 import { applyProblemFix, deleteStat, locateStat, moveStatInOrder, openCode, showInspectorTab } from '../actions'
 import { useBoardProblems, useIsExpert } from '../hooks'
 import { inspectorUi, useInspectorUi } from '../uiStore'
+import { resolveInspectedStat } from '../tile/TileInspector'
 import shared from '../Inspector.module.css'
 import styles from './stats.module.css'
 
@@ -131,6 +132,26 @@ export function StatsList() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlight])
+
+  // The active row follows the inspected stat whenever the board's stats change, and on mount
+  // (after the highlight above, so a stale highlight loses). Undo/redo of a stat move puts another
+  // stat at the active row's index: re-find the inspected one by position, like the Tile tab
+  // (resolveInspectedStat), and fix a stale editor.inspected.statIndex, so Alt+↑/↓ keeps moving the
+  // stat the Inspector shows (bb-7).
+  const stats = board?.stats
+  const syncedStats = useRef<typeof stats>(undefined)
+  useEffect(() => {
+    if (!board || stats === syncedStats.current) return
+    syncedStats.current = stats
+    const ins = appStore.getState().editor.inspected
+    if (!ins || ins.boardIndex !== boardIndex) return
+    const si = resolveInspectedStat(board, ins)
+    if (si < 0) return
+    if (ins.statIndex !== undefined && ins.statIndex !== si) appStore.getState().editor.inspect({ ...ins, statIndex: si })
+    const k = flat.findIndex((r) => r.index === si)
+    if (k >= 0) setActive(k)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stats])
 
   useEffect(() => {
     const el = gridRef.current?.querySelector<HTMLElement>('[data-active="true"]')
@@ -264,7 +285,11 @@ export function StatsList() {
             <Glyph char={glyph.char} attr={glyph.attr} />
           </span>
         </div>
-        <div role="gridcell" className={cx(styles.cell, styles.colName)} title={r.isTimer ? 'Engine stat — dropped on clean export' : undefined}>
+        <div
+          role="gridcell"
+          className={cx(styles.cell, styles.colName)}
+          title={r.isTimer ? 'Message timer: engine stat — dropped on clean export' : r.objectName ? `${rowName(r)} ${r.elementName}` : rowName(r)}
+        >
           {r.objectName ? (
             <>
               <strong className={styles.objName}>@{r.objectName.toLowerCase()}</strong> <span className={styles.muted}>{r.elementName}</span>

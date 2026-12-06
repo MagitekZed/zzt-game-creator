@@ -57,7 +57,11 @@ function rawStringOverCapacity(raw: Uint8Array, offset: number, capacity: number
   return decoded === value ? len : undefined
 }
 
-/** Number of non-zero header bytes that ZZT ignores and WorldSave zero-fills (TWorldInfo.unkPad and the padding after it) in the preserved header. */
+/**
+ * Number of non-zero header bytes that ZZT never reads (TWorldInfo.unkPad and the padding after
+ * World.Info) in the preserved header. ZZT's own save writes unkPad back as it loaded it and
+ * zero-fills only the padding after World.Info (WorldSave, GAME.PAS L780-788).
+ */
 export function headerJunkCount(world: World): number {
   const h = preservedHeader(world)
   if (h === undefined) return 0
@@ -217,7 +221,7 @@ export function checkWorld(world: World, opts: ResolvedOptions): Diagnostic[] {
     )
   }
 
-  // W-HDR-9: WorldSave zero-fills the 512-byte block before writing World.Info (GAME.PAS L780).
+  // W-HDR-9: WorldSave zero-fills the 512-byte block, then writes World.Info (unk1, unkPad included) as loaded (GAME.PAS L780-788).
   const junk = headerJunkCount(world)
   if (info.unk1 !== 0 || junk > 0) {
     add(
@@ -225,7 +229,7 @@ export function checkWorld(world: World, opts: ResolvedOptions): Diagnostic[] {
         'W-HDR-9',
         'autofix',
         `Unused header bytes are not zero (${info.unk1 !== 0 ? `unk1 = ${info.unk1}` : ''}${info.unk1 !== 0 && junk > 0 ? ', ' : ''}${junk > 0 ? plural(junk, 'padding byte') : ''}).`,
-        'ZZT never reads these bytes; its own save writes the header padding as zeros (WorldSave). Clean export zeroes them; preserve mode keeps the original bytes until fixed.',
+        'ZZT never reads these bytes; its own save writes back unk1 and the unused bytes inside the world settings as it loaded them and zeroes the padding after them (WorldSave). Clean export zeroes them all; preserve mode keeps the original bytes until fixed.',
         {},
         'world-unused-zero',
       ),

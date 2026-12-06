@@ -4,7 +4,7 @@
  * description, stored worlds), the storage-full pulse, StatusHint DOM writes,
  * the Text options swatches.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { CommandRegistry, CommandRegistryContext } from '../../../state/commands'
@@ -18,6 +18,7 @@ import { registerCoreCommands } from '../../../app/coreCommands'
 import { E } from '../../../core/elements'
 import { clearKeyLayers } from '../../input/layers'
 import { registerCommands } from '../commands'
+import { shellStore } from '../shellStore'
 import { DialogHost } from '../DialogHost'
 import { WorldChip } from '../WorldChip'
 import { StatusHint } from '../StatusBar'
@@ -149,5 +150,52 @@ describe('Text tool options (review ux-5)', () => {
     act(() => appStore.getState().editor.setChoice({ fg: 9, bg: 0, blink: false }))
     expect(within(group).getByRole('radio', { name: 'White on blue' }).getAttribute('aria-checked')).toBe('true')
     expect(within(group).getByRole('radio', { name: 'White on brown' }).getAttribute('aria-checked')).toBe('false')
+  })
+})
+
+describe('Settings › Storage keeps focus in the dialog after a delete (ba-10)', () => {
+  it('focuses the next row’s Delete… button once the deleted row is gone, or the empty note', async () => {
+    appStore.setState((s) => ({ files: { ...s.files, recent: [recent('a', 'CASTLE', 84_000), recent('b', 'CAVES', 900), recent('c', 'TOWN', 900)], currentKey: 'c' } }))
+    const dialog = await openSettings('storage')
+    const list = within(dialog).getByRole('list', { name: 'Stored worlds' })
+    const del = within(list).getByRole('button', { name: 'Delete CASTLE.ZZT from this browser' })
+    del.focus()
+    fireEvent.click(del)
+    expect(appStore.getState().files.prompt).toMatchObject({ kind: 'delete', id: 'a' })
+    // The confirm closes and the delete finishes: the row (and its focused button) is removed.
+    act(() => appStore.setState((s) => ({ files: { ...s.files, prompt: null, recent: s.files.recent.filter((r) => r.id !== 'a') } })))
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Delete CAVES.ZZT from this browser' }))
+    // Next comes the open world's row: its button is aria-disabled but still focusable.
+    fireEvent.click(document.activeElement as HTMLElement)
+    act(() => appStore.setState((s) => ({ files: { ...s.files, prompt: null, recent: s.files.recent.filter((r) => r.id !== 'b') } })))
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: /TOWN\.ZZT is open/ }))
+    // Nothing left: the empty note takes focus.
+    act(() => appStore.setState((s) => ({ files: { ...s.files, currentKey: null } })))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete TOWN.ZZT from this browser' }))
+    act(() => appStore.setState((s) => ({ files: { ...s.files, prompt: null, recent: [] } })))
+    expect(document.activeElement?.textContent).toMatch(/No worlds are stored/)
+  })
+})
+
+describe('Shift+B focuses the Boards tab in the left flyout too (bb-12)', () => {
+  it('lands on the selected dock tab, not the flyout Drawer’s Close button', () => {
+    vi.useFakeTimers()
+    try {
+      // The flyout: a Drawer (data-region leftDock, Close first) holding the LeftDock (its own region and tablist).
+      document.body.innerHTML = `
+        <section data-region="leftDock" role="region" aria-label="Elements and boards"><button type="button">Close</button>
+          <div data-region="leftDock"><div role="tablist" aria-label="Left dock">
+            <button type="button" role="tab" aria-selected="false" tabindex="-1">Elements</button>
+            <button type="button" role="tab" aria-selected="true" tabindex="0">Boards</button>
+          </div><div role="tabpanel" tabindex="0"><button type="button">Add board</button></div></div>
+        </section>`
+      registry.run('board.switcher', { source: 'key', preset: 'modern' })
+      vi.runAllTimers()
+      expect(document.activeElement?.textContent).toBe('Boards')
+    } finally {
+      vi.useRealTimers()
+      document.body.innerHTML = ''
+      shellStore.getState().setFlyout(null)
+    }
   })
 })

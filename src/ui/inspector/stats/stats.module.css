@@ -14,12 +14,19 @@
   gap: var(--sp-4);
 }
 
+/*
+ * One column as wide as the widest row's columns (or the dock): when the dock
+ * is too narrow for every column at the UI scale (Expert's # and P1–P3 at
+ * 125 %), the list scrolls sideways instead of cutting values off (rg-4);
+ * every row (group rows too) stays as wide as the others.
+ */
 .grid {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   min-width: 0;
+  overflow-x: auto;
 }
 
 .grid:focus-visible {
@@ -79,9 +86,14 @@
   white-space: nowrap;
 }
 
+/*
+ * Value columns follow the UI scale (§21, rg-4): their mono values and headers
+ * grow with the text, so at 112.5 / 125 % "30,12", 32767 and SPEED still fit
+ * (widths at 100 %: the widest value or header plus a little).
+ */
 .colIndex {
   flex: none;
-  width: 28px;
+  width: calc(26px * var(--ui-scale, 1));
   font: var(--t-mono);
   color: var(--text-3);
   text-align: right;
@@ -98,35 +110,47 @@
   justify-content: center;
 }
 
+/*
+ * Takes what the value columns leave, but never less than a short name
+ * ("@guard", "Player", "Slime") at the UI scale (fc1-5): that minimum counts
+ * toward the grid's min-content, so a dock too narrow for Expert's columns
+ * scrolls the list sideways with the names still showing (52 px: "Player" is
+ * 45 px at 100 %, and Basic in the default 340 px dock still fits at 125 %,
+ * where 67 px are left). Longer names are cut with an ellipsis (the full name
+ * is the cell's title) and never widen the list.
+ */
 .colName {
   flex: 1;
+  width: 0;
+  min-width: calc(52px * var(--ui-scale, 1));
 }
 
 .colPos {
   flex: none;
-  width: 38px;
+  width: calc(38px * var(--ui-scale, 1));
   font: var(--t-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .colNum {
   flex: none;
-  width: 38px;
+  width: calc(38px * var(--ui-scale, 1));
   font: var(--t-mono);
   text-align: right;
 }
 
 .colParam {
   flex: none;
-  width: 24px;
+  width: calc(23px * var(--ui-scale, 1));
   font: var(--t-mono);
   text-align: right;
   color: var(--text-2);
 }
 
+/* 31 px: the CODE header (Inter 10 px caps) is 30.7 px wide at 100 %; values are at most 4 characters ("9.9k"). */
 .colCode {
   flex: none;
-  width: 30px;
+  width: calc(31px * var(--ui-scale, 1));
   font: var(--t-mono);
   text-align: right;
   color: var(--text-2);

@@ -46,7 +46,8 @@ export function locateFindResult(r: FindResult): void {
   }
   const base = { boardIndex: r.boardIndex, x: r.x, y: r.y, ...(r.statIndex !== undefined ? { statIndex: r.statIndex } : {}) }
   if ((r.kind === 'text' || r.kind === 'label' || r.kind === 'flag') && r.statIndex !== undefined && r.line !== undefined) {
-    s.view.locate({ ...base, code: { statIndex: r.statIndex, line: r.line, col: r.col ?? 0 } })
+    // FindResult.col is a 0-based offset; the code reveal (CodeReveal) is 1-based, as in the gutter (xp-14).
+    s.view.locate({ ...base, code: { statIndex: r.statIndex, line: r.line, col: (r.col ?? 0) + 1 } })
   } else {
     s.view.locate(base)
   }

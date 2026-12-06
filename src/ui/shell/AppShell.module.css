@@ -6,7 +6,10 @@
   flex-direction: column;
   background: var(--bg-app);
   color: var(--text-1);
+  /* The shell never scrolls (bb-14): `hidden` still lets scrollIntoView and focus move it when
+     anything overflows by a pixel (the TopBar then sits at -1); `clip` is not a scroll container. */
   overflow: hidden;
+  overflow: clip;
 }
 
 .top {

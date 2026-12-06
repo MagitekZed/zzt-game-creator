@@ -11,6 +11,7 @@ import type { CommandRegistry } from '../state/commands'
 import { commandRegistry } from '../state/commands'
 import { appStore } from '../state/store'
 import type { AppStore } from '../state/store'
+import { installChunkErrorToasts, isChunkLoadError, showChunkErrorToast } from '../ui/shell/chunkErrors'
 import { registerAll } from './registerAll'
 
 export interface BootstrapOptions {
@@ -31,9 +32,11 @@ export function bootstrap(opts: BootstrapOptions = {}): () => void {
   const stopSync = store.subscribe((s) => s.prefs.keyOverrides, (o) => registry.setOverrides(o), { fireImmediately: true })
   store.getState().doc.loadWorld(createWorld(), undefined, { fileName: null, mode: 'clean' })
   const stopErrors = installGlobalErrorToasts(store)
+  const stopChunkErrors = installChunkErrorToasts(store)
   return () => {
     stopSync()
     stopErrors()
+    stopChunkErrors()
   }
 }
 
@@ -46,7 +49,8 @@ const ERROR_TOAST_GAP_MS = 10_000
  * Last-resort reporting for errors that escape React's error boundaries
  * (event handlers, timers, promises): log them and tell the user once that
  * the world is safe (it is autosaved). Render errors are handled by the
- * shell's RegionBoundary components.
+ * shell's RegionBoundary components. A lazy chunk that failed to load (a new
+ * deploy, or offline; r4-1) gets the sticky Reload toast instead.
  */
 export function installGlobalErrorToasts(store: AppStore, win: Window | undefined = typeof window === 'undefined' ? undefined : window): () => void {
   if (!win || typeof win.addEventListener !== 'function') return () => {}
@@ -55,6 +59,10 @@ export function installGlobalErrorToasts(store: AppStore, win: Window | undefine
     const text = error instanceof Error ? error.message : String(error ?? '')
     if (BENIGN_ERROR.test(text)) return
     console.error(`Unhandled ${what}`, error)
+    if (isChunkLoadError(error)) {
+      showChunkErrorToast(store)
+      return
+    }
     const now = Date.now()
     if (now - lastToast < ERROR_TOAST_GAP_MS) return
     lastToast = now

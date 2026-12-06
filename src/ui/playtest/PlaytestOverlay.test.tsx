@@ -179,6 +179,28 @@ describe('PlaytestOverlay', () => {
     expect(session().typed[0]).toHaveLength(8)
   })
 
+  it('cheat sheet: Type it is disabled while ZZT asks a question and after the game ends; the Press P pill returns (r3-4)', () => {
+    act(() => {
+      window.innerWidth = 1920
+    })
+    renderUi(<PlaytestOverlay />)
+    startBoard()
+    ready()
+    act(() => session().emit('started', { confirmed: true }))
+    act(() => session().emit('paused', { paused: false, state: 'playing' }))
+    const sheet = screen.getByTestId('CheatSheet')
+    const health = within(sheet).getByRole('button', { name: 'Type it: HEALTH' })
+    expect(health.getAttribute('aria-disabled')).not.toBe('true')
+    // "End this game?" on the sidebar.
+    act(() => session().emit('paused', { paused: true, state: 'busy' }))
+    expect(health.getAttribute('aria-disabled')).toBe('true')
+    // Y: back on ZZT's title screen.
+    act(() => session().emit('paused', { paused: true, state: 'title' }))
+    expect(appStore.getState().playtest.step).toBe('title')
+    expect(within(screen.getByTestId('CheatSheet')).getByRole('button', { name: 'Type it: HEALTH' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('button', { name: /Press P/ })).toBeTruthy()
+  })
+
   it('the cheat sheet can be hidden and shown', () => {
     act(() => {
       window.innerWidth = 1920

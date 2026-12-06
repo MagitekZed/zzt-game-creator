@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { E } from '../../../core/elements'
 import { statAt } from '../../../core/ops'
 import { withTile } from '../../../state/testUtils'
@@ -6,6 +6,9 @@ import { toolPreviewStore } from '../types'
 import { applyAtCursor, plotAtCursor } from '../keyboardDrawing'
 import { chooseMenuElement, menuEntries } from '../elementMenu'
 import { boardUiStore } from '../../board/boardUiStore'
+import { shellStore } from '../../shell/shellStore'
+import { inspectCell } from '../tools/common'
+import { showInspectorTab } from '../../inspector/actions'
 import type { TestEnv } from './helpers'
 import { board, historyLabels, key, layerKey, setup, syntheticSetup, tile } from './helpers'
 
@@ -234,6 +237,62 @@ describe('Enter, Insert, Del, F', () => {
     layerKey(key(' '))
     env.registry.run('draw.randomFill', { source: 'key' })
     for (const x of [3, 4, 5]) expect([E.WATER, E.FOREST]).toContain(tile(env, x, 3).element)
+  })
+})
+
+describe('Enter and Ctrl+click show the inspector in every layout (r5-9)', () => {
+  const narrow = () => vi.stubGlobal('window', { innerWidth: 1100, innerHeight: 800 })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    shellStore.getState().setFlyout(null)
+  })
+
+  it('Enter on a non-program tile closes the Code panel (as Shift+I does) and opens the right flyout below 1280 px', () => {
+    env = syntheticSetup()
+    env.get().code.openCode({ boardIndex: 1, statIndex: 0 })
+    expect(env.get().code.panelOpen).toBe(true)
+    at(env, 5, 5)
+    narrow()
+    env.registry.run('draw.inspectAtCursor', { source: 'key', preset: 'modern' })
+    expect(env.get().editor.inspected).toMatchObject({ x: 5, y: 5 })
+    expect(env.get().code.panelOpen).toBe(false)
+    expect(env.get().view.layout.rightTab).toBe('tile')
+    expect(shellStore.getState().flyout).toBe('right')
+  })
+
+  it('Enter with the Tile tab already chosen still opens the flyout and leaves Focus mode', () => {
+    env = syntheticSetup()
+    env.get().view.setLayout({ rightTab: 'tile', focusMode: true })
+    at(env, 5, 5)
+    narrow()
+    env.registry.run('draw.inspectAtCursor', { source: 'key', preset: 'modern' })
+    expect(env.get().view.layout.focusMode).toBe(false)
+    expect(shellStore.getState().flyout).toBe('right')
+  })
+
+  it('Ctrl+click / Inspect reveal the inspector; Select-tool clicks and an open Code panel do not', () => {
+    env = syntheticSetup()
+    narrow()
+    inspectCell(env.get, 4, 4)
+    expect(shellStore.getState().flyout).toBeNull()
+    inspectCell(env.get, 4, 4, { reveal: true })
+    expect(env.get().editor.inspected).toMatchObject({ x: 4, y: 4 })
+    expect(shellStore.getState().flyout).toBe('right')
+    shellStore.getState().setFlyout(null)
+    // Ctrl+click is the Code panel's Follow selection gesture: the panel stays.
+    env.get().code.openCode({ boardIndex: 1, statIndex: 0 })
+    shellStore.getState().setFlyout(null)
+    inspectCell(env.get, 6, 6, { reveal: true })
+    expect(env.get().code.panelOpen).toBe(true)
+    expect(shellStore.getState().flyout).toBeNull()
+  })
+
+  it('Shift+I / Shift+S on the tab already chosen open the flyout (bb-6: the layout does not change)', () => {
+    env = syntheticSetup()
+    env.get().view.setLayout({ rightTab: 'stats' })
+    narrow()
+    showInspectorTab('stats', env.get)
+    expect(shellStore.getState().flyout).toBe('right')
   })
 })
 

@@ -587,6 +587,46 @@ describe('files slice: crash recovery and live tabs (st-12, bb-1)', () => {
     alive.close()
   })
 
+  it('a crash followed by a reload within seconds is reported at once, and never again later (r3-6)', async () => {
+    const kv = new MemoryKv()
+    const storage = memoryStorage()
+    // Session 1 crashes at t=1000 with unsaved changes ("Aw, Snap").
+    const key = await crashedWorld(kv, storage)
+    // Reload 5 s later (a new tab id): the old tab doesn't answer, so the card shows now.
+    const hub = createChannelHub()
+    const s2 = createAppStore()
+    const t2 = startTestPersistence(s2, { kv, storage, hub, tabId: 'reloaded', now: () => 6000, probeMs: 20 })
+    await t2.runtime.ready
+    expect(s2.getState().files.recovery?.key).toBe(key)
+    expect(storage.getItem('zgc.session.old')).toBeNull()
+    // The user continues and works on; a later startup with nobody on the world sees no old record.
+    await s2.getState().files.recover()
+    await t2.runtime.detach()
+    t2.runtime.session?.markClean()
+    stopPersistence()
+    const s3 = createAppStore()
+    const t3 = startTestPersistence(s3, { kv, storage, hub, tabId: 'next-day', now: () => 100_000_000, probeMs: 20 })
+    await t3.runtime.ready
+    expect(s3.getState().files.recovery).toBeNull()
+  })
+
+  it('a recent record whose tab is still alive is neither reported nor forgotten (r3-6)', async () => {
+    const kv = new MemoryKv()
+    const storage = memoryStorage()
+    const key = await crashedWorld(kv, storage)
+    const hub = createChannelHub()
+    const { TabLock } = await import('../persistence/tabLock')
+    // The 'old' tab is alive after all (busy, then answering), on Home.
+    const alive = new TabLock({ tabId: 'old', channel: hub, onChange: () => {} })
+    const s2 = createAppStore()
+    const t2 = startTestPersistence(s2, { kv, storage, hub, tabId: 'second', now: () => 6000, probeMs: 50 })
+    await t2.runtime.ready
+    expect(s2.getState().files.recovery).toBeNull()
+    expect(storage.getItem('zgc.session.old')).not.toBeNull()
+    expect(key).toBeTruthy()
+    alive.close()
+  })
+
   it('Discard never overwrites a world another live tab has open', async () => {
     const kv = new MemoryKv()
     const storage = memoryStorage()
@@ -603,5 +643,190 @@ describe('files slice: crash recovery and live tabs (st-12, bb-1)', () => {
     expect(s2.getState().view.toasts.at(-1)?.message).toMatch(/open in another tab, so nothing was discarded/)
     expect((await (await t2.runtime.repo())!.loadDoc(key))?.world.boards).toHaveLength(3)
     alive.close()
+  })
+})
+
+describe('files slice: read-only tabs and deferred downloads (r3-5, r3-8, r3-9)', () => {
+  const LOCKED = 'Read-only: this world is open in another tab · choose "Edit here instead" to edit it here'
+
+  it("a sticky 'Download instead' clicked after opening another world only downloads: the open world is not marked saved, renamed or snapshotted", async () => {
+    const store = createAppStore()
+    const { runtime } = await opened(store)
+    store.getState().files.newWorld({ name: 'AAA' })
+    store.setState((s) => ({ files: { ...s.files, handle: fakeHandle('AAA.ZZT', { fail: 'disk is full' }) } }))
+    expect((await store.getState().files.save()).status).toBe('failed')
+    const action = store.getState().view.toasts.at(-1)?.actions?.[0]
+    expect(action?.label).toBe('Download instead')
+    store.getState().files.newWorld({ name: 'BBB' })
+    await settle(10)
+    const keyB = store.getState().files.currentKey!
+    const repo = (await runtime.repo())!
+    const snapsBefore = (await repo.listSnapshots(keyB)).length
+    action?.run?.()
+    expect(downloadBytes).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(downloadBytes).mock.calls[0][1]).toBe('AAA.ZZT')
+    await settle(10)
+    const s = store.getState()
+    expect(name(store)).toBe('BBB')
+    expect(s.doc.meta.origin.fileName).toBeNull()
+    expect(s.files.savedRev).toBeNull()
+    expect(s.files.savedAt).toBeNull()
+    expect(s.files.savedWorld).toBeNull()
+    expect(await repo.listSnapshots(keyB)).toHaveLength(snapsBefore)
+    expect(await repo.lastSavedSnapshot(keyB)).toBeNull()
+    expect(s.view.toasts.at(-1)?.message).toMatch(/^Downloaded AAA\.ZZT · /)
+  })
+
+  it("a failed Save as whose 'Download instead' is clicked in another world never renames that world", async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'AAA' })
+    const handle = fakeHandle('NEWNAME.ZZT', { fail: 'disk is full' })
+    vi.stubGlobal('window', { showSaveFilePicker: async () => handle })
+    try {
+      expect((await store.getState().files.saveAs({ name: 'NEWNAME', destination: 'picker', mode: 'clean' })).status).toBe('failed')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const action = store.getState().view.toasts.at(-1)?.actions?.[0]
+    expect(action?.label).toBe('Download instead')
+    store.getState().files.newWorld({ name: 'BBB' })
+    action?.run?.()
+    expect(vi.mocked(downloadBytes).mock.calls.at(-1)?.[1]).toBe('NEWNAME.ZZT')
+    expect(name(store)).toBe('BBB')
+    expect(store.getState().history.past.some((e) => e.label === 'Rename world')).toBe(false)
+  })
+
+  it("'Download instead' after the tab became read-only downloads but records no save", async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'castle' })
+    store.setState((s) => ({ files: { ...s.files, handle: fakeHandle('CASTLE.ZZT', { fail: 'disk is full' }) } }))
+    await store.getState().files.save()
+    const action = store.getState().view.toasts.at(-1)?.actions?.[0]
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    action?.run?.()
+    expect(downloadBytes).toHaveBeenCalledTimes(1)
+    expect(store.getState().files.savedRev).toBeNull()
+    expect(store.getState().doc.meta.origin.fileName).toBeNull()
+  })
+
+  it("the export gate's retry and 'Export anyway' write nothing once another tab holds the world (r3-9)", async () => {
+    const store = createAppStore()
+    const { runtime } = await opened(store)
+    store.getState().files.newWorld({ name: 'BROKEN' })
+    store.getState().doc.apply('Break', (w) => ({ ...w, boards: [w.boards[0], { ...w.boards[1], stats: [] }] }))
+    await settle(10)
+    const key = store.getState().files.currentKey!
+    const repo = (await runtime.repo())!
+    const snapsBefore = (await repo.listSnapshots(key)).length
+    expect((await store.getState().files.save()).status).toBe('blocked')
+    const gate = store.getState().view.dialogs.at(-1)
+    expect(gate?.kind).toBe('exportGate')
+    // Another tab chose "Edit here instead" while the gate was open.
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    const retry = gate?.props?.retry as () => void
+    const exportAnyway = gate?.props?.exportAnyway as () => void
+    retry()
+    exportAnyway()
+    await settle(10)
+    expect(downloadBytes).not.toHaveBeenCalled()
+    const s = store.getState()
+    expect(s.files.savedRev).toBeNull()
+    expect(s.files.savedAt).toBeNull()
+    expect(s.view.toasts.at(-1)?.message).toMatch(/BROKEN is open in another tab, so this tab can't save it/)
+    expect(await repo.listSnapshots(key)).toHaveLength(snapsBefore)
+  })
+
+  it('Import board and Version history › Restore here are refused in a read-only tab, never reported as done (r3-8)', async () => {
+    const store = createAppStore()
+    await opened(store)
+    store.getState().files.newWorld({ name: 'HIST' })
+    await settle()
+    await store.getState().files.snapshotNow('Manual')
+    await store.getState().files.refreshSnapshots()
+    const snap = store.getState().files.snapshots[0]
+    addBoard(store, 'Extra')
+    store.setState((s) => ({ files: { ...s.files, lock: 'readonly' } }))
+    const world = store.getState().doc.world
+    const board = store.getState().editor.boardIndex
+    const toastsBefore = store.getState().view.toasts.length
+
+    const brd = serializeBrd(createBoard('Cave'), 'clean')
+    await store.getState().files.importBrd(new File([brd.slice()], 'CAVE.BRD'), 'add')
+    await store.getState().files.restoreSnapshot(snap.id, 'here')
+    const s = store.getState()
+    expect(s.doc.world).toBe(world)
+    expect(s.editor.boardIndex).toBe(board)
+    expect(s.view.toasts.slice(toastsBefore).some((t) => /Imported|Restored/.test(t.message))).toBe(false)
+    expect(s.view.hud?.text).toBe(LOCKED)
+  })
+})
+
+describe('files slice: storage full and Home (ba-1)', () => {
+  it('leaving for Home while autosave fails keeps the document: Continue resumes it with its changes and undo history', async () => {
+    const store = createAppStore()
+    const { runtime, kv } = await opened(store)
+    store.getState().files.newWorld({ name: 'BAQUOTA' })
+    await runtime.autosave.flush()
+    await settle(10)
+    const key = store.getState().files.currentKey!
+    kv.failWritesWith = new DOMException('full', 'QuotaExceededError')
+    addBoard(store, 'Unstored edit')
+    await runtime.autosave.flush()
+    await settle(10)
+    expect(store.getState().files.autosave.state).toBe('error')
+    expect(store.getState().files.notices.some((n) => n.kind === 'storageFull')).toBe(true)
+    const edited = store.getState().doc.world
+
+    // app.home / the app mark: the runtime detaches (its flush fails again).
+    store.getState().view.setScreen('home')
+    await settle(10)
+    let f = store.getState().files
+    expect(f.currentKey).toBeNull()
+    expect(f.lastKey).toBe(key)
+    expect(f.unstoredKey).toBe(key)
+    expect(f.notices.some((n) => n.kind === 'storageFull')).toBe(true)
+
+    // Continue: the document in memory comes back, not the older stored copy.
+    await store.getState().files.openRecent(key)
+    await settle(10)
+    const s = store.getState()
+    expect(s.view.screen).toBe('editor')
+    expect(s.files.currentKey).toBe(key)
+    expect(s.files.unstoredKey).toBeNull()
+    expect(s.doc.world).toBe(edited)
+    expect(s.history.past.at(-1)?.label).toBe('Unstored edit')
+    expect(s.view.toasts.at(-1)?.message).toMatch(/BAQUOTA is back with every change, but browser storage is still full/)
+
+    // Space freed: the next write stores the resumed changes.
+    kv.failWritesWith = null
+    await runtime.autosave.writeNow()
+    await settle(10)
+    const repo = (await runtime.repo())!
+    expect((await repo.loadDoc(key))?.world.boards).toHaveLength(edited.boards.length)
+    expect(store.getState().files.notices.some((n) => n.kind === 'storageFull')).toBe(false)
+  })
+
+  it('a world left with everything stored still reopens from storage, and loading another world forgets the unstored one', async () => {
+    const store = createAppStore()
+    const { runtime, kv } = await opened(store)
+    store.getState().files.newWorld({ name: 'STORED' })
+    addBoard(store)
+    await runtime.autosave.flush()
+    await settle(10)
+    store.getState().view.setScreen('home')
+    await settle(10)
+    expect(store.getState().files.unstoredKey).toBeNull()
+
+    store.getState().files.newWorld({ name: 'LOST' })
+    await settle(10)
+    kv.failWritesWith = new DOMException('full', 'QuotaExceededError')
+    addBoard(store)
+    store.getState().view.setScreen('home')
+    await settle(10)
+    expect(store.getState().files.unstoredKey).not.toBeNull()
+    store.getState().files.newWorld({ name: 'OTHER' })
+    expect(store.getState().files.unstoredKey).toBeNull()
   })
 })

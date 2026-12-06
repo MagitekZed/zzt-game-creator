@@ -15,6 +15,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { appStore, useStore } from '../../state/store'
+import { HUD_EDIT_LOCKED, selectIsEditLocked } from '../../state/selectors'
 import type { UiDiagnostic, UiLevel } from '../../state/types'
 import {
   LEVEL_ORDER,
@@ -23,7 +24,9 @@ import {
   buildProblemsModel,
   formatBreakdown,
   isIgnorableLevel,
+  lineSuppressedDiagnostics,
   locationCaption,
+  parkedIgnoreDiagnostics,
 } from '../../state/validation'
 import type { ProblemGroup, ProblemsScope } from '../../state/validation'
 import { ChevronDownIcon, ChevronRightIcon, CircleCheckIcon, LocateIcon, SearchIcon, SpinnerIcon, TidyIcon } from '../icons'
@@ -72,12 +75,21 @@ export function ProblemsView({ className }: ProblemsViewProps = {}) {
   const expert = useStore((s) => s.prefs.experience === 'expert')
   const showStyleLint = useStore((s) => s.prefs.showStyleLint)
   const ignoredIds = useStore((s) => s.doc.meta.ignoredDiagnostics)
-  // Only labels and captions read the world: deferred, so painting never waits for this list.
+  const suppressions = useStore((s) => s.doc.meta.suppressions)
+  // A read-only tab (§15.3 Multi-tab): Ignore / Unignore are refused, so their buttons are disabled.
+  const locked = useStore(selectIsEditLocked)
+  // Only labels, captions and line-ignored findings read the world: deferred, so painting never waits for this list.
   const world = useDeferredValue(useStore((s) => s.doc.world))
+  // Findings the Code panel's "Ignore on this line" hides, and ignores whose program is no longer on its
+  // board (erased or cut; parked until it comes back, fc1-3): listed under Ignored, where Unignore removes them.
+  const hidden = useMemo(
+    () => [...lineSuppressedDiagnostics(world, suppressions), ...parkedIgnoreDiagnostics(ignoredIds, suppressions)],
+    [world, suppressions, ignoredIds],
+  )
 
   const model = useMemo(
-    () => buildProblemsModel({ byBoard, world: worldDiags, oop }, filter, { boardIndex, expert, ignored: ignoredIds, world }),
-    [byBoard, worldDiags, oop, filter, boardIndex, expert, ignoredIds, world],
+    () => buildProblemsModel({ byBoard, world: worldDiags, oop }, filter, { boardIndex, expert, ignored: ignoredIds, world, hidden }),
+    [byBoard, worldDiags, oop, filter, boardIndex, expert, ignoredIds, world, hidden],
   )
 
   /** Tidy-ups anywhere in the world (the button applies them all). */
@@ -390,6 +402,7 @@ export function ProblemsView({ className }: ProblemsViewProps = {}) {
                 world={world}
                 expert={expert}
                 ignored={it.ignored}
+                locked={locked}
                 active={it.key === activeKey}
                 current={it.d.id === focusedId}
                 expanded={expanded.has(it.d.id)}
@@ -458,6 +471,8 @@ interface ProblemRowProps {
   readonly world: ReturnType<typeof getState>['doc']['world']
   readonly expert: boolean
   readonly ignored: boolean
+  /** A read-only tab: Ignore / Unignore are disabled. */
+  readonly locked: boolean
   readonly active: boolean
   readonly current: boolean
   readonly expanded: boolean
@@ -526,18 +541,20 @@ const ProblemRow = memo(
               Explain
             </Button>
             {canIgnore && (
-              <Button size="sm" variant="ghost" tabIndex={-1} onClick={() => p.onIgnore(d)}>
+              <Button size="sm" variant="ghost" tabIndex={-1} disabled={p.locked} disabledReason={HUD_EDIT_LOCKED} onClick={() => p.onIgnore(d)}>
                 Ignore
               </Button>
             )}
             {p.ignored && (
-              <Button size="sm" variant="ghost" tabIndex={-1} onClick={() => p.onUnignore(d)}>
+              <Button size="sm" variant="ghost" tabIndex={-1} disabled={p.locked} disabledReason={HUD_EDIT_LOCKED} onClick={() => p.onUnignore(d)}>
                 Unignore
               </Button>
             )}
           </div>
         </div>
-        {p.expanded && <Explanation d={d} world={p.world} id={`${domId}-explain`} ignored={p.ignored} canIgnore={canIgnore} onFix={p.onFix} onIgnore={p.onIgnore} onUnignore={p.onUnignore} />}
+        {p.expanded && (
+          <Explanation d={d} world={p.world} id={`${domId}-explain`} ignored={p.ignored} canIgnore={canIgnore} locked={p.locked} onFix={p.onFix} onIgnore={p.onIgnore} onUnignore={p.onUnignore} />
+        )}
       </div>
     )
   },
@@ -546,6 +563,7 @@ const ProblemRow = memo(
     a.caption === b.caption &&
     a.expert === b.expert &&
     a.ignored === b.ignored &&
+    a.locked === b.locked &&
     a.active === b.active &&
     a.current === b.current &&
     a.expanded === b.expanded &&
@@ -560,12 +578,13 @@ interface ExplanationProps {
   readonly id: string
   readonly ignored: boolean
   readonly canIgnore: boolean
+  readonly locked: boolean
   readonly onFix: (d: UiDiagnostic, fixId?: string) => void
   readonly onIgnore: (d: UiDiagnostic) => void
   readonly onUnignore: (d: UiDiagnostic) => void
 }
 
-function Explanation({ d, world, id, ignored, canIgnore, onFix, onIgnore, onUnignore }: ExplanationProps) {
+function Explanation({ d, world, id, ignored, canIgnore, locked, onFix, onIgnore, onUnignore }: ExplanationProps) {
   const board = d.location.board !== undefined ? world.boards[d.location.board] : undefined
   const breakdown = board && (d.rule === 'B-SIZE-1' || d.rule === 'B-SIZE-2') ? boardBytesBreakdown(board) : null
   return (
@@ -609,12 +628,12 @@ function Explanation({ d, world, id, ignored, canIgnore, onFix, onIgnore, onUnig
           Learn more
         </Button>
         {canIgnore && (
-          <Button size="sm" variant="ghost" onClick={() => onIgnore(d)}>
+          <Button size="sm" variant="ghost" disabled={locked} disabledReason={HUD_EDIT_LOCKED} onClick={() => onIgnore(d)}>
             Ignore
           </Button>
         )}
         {ignored && (
-          <Button size="sm" variant="ghost" onClick={() => onUnignore(d)}>
+          <Button size="sm" variant="ghost" disabled={locked} disabledReason={HUD_EDIT_LOCKED} onClick={() => onUnignore(d)}>
             Unignore
           </Button>
         )}

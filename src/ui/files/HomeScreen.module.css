@@ -48,6 +48,15 @@
   gap: var(--sp-4);
 }
 
+/* Storage full (§15.5, ba-1): the block tone of the editor banner. */
+.storageFull {
+  background: var(--block-bg);
+}
+
+.storageFull > svg {
+  color: var(--block);
+}
+
 .storageNote {
   margin: 0;
   padding: var(--sp-4) var(--sp-5);
@@ -246,7 +255,7 @@
 .cardName {
   padding: 0 var(--sp-5);
   overflow: hidden;
-  font: 600 13px/18px var(--font-mono);
+  font: 600 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

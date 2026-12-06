@@ -29,7 +29,9 @@ import { toByteString, zztOopHighlighting, zztOopTheme } from '../../editor/zztO
 import { ignoredIdsOnLine, ignoredLintSuppressions } from '../../state/validation/suppressions'
 import type { RootState } from '../../state/store'
 import type { CodeBufferRef, CodeReveal } from '../../state/slices/code'
-import { bufferKey, remapBufferRef, sameRef } from '../../state/slices/code'
+import { bufferKey, changeBoardTable, remapBufferRef, sameRef } from '../../state/slices/code'
+import type { BoardIndexTable } from '../../state/slices/history'
+import { refuseIfEditLocked } from '../../state/slices/docLock'
 import {
   analysisField,
   byteChips,
@@ -68,6 +70,8 @@ export const FLUSH_MS = 300
 export const SEAL_AFTER_BLUR_MS = 2000
 /** Reveal highlight. */
 export const FLASH_MS = 1200
+/** HUD for an edit attempted in a program on a board that could not be read (opaque, read-only). */
+export const HUD_OPAQUE_PROGRAM = 'This board could not be read completely, so it cannot be edited.'
 
 export interface CaretInfo {
   /** 1-based. */
@@ -221,6 +225,12 @@ export class CodeEditorController {
       EditorView.updateListener.of((u) => this.onUpdate(u)),
       EditorView.domEventHandlers({
         mousedown: (event, view) => this.ctrlClick(event, view),
+        // Read-only (a read-only tab, an opaque board): the text stays focusable and selectable, and an edit
+        // attempt (typing, Backspace, Enter, paste, drop) is refused with a HUD like every other edit path
+        // (Cut stays a copy, as CodeMirror makes it in a read-only editor).
+        beforeinput: (event, view) => this.refuseDomEdit(event, view),
+        paste: (event, view) => this.refuseDomEdit(event, view),
+        drop: (event, view) => this.refuseDomEdit(event, view),
         // Push pending typing the moment focus leaves (synchronously, inside the board's pointerdown
         // focusBoard()), so the program edit is its own history entry before a stroke begins. CodeMirror
         // reports the blur itself only from a timer, after the stroke's transaction is already open.
@@ -234,7 +244,7 @@ export class CodeEditorController {
     this.unsubscribe.push(
       hooks.subscribe((s, prev) => {
         if (s.doc.world !== prev.doc.world) {
-          this.followRemap(prev.doc.world, s.doc.world)
+          this.followRemap(prev.doc.world, s.doc.world, changeBoardTable(s, prev))
           this.scheduleRelint()
         }
         // Hidden here ("Ignore on this line") or in Problems ("Ignore"): both hide the finding everywhere.
@@ -393,21 +403,22 @@ export class CodeEditorController {
 
   /** Replace the selection with text (CP437 picker, templates). */
   insertText(text: string): void {
-    if (this.readOnly) return
+    if (this.readOnly) return this.refuseReadOnly()
     this.view.dispatch(this.view.state.replaceSelection(text), { userEvent: 'input.insert', scrollIntoView: true })
     this.view.focus()
   }
 
   /** Replace the whole program with a template / the starter. */
   setText(text: string): void {
-    if (this.readOnly) return
+    if (this.readOnly) return this.refuseReadOnly()
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: EditorSelection.cursor(text.length), userEvent: 'input.template', scrollIntoView: true })
     this.view.focus()
   }
 
   /** Apply text edits (quick fixes) as one change. */
   applyEdits(edits: readonly TextEdit[]): void {
-    if (this.readOnly || edits.length === 0) return
+    if (edits.length === 0) return
+    if (this.readOnly) return this.refuseReadOnly()
     this.view.dispatch({ changes: edits.map((e) => ({ from: e.from, to: e.to, insert: e.insert })), userEvent: 'input.fix', scrollIntoView: true })
   }
 
@@ -429,10 +440,10 @@ export class CodeEditorController {
     view.focus()
   }
 
-  /** "Ignore on this line": a suppression in editor metadata (never in the program bytes). */
+  /** "Ignore on this line": a suppression in editor metadata (never in the program bytes). Refused in a read-only tab. */
   ignore(rule: string, line: number): void {
     const ref = this.ref
-    if (!ref) return
+    if (!ref || refuseIfEditLocked(this.hooks.getState)) return
     const s = this.hooks.getState()
     const board = s.doc.world.boards[ref.boardIndex]
     if (!board || !board.stats[ref.statIndex]) return
@@ -441,10 +452,15 @@ export class CodeEditorController {
     s.doc.setMeta((m) => (m.suppressions.includes(key) ? m : { ...m, suppressions: [...m.suppressions, key] }))
   }
 
-  /** Remove the suppressions of a line. */
+  /** True when a finding on this 0-based line is hidden ("Ignore on this line", or Ignore in Problems): the ⊘ gutter mark. */
+  isLineIgnored(line: number): boolean {
+    return this.view.state.field(suppressedField).has(line)
+  }
+
+  /** Remove the suppressions of a line ("Stop ignoring on this line"). Refused in a read-only tab. */
   unignoreLine(line: number): void {
     const ref = this.ref
-    if (!ref) return
+    if (!ref || refuseIfEditLocked(this.hooks.getState)) return
     const s = this.hooks.getState()
     const board = s.doc.world.boards[ref.boardIndex]
     if (!board || !board.stats[ref.statIndex]) return
@@ -532,10 +548,10 @@ export class CodeEditorController {
    * slice re-maps buffers the same way), so pending typing is never written
    * into the wrong stat. A vanished program drops its pending typing.
    */
-  private followRemap(prev: World, next: World): void {
+  private followRemap(prev: World, next: World, boardTable?: BoardIndexTable): void {
     const ref = this.ref
     if (!ref) return
-    const r = remapBufferRef(ref, prev, next)
+    const r = remapBufferRef(ref, prev, next, boardTable)
     if (r && sameRef(r, ref)) return
     const key = bufferKey(ref)
     const cached = this.cache.get(key)
@@ -602,10 +618,29 @@ export class CodeEditorController {
     this.applyReadOnlyAgain()
   }
 
+  /** Says why the program can't be changed here: the read-only tab's HUD, else the opaque board's. */
+  private refuseReadOnly(): void {
+    if (refuseIfEditLocked(this.hooks.getState)) return
+    this.hooks.getState().view.showHud({ text: HUD_OPAQUE_PROGRAM, kind: 'refusal' })
+  }
+
+  /** A DOM edit attempt in a read-only program: refused with a HUD (CodeMirror ignores it anyway). */
+  private refuseDomEdit(event: Event, view: EditorView): boolean {
+    if (!view.state.readOnly) return false
+    if (event.type === 'beforeinput') {
+      const type = (event as InputEvent).inputType ?? ''
+      if (!type.startsWith('insert') && !type.startsWith('delete') && !type.startsWith('history')) return false
+    }
+    event.preventDefault()
+    this.refuseReadOnly()
+    return true
+  }
+
   private applyReadOnlyAgain(): void {
     this.view.dispatch({
       effects: [
-        this.editable.reconfigure([EditorState.readOnly.of(this.readOnlyValue), EditorView.editable.of(!this.readOnlyValue)]),
+        // Only the state is read-only: the content stays focusable (caret, selection, copy, Find; bb-4).
+        this.editable.reconfigure([EditorState.readOnly.of(this.readOnlyValue), EditorView.editable.of(true)]),
         this.label.reconfigure(EditorView.contentAttributes.of({ 'aria-label': this.labelValue })),
       ],
     })

@@ -111,18 +111,26 @@ function InspectedCell({ cellRef }: { cellRef: CellRef }) {
         </div>
       )}
       <ProblemStrip problems={missingStat ? problems.filter((x) => !x.fixes.some((f) => f.id === 'stat-add')) : problems} disabled={readOnly} />
-      <fieldset className={shared.fieldset} disabled={readOnly}>
-        {stat ? (
+      {stat ? (
+        // Only an undecodable board disables a stat's sections wholesale (rg-2). In a read-only tab (§15.3) each edit
+        // control takes `readOnly` itself (and stays focusable, §3.7), while reading stays possible: Edit program /
+        // Edit text open the Code panel (read-only there, as Ctrl+E does), Go / Go to destination navigate, and
+        // Advanced opens.
+        <fieldset className={shared.fieldset} disabled={opaque}>
           <StatSections board={board} boardIndex={cellRef.boardIndex} statIndex={statIndex} stat={stat} element={element} tileElement={tileElement} colour={colour} cell={cell} expert={expert} readOnly={readOnly} problems={problems} />
-        ) : missingStat ? (
-          <>
-            <MissingStatBanner boardIndex={cellRef.boardIndex} x={cellRef.x} y={cellRef.y} element={tileElement} colour={colour} disabled={readOnly} />
+        </fieldset>
+      ) : (
+        <fieldset className={shared.fieldset} disabled={readOnly}>
+          {missingStat ? (
+            <>
+              <MissingStatBanner boardIndex={cellRef.boardIndex} x={cellRef.x} y={cellRef.y} element={tileElement} colour={colour} disabled={readOnly} />
+              <StatlessPanel boardIndex={cellRef.boardIndex} x={cellRef.x} y={cellRef.y} element={tileElement} colour={colour} disabled={readOnly} />
+            </>
+          ) : tileElement >= 0 ? (
             <StatlessPanel boardIndex={cellRef.boardIndex} x={cellRef.x} y={cellRef.y} element={tileElement} colour={colour} disabled={readOnly} />
-          </>
-        ) : tileElement >= 0 ? (
-          <StatlessPanel boardIndex={cellRef.boardIndex} x={cellRef.x} y={cellRef.y} element={tileElement} colour={colour} disabled={readOnly} />
-        ) : null}
-      </fieldset>
+          ) : null}
+        </fieldset>
+      )}
     </div>
   )
 }
@@ -261,8 +269,9 @@ function InspectorHeader({ board, cell, statIndex, element, problems, readOnly }
       }
       menu.push({ type: 'separator' })
       menu.push({ type: 'label', id: 'order', label: 'Stat order · Order sets tick phase' })
-      menu.push({ id: 'moveUp', label: 'Move up in stat order', shortcut: 'Alt+↑', disabled: readOnly || !canMoveStat(board, statIndex, -1), onSelect: () => move(-1) })
-      menu.push({ id: 'moveDown', label: 'Move down in stat order', shortcut: 'Alt+↓', disabled: readOnly || !canMoveStat(board, statIndex, 1), onSelect: () => move(1) })
+      // No shortcut hint: Alt+↑/↓ work in the Stats list (§10.5), not in this tab or on the board (r4-12).
+      menu.push({ id: 'moveUp', label: 'Move up in stat order', disabled: readOnly || !canMoveStat(board, statIndex, -1), onSelect: () => move(-1) })
+      menu.push({ id: 'moveDown', label: 'Move down in stat order', disabled: readOnly || !canMoveStat(board, statIndex, 1), onSelect: () => move(1) })
     }
     if (statIndex > 0) {
       menu.push({ type: 'separator' })

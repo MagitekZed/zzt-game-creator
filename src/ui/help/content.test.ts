@@ -7,7 +7,7 @@ import { LIMITS, QUIRKS } from './content/limits'
 import { NOTICES_MD } from './content/notices'
 import { LF_GLYPH, NUL_GLYPH } from '../code/codeText'
 import { problemsFor } from '../code/problems'
-import { RULES, findRule, isRuleId, ruleCovers } from './content/rules'
+import { RULES, RULE_LEVEL_LABELS, findRule, isRuleId, ruleCovers } from './content/rules'
 import { hlpDoc, hlpHeadingSection, hlpLabelSection } from './hlp'
 import { parseInline, parseMarkdown } from './markdown'
 import { searchHelp, staticSearchIndex } from './search'
@@ -143,6 +143,33 @@ describe('Code panel lint IDs (rg-4)', () => {
     expect(findRule('L03')?.id).toBe('O-CODE-2')
     expect(findRule('L112')?.id).toBe('B-SIZE-1')
     expect(findRule('cp437')?.title).toBe('Character not in CP437')
+  })
+})
+
+describe('rule texts follow the engine (r2-7, r5-10, r5-11, ba-9)', () => {
+  it('S-CYC-2 and S-PARAM: rate 9 stops a duplicator, rate 10 or more writes a negative cycle that keeps acting (ELEMENTS.PAS Cycle := (9 - P2) * 3)', () => {
+    const cyc = findRule('S-CYC-2')?.explanation ?? ''
+    expect(cyc).not.toMatch(/^ZZT never writes a negative speed/)
+    expect(cyc).toMatch(/editor never writes a negative speed/)
+    expect(cyc).toMatch(/duplicator with rate 10 or more/)
+    const param = findRule('S-PARAM')?.explanation ?? ''
+    expect(param).not.toMatch(/rate of 9 or more stops/)
+    expect(param).toMatch(/rate of 9 stops it/)
+    expect(param).toMatch(/10 or more gives a negative speed that keeps it acting/)
+  })
+
+  it('W-HDR-9: WorldSave writes World.Info (unk1, unkPad) back as loaded and zeroes only the rest (GAME.PAS WorldSave)', () => {
+    const hdr = findRule('W-HDR-9')?.explanation ?? ''
+    expect(hdr).not.toMatch(/writes them as zeros/)
+    expect(hdr).toMatch(/inside the world settings as it loaded them, and zeroes the padding after them/)
+    expect(hdr).toMatch(/clean export zeroes them all/i)
+  })
+
+  it('CP437 is labelled as something the editor cannot store, not as an in-game ZZT error', () => {
+    const cp = findRule('CP437')
+    expect(cp?.level).toBe('encoding')
+    expect(RULE_LEVEL_LABELS[cp?.level ?? 'error']).not.toMatch(/ZZT/)
+    expect(RULE_LEVEL_LABELS.encoding).toMatch(/stored/)
   })
 })
 

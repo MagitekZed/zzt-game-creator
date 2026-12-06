@@ -15,7 +15,6 @@ import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { MAX_BOARD_BYTES, MAX_BOARDS } from '../../core/model'
 import { boardBudget } from '../../core/validate'
 import { getState, useStore } from '../../state/store'
-import { selectBoardSummaries } from '../../state/validation/guards'
 import { Badge, Button, ContextMenu, Input, IconButton, MenuButton, Tooltip, cx } from '../primitives'
 import type { MenuEntry, Point } from '../primitives'
 import { BanIcon, ChevronDownIcon, DarkIcon, LEVEL_ICONS, MinimizeIcon, MoreIcon, PlusIcon, SearchIcon, TimerIcon, GripIcon } from '../icons'
@@ -24,7 +23,7 @@ import { BoardLinksDialog, TitleScreenDialog, addBoardAndRename, addMenuItems, b
 import { duplicateBoardAt, moveBoardTo, renameBoard } from './boardOps'
 import { onRenameRequest, takeRenameRequest } from './boardsUi'
 import { boardLabel, boardTitleText, formatBytes } from './names'
-import { problemText } from './problems'
+import { problemText, selectBoardProblems } from './problems'
 import styles from './BoardsTab.module.css'
 
 const BOARD_LIMIT_REASON = `ZZT allows ${MAX_BOARDS} boards including the title screen`
@@ -467,8 +466,9 @@ export const BoardRow = memo(function BoardRow({
 }: BoardRowProps) {
   const board = useStore((s) => s.doc.world.boards[index])
   const isStart = useStore((s) => s.doc.world.info.currentBoard === index)
-  // Every finding on the board (validator, located world findings and code lint), ignored ones excluded (§13.1, §14.1).
-  const problems = useStore((s) => selectBoardSummaries(s)[index] ?? null)
+  // Blockers, errors and warnings among every finding on the board (validator, located world findings and code lint),
+  // ignored ones excluded (§13.1, §14.1); tidy-ups never make a dot (r3-2).
+  const problems = useStore((s) => selectBoardProblems(s, index))
   const warnBytes = useStore((s) => s.prefs.meterThresholds.bytes)
   const budget = useMemo(() => (board ? boardBudget(board) : null), [board])
   if (!board || !budget) return null

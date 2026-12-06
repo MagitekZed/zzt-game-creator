@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { E } from '../../core/elements'
 import type { World } from '../../core/model'
 import { bindStats } from '../../core/ops'
@@ -206,6 +206,42 @@ describe('CodePanel', () => {
     render(<CodePanel />)
     fireEvent.click(screen.getByRole('button', { name: 'Insert starter' }))
     expect(getActiveCodeEditor()?.controller.text()).toBe('@Guide\n#end\n:touch\nHello! Welcome to my world.')
+  })
+})
+
+describe('Ctrl+. on an ignored line (r2-1, bb-2)', () => {
+  it("offers 'Stop ignoring on this line', which brings the hidden finding back", () => {
+    // jsdom has no Range layout; the quick-fix menu asks CodeMirror for the caret's coordinates.
+    const proto = Range.prototype as unknown as Record<string, unknown>
+    const saved = { rects: proto.getClientRects, box: proto.getBoundingClientRect }
+    proto.getClientRects = () => []
+    proto.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 })
+    onTestFinished(() => {
+      proto.getClientRects = saved.rects
+      proto.getBoundingClientRect = saved.box
+    })
+    act(() => {
+      s().editor.switchBoard(1, { via: 'api' })
+      s().code.openCode(guard)
+    })
+    render(<CodePanel />)
+    const api = getActiveCodeEditor()
+    const ctl = api?.controller
+    if (!api || !ctl) throw new Error('no editor')
+    // Line 4 (0-based 3): '#send door:open' is fine; hide something on it anyway, as "Ignore on this line" does.
+    act(() => ctl.ignore('L65', 3))
+    expect(s().doc.meta.suppressions).toHaveLength(1)
+    expect(ctl.isLineIgnored(3)).toBe(true)
+    act(() => ctl.reveal({ line: 4, col: 2, flash: false }))
+    act(() => api.quickFix())
+    const item = screen.getByRole('menuitem', { name: 'Stop ignoring on this line' })
+    act(() => fireEvent.click(item))
+    expect(s().doc.meta.suppressions).toEqual([])
+    expect(ctl.isLineIgnored(3)).toBe(false)
+    // A line with nothing to fix and nothing ignored: the HUD says so.
+    act(() => ctl.reveal({ line: 1, flash: false }))
+    act(() => api.quickFix())
+    expect(s().view.hud?.text).toBe('No quick fixes here')
   })
 })
 

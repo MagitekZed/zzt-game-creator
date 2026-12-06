@@ -114,6 +114,7 @@ function setup(options: ConstructorParameters<typeof PlaytestSession>[0] = {}, m
     'focusLost',
     'focusGained',
     'hotkey',
+    'paused',
   ]
   for (const type of types) session.on(type, (event) => events.push({ type, event }))
   if (mount) session.mount(container as unknown as HTMLElement, '/zzt-game-creator/')
@@ -329,6 +330,26 @@ describe('page messages', () => {
     h2.fromPage(READY)
     expect(h2.session.state).toBe('loading')
     expect(h2.session.isEngineReady).toBe(false)
+  })
+
+  it('forwards the game state (zgc:paused) of a ready engine, and drops malformed or early reports (r3-3)', () => {
+    const h = setup()
+    h.fromPage({ type: 'zgc:hello' })
+    h.session.start(payload())
+    h.fromPage({ type: 'zgc:paused', paused: true, state: 'paused' }) // before ready
+    h.fromPage(READY)
+    h.fromPage({ type: 'zgc:started', confirmed: true })
+    h.fromPage({ type: 'zgc:paused', paused: true, state: 'paused' })
+    h.fromPage({ type: 'zgc:paused', paused: false, state: 'busy' }) // inconsistent: dropped
+    h.fromPage({ type: 'zgc:paused', paused: true, state: 'busy' })
+    h.fromPage({ type: 'zgc:paused', paused: false, state: 'playing' })
+    h.fromPage({ type: 'zgc:paused', paused: true, state: 'title' })
+    expect(h.events.filter((e) => e.type === 'paused').map((e) => e.event)).toEqual([
+      { runId: 1, paused: true, state: 'paused' },
+      { runId: 1, paused: true, state: 'busy' },
+      { runId: 1, paused: false, state: 'playing' },
+      { runId: 1, paused: true, state: 'title' },
+    ])
   })
 
   it('forwards focus changes', () => {

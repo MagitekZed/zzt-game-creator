@@ -379,6 +379,74 @@ describe('session events', () => {
   })
 })
 
+describe('game state read from the screen (r3-3, r3-4)', () => {
+  function playing(store: AppStore): number {
+    store.getState().playtest.start('board')
+    const id = store.getState().playtest.run!.id
+    store.getState().playtest.engineReady(id, { canInjectKeys: true, canReadScreen: true })
+    store.getState().playtest.engineStarted(id, true)
+    return id
+  }
+
+  it('a prompt or window ("busy") counts as paused; unpaused play is the first game key', () => {
+    const store = threeBoards()
+    const id = playing(store)
+    store.getState().playtest.setGameState(id, 'paused')
+    expect(store.getState().playtest).toMatchObject({ gameState: 'paused', gamePaused: true, step: 'playing' })
+    store.getState().playtest.setGameState(id, 'playing')
+    expect(store.getState().playtest).toMatchObject({ gameState: 'playing', gamePaused: false, gameKeyPressed: true })
+    store.getState().playtest.setGameState(id, 'busy')
+    expect(store.getState().playtest).toMatchObject({ gameState: 'busy', gamePaused: true, step: 'playing' })
+  })
+
+  it('back on the title screen after the game ends: step "title" (Press P) again, and P starts the next game', () => {
+    const store = threeBoards()
+    const id = playing(store)
+    store.getState().playtest.setGameState(id, 'playing')
+    // "End this game?" → Y: ZZT returns to its title screen.
+    store.getState().playtest.setGameState(id, 'busy')
+    store.getState().playtest.setGameState(id, 'title')
+    expect(store.getState().playtest).toMatchObject({ status: 'running', step: 'title', gameState: 'title', gamePaused: null, gameKeyPressed: false })
+    // A window over the title screen (W, H, A…) keeps the title step.
+    store.getState().playtest.setGameState(id, 'busy')
+    expect(store.getState().playtest.step).toBe('title')
+    store.getState().playtest.setGameState(id, 'title')
+    // P: play starts paused.
+    store.getState().playtest.markGameKey(id, 'p')
+    expect(store.getState().playtest.step).toBe('playing')
+    store.getState().playtest.setGameState(id, 'paused')
+    expect(store.getState().playtest).toMatchObject({ step: 'playing', gameState: 'paused', gamePaused: true })
+  })
+
+  it('a paused game seen on screen while the bar still shows the title screen moves to playing', () => {
+    const store = threeBoards()
+    store.getState().playtest.start('board', { options: { ...DEFAULT_PLAYTEST_OPTIONS, autoP: false } })
+    const id = store.getState().playtest.run!.id
+    store.getState().playtest.engineReady(id, { canInjectKeys: true, canReadScreen: true })
+    expect(store.getState().playtest.step).toBe('title')
+    store.getState().playtest.setGameState(id, 'paused')
+    expect(store.getState().playtest.step).toBe('playing')
+  })
+
+  it('Type it is refused while a prompt is open or the game has ended (keys would answer "End this game?")', () => {
+    const store = threeBoards()
+    const d = new FakeDriver()
+    install(d)
+    const id = playing(store)
+    store.getState().playtest.setGameState(id, 'busy')
+    store.getState().playtest.injectCheat('KEYS')
+    expect(d.typed).toHaveLength(0)
+    expect(store.getState().view.toasts.at(-1)?.message).toMatch(/asking a question/)
+    store.getState().playtest.setGameState(id, 'title')
+    store.getState().playtest.injectCheat('KEYS')
+    expect(d.typed).toHaveLength(0)
+    store.getState().playtest.markGameKey(id, 'P')
+    store.getState().playtest.setGameState(id, 'playing')
+    store.getState().playtest.injectCheat('KEYS')
+    expect(d.typed).toHaveLength(1)
+  })
+})
+
 describe('isDirectionKey', () => {
   it('matches the keys ZZT reads as a direction (INPUT.PAS: arrows and 8 4 6 2)', () => {
     for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '8', '4', '6', '2']) expect(isDirectionKey(k)).toBe(true)

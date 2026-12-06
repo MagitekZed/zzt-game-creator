@@ -28,6 +28,8 @@ export interface PositionOptions {
   crossOffset?: number
   /** Minimum distance kept from the viewport edges. Default 8. */
   padding?: number
+  /** Lowest y the box may use, when above `padding` (e.g. the TopBar's bottom: a tip card never covers Play). */
+  minY?: number
   /** Flip to the opposite side when the preferred side lacks room. Default true. */
   flip?: boolean
   /** Slide along the cross axis to stay in the viewport. Default true. */
@@ -62,11 +64,11 @@ function toPlacement(side: Side, align: Align): Placement {
   return align === 'center' ? side : `${side}-${align}`
 }
 
-/** Space between the anchor and the viewport edge on `side`, minus padding and offset. */
-function room(side: Side, anchor: Rect, viewport: Size, padding: number, offset: number): number {
+/** Space between the anchor and the viewport edge on `side`, minus padding and offset (`top`: the lowest usable y). */
+function room(side: Side, anchor: Rect, viewport: Size, padding: number, offset: number, top = padding): number {
   switch (side) {
     case 'top':
-      return anchor.y - offset - padding
+      return anchor.y - offset - top
     case 'bottom':
       return viewport.height - (anchor.y + anchor.height) - offset - padding
     case 'left':
@@ -91,15 +93,16 @@ export function computePosition(anchor: Rect, floating: Size, viewport: Size, op
   const offset = options.offset ?? 4
   const crossOffset = options.crossOffset ?? 0
   const padding = options.padding ?? 8
+  const top = Math.max(padding, options.minY ?? 0)
   const { side: preferred, align } = parsePlacement(options.placement ?? 'bottom-start')
   const vertical = preferred === 'top' || preferred === 'bottom'
   const need = vertical ? floating.height : floating.width
 
   let side = preferred
   if (options.flip !== false) {
-    const here = room(preferred, anchor, viewport, padding, offset)
+    const here = room(preferred, anchor, viewport, padding, offset, top)
     if (here < need) {
-      const there = room(OPPOSITE[preferred], anchor, viewport, padding, offset)
+      const there = room(OPPOSITE[preferred], anchor, viewport, padding, offset, top)
       if (there > here) side = OPPOSITE[preferred]
     }
   }
@@ -128,10 +131,10 @@ export function computePosition(anchor: Rect, floating: Size, viewport: Size, op
 
   if (options.shift !== false) {
     if (vertical) x = clamp(x, padding, viewport.width - padding - floating.width)
-    else y = clamp(y, padding, viewport.height - padding - floating.height)
+    else y = clamp(y, top, viewport.height - padding - floating.height)
   }
   // Keep the main axis on screen too (the box may overlap the anchor when neither side fits).
-  if (vertical) y = clamp(y, padding, viewport.height - padding - floating.height)
+  if (vertical) y = clamp(y, top, viewport.height - padding - floating.height)
   else x = clamp(x, padding, viewport.width - padding - floating.width)
 
   return {
@@ -140,8 +143,8 @@ export function computePosition(anchor: Rect, floating: Size, viewport: Size, op
     placement: toPlacement(side, align),
     side,
     align,
-    available: Math.max(0, room(side, anchor, viewport, padding, offset)),
-    availableHeight: Math.max(0, vertical ? room(side, anchor, viewport, padding, offset) : viewport.height - 2 * padding),
+    available: Math.max(0, room(side, anchor, viewport, padding, offset, top)),
+    availableHeight: Math.max(0, vertical ? room(side, anchor, viewport, padding, offset, top) : viewport.height - top - padding),
   }
 }
 

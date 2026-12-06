@@ -29,7 +29,7 @@ export const TIPS: Readonly<Record<TipId, TipDef>> = {
   firstStat: {
     id: 'firstStat',
     title: 'That tile is an active tile',
-    body: 'Creatures, objects and anything that moves or remembers settings use a stat. A board holds 150 of them plus the player; the STATS meter counts them.',
+    body: 'Creatures, objects and anything that moves or remembers settings use a stat. A board holds 150 of them plus the player; the STATS meter (in the Limits chip on narrower windows) counts them.',
     target: 'meter:stats',
     topic: 'limits#stats',
   },

@@ -10,8 +10,12 @@
  * Buffers stay valid when the document changes: on every world replacement
  * (edits, undo/redo, board operations) each buffer is re-mapped to the stat it
  * pointed at (by object identity, then by position) or closed when that
- * program no longer exists (`remapBufferRef`). `doc.loadWorld` closes all
- * buffers itself.
+ * program no longer exists (`remapBufferRef`). A change that renumbered the
+ * boards (insert, delete, move, duplicate, new title screen, and their
+ * undo/redo) carries its board index table on the history entry it pushed
+ * (HistoryEntry.boardMap); buffers follow their board with it (`changeBoardTable`),
+ * so a same-count renumbering never re-targets another board's program.
+ * `doc.loadWorld` closes all buffers itself.
  *
  * Text editing itself (CodeMirror state, transactions) lives in src/ui/code.
  */
@@ -20,6 +24,8 @@ import type { Board, Stat, World } from '../../core/model'
 import { tileIndex } from '../../core/model'
 import { E } from '../../core/elements'
 import type { RootState, SliceCreator } from '../store'
+import type { BoardIndexTable } from './history'
+import { invertBoardTable } from './history'
 
 /** A program buffer: the object or scroll at stats[statIndex] of boards[boardIndex]. */
 export interface CodeBufferRef {
@@ -150,10 +156,42 @@ export function programRefAt(world: World, boardIndex: number, x: number, y: num
   return null
 }
 
-function findBoard(prev: World, next: World, bi: number, pb: Board, ps: Stat): number {
+/**
+ * The board index table (old index → new index, null = gone) of the change
+ * that turned `prev` into `state`'s world, when that change renumbered boards
+ * (doc.apply with ApplyOptions.boardMap, or the undo/redo of one); otherwise
+ * undefined. The change pushed a history entry whose world is the previous
+ * world (apply and redo: on top of `past`; undo: on top of `future`), and its
+ * `boardMap` maps the live numbering to that world's: the inverse is the
+ * forward table.
+ */
+export function changeBoardTable(state: RootState, prev: RootState): BoardIndexTable | undefined {
+  const h = state.history
+  const ph = prev.history
+  if (h === ph) return undefined
+  const prevWorld = prev.doc.world
+  for (const [list, before] of [
+    [h.past, ph.past],
+    [h.future, ph.future],
+  ] as const) {
+    const e = list[list.length - 1]
+    if (e && e !== before[before.length - 1] && e.world === prevWorld && e.boardMap) {
+      return invertBoardTable(e.boardMap, prevWorld.boards.length)
+    }
+  }
+  return undefined
+}
+
+function findBoard(prev: World, next: World, bi: number, pb: Board, ps: Stat, table?: BoardIndexTable): number {
+  // The change renumbered the boards: the board is where the table says (gone when null).
+  if (table) {
+    const to = bi < table.length ? table[bi] : null
+    return to !== null && to !== undefined && next.boards[to] ? to : -1
+  }
   if (next.boards[bi] === pb) return bi
   const same = next.boards.indexOf(pb)
   if (same >= 0) return same
+  // No renumbering recorded and the same count: the board kept its number (edits rewrite boards in place).
   if (prev.boards.length === next.boards.length) return next.boards[bi] ? bi : -1
   // Board operations shifted indices and rewrote this board (exit/passage fix-ups):
   // the stat list or the stat object usually survives.
@@ -165,19 +203,23 @@ function findBoard(prev: World, next: World, bi: number, pb: Board, ps: Stat): n
 
 /**
  * Where a buffer points after the world changed from `prev` to `next`, or
- * null when its program is gone. Matching order: same board and stat object;
- * the stat object elsewhere (index shifted by RemoveStat); the same index when
- * the stat count is unchanged (edited or moved in place); an object/scroll
- * stat at the same position.
+ * null when its program is gone. The board: by `boardTable` when the change
+ * renumbered boards (changeBoardTable), else by identity. Matching order
+ * within it: same stat object; the stat object elsewhere (index shifted by
+ * RemoveStat); the same index when the stat count is unchanged (edited or
+ * moved in place); an object/scroll stat at the same position.
  */
-export function remapBufferRef(ref: CodeBufferRef, prev: World, next: World): CodeBufferRef | null {
+export function remapBufferRef(ref: CodeBufferRef, prev: World, next: World, boardTable?: BoardIndexTable): CodeBufferRef | null {
   const pb = prev.boards[ref.boardIndex]
   const ps = pb?.stats[ref.statIndex]
   if (!pb || !ps || ref.statIndex < 1) {
-    // Unknown in the previous world: keep it only if it is valid now.
-    return isProgramStat(next.boards[ref.boardIndex], ref.statIndex) ? ref : null
+    // Unknown in the previous world: keep it only if it is valid now (on the board it was renumbered to).
+    const to = boardTable ? (boardTable[ref.boardIndex] ?? null) : ref.boardIndex
+    if (to === null) return null
+    const moved = to === ref.boardIndex ? ref : { boardIndex: to, statIndex: ref.statIndex }
+    return isProgramStat(next.boards[to], ref.statIndex) ? moved : null
   }
-  const bi = findBoard(prev, next, ref.boardIndex, pb, ps)
+  const bi = findBoard(prev, next, ref.boardIndex, pb, ps, boardTable)
   const nb = bi >= 0 ? next.boards[bi] : undefined
   if (!nb) return null
   const keep = (statIndex: number): CodeBufferRef => (bi === ref.boardIndex && statIndex === ref.statIndex ? ref : { boardIndex: bi, statIndex })
@@ -205,6 +247,14 @@ export function remapBufferRef(ref: CodeBufferRef, prev: World, next: World): Co
   return null
 }
 
+/** The References query after a world change: it follows a renumbered board, and is dropped when its board is gone. */
+function remapReferenceQuery(q: ReferenceQuery | null, next: World, boardTable?: BoardIndexTable): ReferenceQuery | null {
+  if (!q) return q
+  const to = boardTable ? (boardTable[q.boardIndex] ?? null) : q.boardIndex
+  if (to === null || !next.boards[to]) return null
+  return to === q.boardIndex ? q : { ...q, boardIndex: to }
+}
+
 let lruClock = 0
 const tick = (): number => ++lruClock
 
@@ -214,7 +264,7 @@ function touchedOf(c: CodeState): number[] {
 }
 
 /** Re-map every buffer after a world change; drops buffers whose program is gone (and duplicates). */
-export function remapBuffers(c: CodeState, prev: World, next: World): Partial<CodeState> | null {
+export function remapBuffers(c: CodeState, prev: World, next: World, boardTable?: BoardIndexTable): Partial<CodeState> | null {
   if (c.buffers.length === 0) return null
   const buffers: CodeBufferRef[] = []
   const touched: number[] = []
@@ -222,7 +272,7 @@ export function remapBuffers(c: CodeState, prev: World, next: World): Partial<Co
   let active = -1
   let changed = false
   c.buffers.forEach((b, i) => {
-    const r = remapBufferRef(b, prev, next)
+    const r = remapBufferRef(b, prev, next, boardTable)
     if (r !== b) changed = true
     if (!r || buffers.some((x) => sameRef(x, r))) {
       changed = true
@@ -233,7 +283,9 @@ export function remapBuffers(c: CodeState, prev: World, next: World): Partial<Co
     buffers.push(r)
     touched.push(lru[i] ?? 0)
   })
-  if (!changed) return null
+  const references = remapReferenceQuery(c.references, next, boardTable)
+  if (!changed && references === c.references) return null
+  if (!changed) return { references }
   if (active < 0 && buffers.length > 0) {
     // The active program vanished: fall back to the most recently used one.
     let best = 0
@@ -242,7 +294,6 @@ export function remapBuffers(c: CodeState, prev: World, next: World): Partial<Co
     })
     active = best
   }
-  const references = c.references && !next.boards[c.references.boardIndex] ? null : c.references
   return {
     buffers,
     touched,
@@ -273,9 +324,21 @@ export const createCodeSlice: SliceCreator<CodeSlice> = (set, get, api) => {
       }
       return
     }
-    if (state.doc.world !== prev.doc.world && state.code.buffers.length > 0) {
-      const patch = remapBuffers(state.code, prev.doc.world, state.doc.world)
-      if (patch) set((s) => ({ code: { ...s.code, ...patch } }))
+    const c0 = state.code
+    if (state.doc.world !== prev.doc.world && (c0.buffers.length > 0 || c0.references || c0.referencesBack)) {
+      const table = changeBoardTable(state, prev)
+      const patch: { -readonly [K in keyof CodeState]?: CodeState[K] } = { ...remapBuffers(c0, prev.doc.world, state.doc.world, table) }
+      if (c0.buffers.length === 0) {
+        const references = remapReferenceQuery(c0.references, state.doc.world, table)
+        if (references !== c0.references) patch.references = references
+      }
+      // "← Back" returns to the program it was started from.
+      const back = c0.referencesBack
+      if (back) {
+        const r = remapBufferRef(back.ref, prev.doc.world, state.doc.world, table)
+        if (r !== back.ref) patch.referencesBack = r ? { ...back, ref: r } : null
+      }
+      if (Object.keys(patch).length > 0) set((s) => ({ code: { ...s.code, ...patch } }))
     }
     if (state.editor.inspected !== prev.editor.inspected) {
       const c = get().code

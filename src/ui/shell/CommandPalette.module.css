@@ -53,7 +53,7 @@
   height: 100%;
   border: 0;
   background: transparent;
-  font: 400 15px/22px var(--font-ui);
+  font: var(--t-body-lg);
   color: var(--text-1);
 }
 

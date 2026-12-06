@@ -85,9 +85,23 @@ export class AnalysisCache {
   }
 }
 
+/**
+ * Validator rules that lint reports line by line for the programs it covers
+ * (lintTargets): one finding per issue, which "Ignore on this line" can hide
+ * in both surfaces. O-NAME-1 ("@name line after the first line") is L10.
+ */
+const LINT_OWNED_VALIDATOR = new Set(['O-NAME-1'])
+
+/** The board's validator findings minus those lint reports for the programs it lints (the inspector's fallback uses it too). */
+export function withoutLintOwned(board: Board | undefined, input: readonly Diagnostic[]): readonly Diagnostic[] {
+  if (!board || board.parseError !== undefined || !input.some((d) => LINT_OWNED_VALIDATOR.has(d.rule))) return input
+  const linted = new Set(lintTargets(board))
+  return input.filter((d) => !(LINT_OWNED_VALIDATOR.has(d.rule) && d.location.stat !== undefined && linted.has(d.location.stat)))
+}
+
 /** Validator findings of one board as UiDiagnostics. */
 export function analyseBoard(world: World, index: number, opts: ValidateOptions, cache: AnalysisCache): readonly UiDiagnostic[] {
-  const input = validateBoard(world, index, opts)
+  const input = withoutLintOwned(world.boards[index], validateBoard(world, index, opts))
   const key = optionsKey(opts)
   const prev = cache.boards.get(index)
   if (prev && prev.optsKey === key && sameElements(prev.input, input)) return prev.output
@@ -163,6 +177,52 @@ export function analyseBoardLint(
   }
   cache.lint.set(index, { board, flagsKey, supKey, result })
   return result
+}
+
+/** The boards and code-owner stats "Ignore on this line" keys name (`oop:b:owner:…`; parked keys excluded). */
+function suppressedPrograms(keys: readonly string[]): Map<number, Set<number>> {
+  const out = new Map<number, Set<number>>()
+  for (const k of keys) {
+    const m = /^oop:(\d+):(\d+):/.exec(k)
+    if (!m) continue
+    const b = Number(m[1])
+    const set = out.get(b) ?? new Set<number>()
+    set.add(Number(m[2]))
+    out.set(b, set)
+  }
+  return out
+}
+
+/**
+ * The lint findings "Ignore on this line" (doc.meta.suppressions) hides from
+ * the feed, with the IDs they would have there: Problems lists them under
+ * "Ignored", where Unignore removes the suppression (validation.unignore).
+ * Errors are never hidden. Only the programs the keys name are linted.
+ */
+export function lineSuppressedDiagnostics(world: World, suppressions: readonly string[]): readonly UiDiagnostic[] {
+  if (suppressions.length === 0) return []
+  const out: UiDiagnostic[] = []
+  for (const [index, owners] of suppressedPrograms(suppressions)) {
+    const board = world.boards[index]
+    if (!board || board.parseError !== undefined) continue
+    const targets = new Set(lintTargets(board))
+    for (const s of owners) {
+      if (!targets.has(s)) continue
+      const code = board.stats[s].code
+      const hidden = new Set(codeSuppressions(code, suppressions, index, s).map((x) => `${x.rule}:${x.line ?? -1}`))
+      if (hidden.size === 0) continue
+      let diags
+      try {
+        diags = lintStat(world, index, s)
+      } catch {
+        continue
+      }
+      for (const d of mapOopDiagnostics(diags, world, index, s, code)) {
+        if (d.level !== 'error' && d.codeRef && hidden.has(`${d.rule}:${d.codeRef.line - 1}`)) out.push(d)
+      }
+    }
+  }
+  return out
 }
 
 /** Clean-export file size: 512 + Σ(2 + BoardLen). */

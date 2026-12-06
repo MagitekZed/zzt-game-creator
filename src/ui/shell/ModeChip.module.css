@@ -17,11 +17,11 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  height: 18px;
+  height: calc(18px * var(--ui-scale));
   padding: 0 var(--sp-3);
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
-  font: 700 11px/14px var(--font-ui);
+  font: var(--t-chip);
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
   white-space: nowrap;
@@ -87,8 +87,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: calc(12px * var(--ui-scale));
+  height: calc(12px * var(--ui-scale));
   border-radius: var(--radius-xs);
-  font: 700 9px/12px var(--font-mono);
+  font: 700 calc(9px * var(--ui-scale))/calc(12px * var(--ui-scale)) var(--font-mono);
 }

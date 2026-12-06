@@ -57,6 +57,12 @@ export interface ProblemsModelOptions {
   readonly expert: boolean
   readonly ignored: readonly string[]
   readonly world: World
+  /**
+   * Findings hidden by the Code panel's "Ignore on this line" (not in the
+   * feed; analyse lineSuppressedDiagnostics): listed under Ignored too, so
+   * they can be unignored from Problems (xp-13: one store, both surfaces).
+   */
+  readonly hidden?: readonly UiDiagnostic[]
 }
 
 /** Every finding, world first, then each board's validator and lint findings. */
@@ -124,6 +130,11 @@ export function buildProblemsModel(v: ValidationLists, filter: ProblemsFilter, o
     }
     counts[d.level]++
     if (filter.levels[d.level]) visible.push(d)
+  }
+  for (const d of o.hidden ?? []) {
+    if (filter.scope === 'board' && d.location.board !== o.boardIndex) continue
+    if (d.level === 'style' && !o.expert) continue
+    if (matchesQuery(d, q, o.world)) ignoredRows.push(d)
   }
   const byGroup = new Map<string, UiDiagnostic[]>()
   for (const d of visible) {

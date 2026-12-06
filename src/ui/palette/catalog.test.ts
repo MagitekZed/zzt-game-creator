@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { E, ELEMENTS } from '../../core/elements'
-import { CATALOGUE, NON_STANDARD_GROUP, countMatches, elementFacts, entryFor, isUnsafeElement, paletteGroups, promptLabel, searchEntries } from './catalog'
+import { CATALOGUE, NON_STANDARD_GROUP, countMatches, elementFacts, entryFor, isUnsafeElement, paletteGroups, promptLabel, searchEntries, unsafeConfirmText } from './catalog'
 
 const ids = (groups: ReturnType<typeof paletteGroups>) => groups.flatMap((g) => g.entries.map((e) => e.element))
 const base = { expert: false, favourites: [], recent: [] }
@@ -141,5 +141,17 @@ describe('element card facts', () => {
   it('strips ZZT prompt punctuation', () => {
     expect(promptLabel('Duplication rate?;SF')).toBe('Duplication rate')
     expect(promptLabel('Intelligence?')).toBe('Intelligence')
+  })
+})
+
+describe('unsafeConfirmText (r5-4: one text for the palette and the board drop)', () => {
+  it("is the element's own catalog note plus \"Place anyway?\", with a generic line for an element without a note", () => {
+    const unsafe = CATALOGUE.filter((e) => isUnsafeElement(e.element))
+    expect(unsafe.length).toBeGreaterThan(0)
+    for (const e of unsafe) {
+      expect(unsafeConfirmText(e.element)).toBe(`${entryFor(e.element)?.note ?? `${e.label} is not meant to be placed on a board.`} Place anyway?`)
+    }
+    expect(unsafeConfirmText(E.MESSAGE_TIMER)).toMatch(/ Place anyway\?$/)
+    expect(unsafeConfirmText(200)).toMatch(/is not meant to be placed on a board\. Place anyway\?$/)
   })
 })

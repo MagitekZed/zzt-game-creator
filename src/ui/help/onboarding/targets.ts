@@ -25,6 +25,9 @@ export type TargetId =
  * CSS selectors tried in order for each target. A `text:<selector>|<text>`
  * entry matches elements of <selector> whose trimmed text equals <text>.
  */
+/** The status bar's Limits chip (the meters folded below 1366 px). */
+const LIMITS_CHIP = ['[data-region="statusBar"] [data-tour="limits"]', '[data-region="statusBar"] button[aria-label^="Limits"]']
+
 export function targetSelectors(id: TargetId): string[] {
   const own = `[data-tour="${id}"]`
   if (id.startsWith('element:')) {
@@ -48,10 +51,11 @@ export function targetSelectors(id: TargetId): string[] {
       return [own, '[data-region="code"]', '[data-region="rightDock"]']
     case 'inspector':
       return [own, '[data-region="rightDock"]']
+    // Below 1366 px the meters fold into one Limits chip (§14.2): point at it, not the whole bar (ba-8).
     case 'meters':
-      return [own, '[data-meter]', '[data-region="statusBar"] [role="meter"]', '[data-region="statusBar"]']
+      return [own, '[data-meter]', '[data-region="statusBar"] [role="meter"]', ...LIMITS_CHIP, '[data-region="statusBar"]']
     case 'meter:stats':
-      return [own, '[data-meter="stats"]', '[data-region="statusBar"] [role="meter"][aria-label="Stats"]', '[data-region="statusBar"]']
+      return [own, '[data-meter="stats"]', '[data-region="statusBar"] [role="meter"][aria-label="Stats"]', ...LIMITS_CHIP, '[data-region="statusBar"]']
     case 'world-chip':
       return [own, '[data-region="topBar"] button[aria-label^="World "]', '[data-region="topBar"]']
     case 'coach-keys':

@@ -10,17 +10,28 @@
 
 /* ---------------------------------------------------------------- banners */
 
+/*
+ * Centred in the canvas column (FileNotices measures the centre well and sets
+ * --notices-centre / --notices-room / --notices-top), so banners never cover
+ * the docks or the Code panel (bb-10). Until measured: centred on the window.
+ */
 .notices {
   position: fixed;
-  top: calc(var(--size-topbar) + var(--size-center-header) + var(--sp-4));
-  left: 50%;
+  top: var(--notices-top, calc(var(--size-topbar) + var(--size-center-header) + var(--sp-4)));
+  left: var(--notices-centre, 50%);
   z-index: var(--z-dock);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  width: min(720px, calc(100vw - 2 * var(--sp-6)));
+  width: min(720px, var(--notices-room, calc(100vw - 2 * var(--sp-6))));
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* The maximised Code panel fills the column with its tabs at the top: the banners sit at the bottom. */
+.notices[data-anchor='bottom'] {
+  top: auto;
+  bottom: var(--notices-bottom, var(--sp-4));
 }
 
 .notice {
@@ -178,7 +189,7 @@
 }
 
 .dropName {
-  font: 600 13px/18px var(--font-mono);
+  font: 600 calc(13px * var(--ui-scale))/calc(18px * var(--ui-scale)) var(--font-mono);
   color: var(--text-1);
 }
 

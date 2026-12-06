@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { World } from '../../core/model'
 import { E } from '../../core/elements'
 import { addBoard, deleteBoard, eraseTile, moveStat, placeElement, removeStat, reorderStat, setStatCode } from '../../core/ops'
+import { EXIT_EAST, EXIT_WEST } from '../../core/model'
+import { setExit } from '../../core/ops'
 import { storeWith, withStat, withTile, worldWithBoards } from '../testUtils'
+import { deleteBoardAt, duplicateBoardAt, moveBoardTo, useAsTitleScreen } from '../../ui/boards/boardOps'
+import type { AppStore } from '../store'
 import { MAX_CODE_BUFFERS, programRefAt, remapBufferRef } from './code'
 
 /** Board 1 gets objects at (10,5), (12,5), (14,5) = stats 1..3 (stat 0 is the player). */
@@ -218,5 +222,96 @@ describe('code slice: buffers follow document changes', () => {
     c().setReferenceScope('world')
     expect(c().references?.scope).toBe('world')
     expect(c().referencesBack?.ref).toEqual({ boardIndex: 1, statIndex: 1 })
+  })
+})
+
+describe('code slice: buffers follow board renumbering (r3-1, bb-1)', () => {
+  /** `n` boards, each with one object at (10,10) named @<name> (stat 1); board 1's east exit leads to 2 and back. */
+  function namedWorld(names: readonly string[]): World {
+    let w = worldWithBoards(names.length)
+    names.forEach((name, b) => {
+      w = withTile(w, b, 10, 10, E.OBJECT, 0x0f)
+      w = withStat(w, b, { x: 10, y: 10, code: `@${name}\r` })
+    })
+    const r = setExit(w, 1, EXIT_EAST, 2, { reciprocal: true })
+    if (!r.ok) throw new Error(r.error)
+    expect(r.world.boards[2].info.exits[EXIT_WEST]).toBe(1)
+    return r.world
+  }
+  /** The program text each open buffer shows. */
+  const shown = (store: AppStore): string[] => {
+    const s = store.getState()
+    return s.code.buffers.map((r) => s.doc.world.boards[r.boardIndex]?.stats[r.statIndex]?.code ?? '?')
+  }
+
+  it("follows its program through 'Use another board as title screen', undo and redo", () => {
+    const store = storeWith(namedWorld(['TitleObj', 'Board1Obj', 'Board2Obj']))
+    const get = store.getState
+    get().code.openCode({ boardIndex: 1, statIndex: 1 })
+    expect(shown(store)).toEqual(['@Board1Obj\r'])
+    expect(useAsTitleScreen(get, 2).ok).toBe(true)
+    // Board 2 is now the title screen, the old title is board 1, board 1 is board 2.
+    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
+    expect(shown(store)).toEqual(['@Board1Obj\r'])
+    get().history.undo()
+    expect(get().code.buffers).toEqual([{ boardIndex: 1, statIndex: 1 }])
+    expect(shown(store)).toEqual(['@Board1Obj\r'])
+    get().history.redo()
+    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
+    expect(shown(store)).toEqual(['@Board1Obj\r'])
+    expect(get().code.panelOpen).toBe(true)
+  })
+
+  it('follows its program through a Boards-tab move (exits rewritten) and its undo; other buffers too', () => {
+    const store = storeWith(namedWorld(['T', 'B1', 'B2', 'B3']))
+    const get = store.getState
+    get().code.openCode({ boardIndex: 3, statIndex: 1 })
+    get().code.openCode({ boardIndex: 1, statIndex: 1 })
+    expect(moveBoardTo(get, 1, 3).ok).toBe(true)
+    expect(shown(store)).toEqual(['@B3\r', '@B1\r'])
+    expect(get().code.buffers).toEqual([
+      { boardIndex: 2, statIndex: 1 },
+      { boardIndex: 3, statIndex: 1 },
+    ])
+    expect(get().code.buffers[get().code.active]).toEqual({ boardIndex: 3, statIndex: 1 })
+    get().history.undo()
+    expect(get().code.buffers).toEqual([
+      { boardIndex: 3, statIndex: 1 },
+      { boardIndex: 1, statIndex: 1 },
+    ])
+    expect(get().code.panelOpen).toBe(true)
+  })
+
+  it('a buffer on a duplicated board stays on the copy when the title screen changes (stats shared with the original)', () => {
+    const store = storeWith(namedWorld(['T', 'B1', 'B2', 'B3']))
+    const get = store.getState
+    expect(duplicateBoardAt(get, 1).ok).toBe(true) // board 2 = copy of 1; old 2, 3 are now 3, 4
+    get().code.openCode({ boardIndex: 2, statIndex: 1 })
+    const copy = get().doc.world.boards[2]
+    expect(useAsTitleScreen(get, 4).ok).toBe(true)
+    expect(get().code.buffers).toEqual([{ boardIndex: 3, statIndex: 1 }])
+    // The buffer is on the copy, not on the original (now board 2), even though both hold the same stat objects.
+    const now = get().doc.world.boards
+    expect(now[3].title).toBe(copy.title)
+    expect(now[2].title).not.toBe(copy.title)
+  })
+
+  it('closes the buffer of a deleted board and keeps the others on their boards', () => {
+    const store = storeWith(namedWorld(['T', 'B1', 'B2', 'B3']))
+    const get = store.getState
+    get().code.openCode({ boardIndex: 2, statIndex: 1 })
+    get().code.openCode({ boardIndex: 3, statIndex: 1 })
+    expect(deleteBoardAt(get, 2).ok).toBe(true)
+    expect(get().code.buffers).toEqual([{ boardIndex: 2, statIndex: 1 }])
+    expect(shown(store)).toEqual(['@B3\r'])
+  })
+
+  it('the References query and its Back location follow a renumbered board', () => {
+    const store = storeWith(namedWorld(['T', 'B1', 'B2', 'B3']))
+    const get = store.getState
+    get().code.showReferences({ kind: 'name', word: 'B1', boardIndex: 1, scope: 'board' }, { ref: { boardIndex: 1, statIndex: 1 }, at: { line: 1 } })
+    expect(moveBoardTo(get, 1, 3).ok).toBe(true)
+    expect(get().code.references?.boardIndex).toBe(3)
+    expect(get().code.referencesBack?.ref).toEqual({ boardIndex: 3, statIndex: 1 })
   })
 })

@@ -7,6 +7,10 @@ import type { HistoryEntry } from './history'
 import { installEditorServices, rectSelection } from './editor'
 import type { EditorMeta, Float } from '../types'
 import { createDefaultMeta } from './doc'
+import { EXIT_EAST } from '../../core/model'
+import { addLinkedBoard, addNewBoard, deleteBoardAt, duplicateBoardAt, moveBoardTo } from '../../ui/boards/boardOps'
+import { boardTitleText } from '../../ui/boards/names'
+import type { AppStore } from '../store'
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 5_000_000 })
@@ -297,7 +301,7 @@ describe('board renumbering and per-board cursors (review fix)', () => {
     const op = deleteBoardAt(2)
     store.getState().doc.apply('Delete board 2', op.world, { meta: op.meta })
     expect(store.getState().doc.meta.cursorByBoard).toMatchObject({ 1: { x: 11, y: 5 }, 2: { x: 33, y: 5 } })
-    expect(store.getState().history.past[0].metaCursors).toBe(true)
+    expect(store.getState().history.past[0].meta?.cursorByBoard).toBe(before)
     store.getState().history.undo()
     expect(store.getState().doc.world.boards).toHaveLength(4)
     expect(store.getState().doc.meta.cursorByBoard).toMatchObject(before)
@@ -313,7 +317,6 @@ describe('board renumbering and per-board cursors (review fix)', () => {
   it('a meta change that keeps the board numbering keeps the live cursors', () => {
     const store = storeWith(worldWithBoards(2))
     store.getState().doc.apply('Favourite', (w) => w, { meta: (m) => ({ ...m, favourites: [E.LION] }) })
-    expect(store.getState().history.past[0].metaCursors).toBeUndefined()
     store.getState().editor.switchBoard(1)
     store.getState().editor.setCursor(40, 9)
     store.getState().editor.switchBoard(0)
@@ -323,11 +326,194 @@ describe('board renumbering and per-board cursors (review fix)', () => {
   })
 
   it('restoreMeta keeps the origin from the live meta either way', () => {
+    const world = worldWithBoards(3)
     const live = { ...createDefaultMeta({ fileName: 'NEW.ZZT', mode: 'preserve' }), cursorByBoard: { 1: { x: 2, y: 2 } } }
-    const entry = { ...createDefaultMeta({ fileName: 'OLD.ZZT', mode: 'clean' }), cursorByBoard: { 2: { x: 3, y: 3 } } }
-    expect(restoreMeta(entry, live).cursorByBoard).toBe(live.cursorByBoard)
-    expect(restoreMeta(entry, live, true).cursorByBoard).toBe(entry.cursorByBoard)
-    expect(restoreMeta(entry, live, true).origin).toBe(live.origin)
-    expect(restoreMeta(undefined, live)).toBe(live)
+    const snap = { ...createDefaultMeta({ fileName: 'OLD.ZZT', mode: 'clean' }), cursorByBoard: { 2: { x: 3, y: 3 } } }
+    // Nothing changed since the entry: its snapshot comes back (cursors included), with the live origin.
+    expect(restoreMeta({ world, meta: snap, metaOther: live }, live, world).cursorByBoard).toBe(snap.cursorByBoard)
+    expect(restoreMeta({ world, meta: snap, metaOther: live }, live, world).origin).toBe(live.origin)
+    expect(restoreMeta({ world, meta: snap }, live, world).origin).toBe(live.origin)
+    expect(restoreMeta({ world }, live, world)).toBe(live)
+  })
+})
+
+describe('undo / redo of board operations (stage 5 review)', () => {
+  /** `n` boards titled 'Board i', a remembered cursor on each (x = 10 + i). */
+  const setupBoards = (n: number) => {
+    const store = storeWith(worldWithBoards(n))
+    const get = store.getState
+    for (let b = 1; b < n; b++) {
+      get().editor.switchBoard(b)
+      get().editor.setCursor(10 + b, 8)
+    }
+    return { store, get }
+  }
+  const title = (get: AppStore['getState']) => boardTitleText(get().doc.world.boards[get().editor.boardIndex])
+
+  it('every undo of deleting the current board shows the restored board with its cursor; every redo the board before it (r1-1)', () => {
+    const { get } = setupBoards(6)
+    get().editor.switchBoard(1)
+    get().editor.switchBoard(3)
+    get().editor.setSelection(rectSelection({ x: 4, y: 4 }, { x: 6, y: 6 }))
+    expect(deleteBoardAt(get, 3).ok).toBe(true)
+    expect(title(get)).toBe('Board 2')
+    for (let round = 0; round < 3; round++) {
+      get().history.undo()
+      expect(get().doc.world.boards).toHaveLength(6)
+      expect(get().editor.boardIndex).toBe(3)
+      expect(title(get)).toBe('Board 3')
+      expect(get().editor.cursor).toEqual({ x: 13, y: 8 })
+      expect(get().editor.selection).toEqual(rectSelection({ x: 4, y: 4 }, { x: 6, y: 6 }))
+      get().history.redo()
+      expect(get().doc.world.boards).toHaveLength(5)
+      expect(title(get)).toBe('Board 2')
+    }
+  })
+
+  it('a history jump across a board delete and back also lands on the restored board', () => {
+    const { get } = setupBoards(5)
+    get().editor.switchBoard(3)
+    deleteBoardAt(get, 3)
+    get().doc.apply('Paint', (w) => withTile(w, 1, 5, 5, E.SOLID, 0x0e))
+    get().history.jumpTo(0)
+    expect(title(get)).toBe('Board 3')
+    get().history.jumpTo(2)
+    get().history.jumpTo(0)
+    expect(title(get)).toBe('Board 3')
+    expect(get().editor.cursor).toEqual({ x: 13, y: 8 })
+  })
+
+  it('undo of an inserted board never leaves the stand-in board as the last board (r1-2)', () => {
+    const { get } = setupBoards(7)
+    get().editor.switchBoard(4)
+    get().editor.switchBoard(5)
+    expect(addLinkedBoard(get, 1, EXIT_EAST).ok).toBe(true)
+    expect(get().editor.boardIndex).toBe(2)
+    get().history.undo()
+    expect(title(get)).toBe('Board 5')
+    expect(get().editor.lastBoardIndex).toBe(4)
+    expect(get().editor.goLastBoard()).toBe(true)
+    expect(title(get)).toBe('Board 4')
+  })
+
+  it('undo of Add board / Duplicate board brings back the last board the user had before it (r1-2)', () => {
+    // Plain Add board (inserted after the current board, then shown).
+    let { get } = setupBoards(5)
+    get().editor.switchBoard(1)
+    get().editor.switchBoard(3)
+    expect(addNewBoard(get).ok).toBe(true)
+    get().history.undo()
+    expect(title(get)).toBe('Board 3')
+    expect(get().editor.lastBoardIndex).toBe(1)
+    // Add board after board 1 while on board 3 (last board 4): never the stand-in board 1.
+    ;({ get } = setupBoards(5))
+    get().editor.switchBoard(4)
+    get().editor.switchBoard(3)
+    expect(addNewBoard(get, { after: 1 }).ok).toBe(true)
+    get().history.undo()
+    expect(title(get)).toBe('Board 3')
+    expect(get().editor.lastBoardIndex).toBe(4)
+    // Duplicate board.
+    ;({ get } = setupBoards(5))
+    get().editor.switchBoard(1)
+    get().editor.switchBoard(3)
+    expect(duplicateBoardAt(get, 3).ok).toBe(true)
+    get().history.undo()
+    expect(title(get)).toBe('Board 3')
+    expect(get().editor.lastBoardIndex).toBe(1)
+  })
+
+  it('undo / redo of a board delete or move flashes nothing when the same board is unchanged (r1-8)', () => {
+    let w = worldWithBoards(5)
+    for (let y = 3; y <= 19; y++) for (let x = 5; x <= 39; x++) w = withTile(w, 3, x, y, E.WATER, 0x1f)
+    const store = storeWith(w)
+    const get = store.getState
+    get().editor.switchBoard(3)
+    deleteBoardAt(get, 3)
+    get().history.undo()
+    expect(title(get)).toBe('Board 3')
+    expect(get().view.flash).toBeNull()
+    get().history.redo()
+    expect(get().view.flash).toBeNull()
+    get().history.undo()
+    get().editor.switchBoard(1)
+    expect(moveBoardTo(get, 3, 1).ok).toBe(true)
+    get().history.undo()
+    expect(title(get)).toBe('Board 1')
+    expect(get().view.flash).toBeNull()
+    get().history.redo()
+    expect(get().view.flash).toBeNull()
+  })
+
+  it('a board operation that also edits a board flashes only that board’s changed cells', () => {
+    const store = storeWith(worldWithBoards(4))
+    const get = store.getState
+    get().editor.switchBoard(1)
+    // East of board 1 with doorways: board 1's east wall opens (rows 12-14 at x 60).
+    expect(addLinkedBoard(get, 1, EXIT_EAST, { doorway: true }).ok).toBe(true)
+    get().history.undo()
+    expect(get().editor.boardIndex).toBe(1)
+    expect(get().view.flash).toMatchObject({ boardIndex: 1, rect: { x: 60, y: 12, w: 1, h: 3 } })
+  })
+})
+
+describe('later non-undoable meta edits survive undo / redo of a board operation (ba-2)', () => {
+  const B1 = 'v|P-PASS-3|warn|1|1|20,10'
+  const B2 = 'v|S-X|warn|2|1|5,5'
+
+  it('ignored findings, suppressions and map positions made after the operation stay, renumbered', () => {
+    const store = storeWith(worldWithBoards(4))
+    const get = store.getState
+    get().editor.switchBoard(1)
+    expect(addLinkedBoard(get, 1, EXIT_EAST).ok).toBe(true)
+    // After the insert at 2, the old board 2 is board 3.
+    const B2after = 'v|S-X|warn|3|1|5,5'
+    get().validation.ignore(B1)
+    get().validation.ignore(B2after)
+    get().doc.setMeta((m) => ({ ...m, suppressions: ['oop:3:1:L65:abc'], atlasPositions: { 2: { x: 999, y: 999 }, 3: { x: 5, y: 6 } }, favourites: [E.LION] }))
+    get().history.undo()
+    expect(get().doc.world.boards).toHaveLength(4)
+    const m = get().doc.meta
+    expect([...m.ignoredDiagnostics].sort()).toEqual([B1, B2].sort())
+    expect(m.suppressions).toEqual(['oop:2:1:L65:abc'])
+    expect(m.atlasPositions).toEqual({ 2: { x: 5, y: 6 } })
+    expect(m.favourites).toEqual([E.LION])
+    get().history.redo()
+    const r = get().doc.meta
+    expect([...r.ignoredDiagnostics].sort()).toEqual([B1, B2after].sort())
+    expect(r.suppressions).toEqual(['oop:3:1:L65:abc'])
+    expect(r.atlasPositions).toEqual({ 2: { x: 999, y: 999 }, 3: { x: 5, y: 6 } })
+  })
+
+  it('an unignore made after the operation stays; the deleted board’s own entries come back with it', () => {
+    const store = storeWith(worldWithBoards(4))
+    const get = store.getState
+    get().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [B1, 'v|S-Y|warn|3|1|7,7'], atlasPositions: { 2: { x: 1, y: 1 }, 3: { x: 2, y: 2 } } }))
+    expect(deleteBoardAt(get, 2).ok).toBe(true)
+    expect(get().doc.meta.atlasPositions).toEqual({ 2: { x: 2, y: 2 } })
+    get().validation.unignore(B1)
+    get().validation.unignore('v|S-Y|warn|2|1|7,7')
+    get().validation.ignore('v|S-Z|warn|2|1|8,8')
+    get().history.undo()
+    const m = get().doc.meta
+    expect(m.ignoredDiagnostics).toEqual(['v|S-Z|warn|3|1|8,8'])
+    expect(m.atlasPositions).toEqual({ 2: { x: 1, y: 1 }, 3: { x: 2, y: 2 } })
+    get().history.redo()
+    expect(get().doc.meta.ignoredDiagnostics).toEqual(['v|S-Z|warn|2|1|8,8'])
+  })
+
+  it('with no later edit, undo and redo restore the snapshots exactly', () => {
+    const store = storeWith(worldWithBoards(4))
+    const get = store.getState
+    get().doc.setMeta((m) => ({ ...m, ignoredDiagnostics: [B2, B1], atlasPositions: { 3: { x: 4, y: 4 } } }))
+    const before = get().doc.meta
+    deleteBoardAt(get, 2)
+    const after = get().doc.meta
+    get().history.undo()
+    expect(get().doc.meta.ignoredDiagnostics).toBe(before.ignoredDiagnostics)
+    expect(get().doc.meta.atlasPositions).toBe(before.atlasPositions)
+    get().history.redo()
+    expect(get().doc.meta.ignoredDiagnostics).toBe(after.ignoredDiagnostics)
+    expect(get().doc.meta.atlasPositions).toBe(after.atlasPositions)
   })
 })

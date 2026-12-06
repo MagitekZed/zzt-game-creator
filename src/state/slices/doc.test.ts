@@ -5,6 +5,8 @@ import { storeWith, tileAt, withTile, worldWithBoards } from '../testUtils'
 import { COALESCE_MS } from './history'
 import { HUD_EDIT_LOCKED, isEditLocked } from './docLock'
 import { selectIsBoardReadOnly, selectIsEditLocked } from '../selectors'
+import type { EditorMeta } from '../types'
+import { duplicateBoardAt } from '../../ui/boards/boardOps'
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
@@ -309,5 +311,93 @@ describe('multi-tab read-only lock (UI-SPEC §15.3)', () => {
     lockAs(store, 'owner')
     expect(store.getState().doc.apply('Paint 2', (w) => withTile(w, 0, 6, 5, E.SOLID, 0x0e))).toBe(true)
     expect(store.getState().history.past).toHaveLength(2)
+  })
+})
+
+describe('read-only tab: metadata edits (r1-5)', () => {
+  const lockAs = (store: ReturnType<typeof storeWith>, lock: 'owner' | 'readonly', currentKey: string | null = 'k') =>
+    store.setState((s) => ({ files: { ...s.files, lock, currentKey } }))
+
+  it('refuses the author metadata edits (Ignore, line suppressions, map layout, favourites, templates) with the lock HUD', () => {
+    const store = storeWith()
+    lockAs(store, 'readonly')
+    const m0 = store.getState().doc.meta
+    store.getState().validation.ignore('v|S-X|warn|1|2|3,4')
+    expect(store.getState().doc.meta).toBe(m0)
+    expect(store.getState().view.hud).toMatchObject({ text: HUD_EDIT_LOCKED, kind: 'refusal' })
+    store.getState().view.clearHud()
+    const edits: Array<(m: EditorMeta) => EditorMeta> = [
+      (m) => ({ ...m, suppressions: ['oop:1:2:L65:abc'] }),
+      (m) => ({ ...m, atlasPositions: { 1: { x: 999, y: 999 } } }),
+      (m) => ({ ...m, atlasPositions: {} }),
+      (m) => ({ ...m, favourites: [E.LION] }),
+      (m) => ({ ...m, elementTemplates: { [E.LION]: { cycle: 2, p1: 1, p2: 0, p3: 0, stepX: 0, stepY: 0 } } }),
+    ]
+    for (const fn of edits) {
+      expect(store.getState().doc.setMeta(fn)).toBe(false)
+      expect(store.getState().doc.meta).toBe(m0)
+      expect(store.getState().view.hud?.text).toBe(HUD_EDIT_LOCKED)
+      store.getState().view.clearHud()
+    }
+  })
+
+  it('lets volatile metadata through quietly, and allows everything once the tab owns the world', () => {
+    const store = storeWith()
+    lockAs(store, 'readonly')
+    expect(store.getState().doc.setMeta((m) => ({ ...m, recentElements: [E.GEM] }))).toBe(true)
+    expect(store.getState().doc.meta.recentElements).toEqual([E.GEM])
+    expect(store.getState().doc.setMeta((m) => ({ ...m, playtestOptions: null, origin: { fileName: 'A.ZZT', mode: 'clean' } }))).toBe(true)
+    expect(store.getState().doc.meta.origin.fileName).toBe('A.ZZT')
+    expect(store.getState().view.hud).toBeNull()
+    lockAs(store, 'owner')
+    store.getState().validation.ignore('v|S-X|warn|1|2|3,4')
+    expect(store.getState().doc.meta.ignoredDiagnostics).toEqual(['v|S-X|warn|1|2|3,4'])
+    expect(store.getState().doc.setMeta((m) => ({ ...m, atlasPositions: { 1: { x: 5, y: 6 } } }))).toBe(true)
+    expect(store.getState().doc.meta.atlasPositions).toEqual({ 1: { x: 5, y: 6 } })
+  })
+})
+
+describe('Home: the detached world does not change (r1-9)', () => {
+  it('apply and begin refuse quietly on Home and work again in the editor', () => {
+    const store = storeWith()
+    store.getState().view.setScreen('home')
+    const s0 = store.getState()
+    expect(s0.doc.apply('Paint', (w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))).toBe(false)
+    expect(store.getState().doc.begin('Draw')).toBe(false)
+    expect(store.getState().doc.txn).toBeNull()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      store.getState().doc.update((w) => withTile(w, 0, 6, 5, E.SOLID, 0x0e))
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+    const s1 = store.getState()
+    expect(s1.doc.world).toBe(s0.doc.world)
+    expect(s1.doc.rev).toBe(s0.doc.rev)
+    expect(s1.history.past).toHaveLength(0)
+    expect(s1.view.hud).toBeNull()
+    store.getState().view.setScreen('editor')
+    expect(store.getState().doc.apply('Paint', (w) => withTile(w, 0, 5, 5, E.SOLID, 0x0e))).toBe(true)
+  })
+
+  it("a toast action clicked after going Home (Duplicate board's 'Keep them') changes nothing; leaving the editor dismisses such toasts", () => {
+    let w = worldWithBoards(3)
+    const exits = w.boards[1].info.exits.slice()
+    exits[3] = 2
+    w = { ...w, boards: w.boards.map((b, i) => (i === 1 ? { ...b, info: { ...b.info, exits } } : b)) }
+    const store = storeWith(w)
+    store.getState().editor.switchBoard(1)
+    expect(duplicateBoardAt(store.getState, 1).ok).toBe(true)
+    const toast = store.getState().view.toasts.find((t) => t.actions?.some((a) => a.label === 'Keep them'))
+    const keep = toast?.actions?.find((a) => a.label === 'Keep them')?.run
+    expect(keep).toBeDefined()
+    store.getState().view.toast({ message: 'Deleted', actions: [{ label: 'Undo', commandId: 'edit.undo' }] })
+    store.getState().view.setScreen('home')
+    expect(store.getState().view.toasts.map((t) => t.message)).toEqual(['Deleted'])
+    const s0 = store.getState()
+    keep?.()
+    expect(store.getState().doc.world).toBe(s0.doc.world)
+    expect(store.getState().history.past).toHaveLength(s0.history.past.length)
   })
 })

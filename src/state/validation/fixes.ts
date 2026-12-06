@@ -227,9 +227,12 @@ export const UI_FIXES: readonly UiFix[] = Object.freeze([
     applies: (d, world) => d.rule === 'P-PASS-4' && passageForFinding(world, d) !== null,
     run({ get }, d) {
       let placed: { boardIndex: number; x: number; y: number } | null = null
+      // Whether the change ran: doc.apply refuses without running it in a read-only tab (its HUD says why).
+      let computed = false
       const ok = get().doc.apply(
         'Add matching passage',
         (w) => {
+          computed = true
           const r = addMatchingPassage(w, d)
           if (!r) return w
           placed = r.at
@@ -244,7 +247,7 @@ export const UI_FIXES: readonly UiFix[] = Object.freeze([
           message: `Added a matching passage at (${at.x}, ${at.y}) on board ${at.boardIndex}.`,
           actions: [{ label: 'Show', run: () => get().view.locate({ boardIndex: at.boardIndex, x: at.x, y: at.y }) }],
         })
-      } else if (!ok) {
+      } else if (!ok && computed) {
         get().view.toast({ kind: 'warning', message: 'There is no free cell for a passage on that board.' })
       }
       return ok

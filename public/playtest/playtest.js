@@ -59,9 +59,57 @@
   var TITLE_MARKER = { x: 62, y: 5, text: 'Pick a command:' };
   /** GAME.PAS › GamePlayLoop writes this at (64, 5) while play is paused; play always starts paused. */
   var PAUSE_MARKER = { x: 64, y: 5, text: 'Pausing...' };
+  /**
+   * GAME.PAS › GamePlayLoop › GameDrawSidebar writes this at (64, 7) for the
+   * player's sidebar only (GameStateElement = E_PLAYER); the title screen's
+   * sidebar (E_MONITOR) has " W " / " World:" there. Nothing overwrites it
+   * during play.
+   */
+  var PLAYER_SIDEBAR_MARKER = { x: 64, y: 7, text: ' Health:' };
+  /**
+   * GAME.PAS › SidebarClearLine(y) writes #179 at column 60 and 19 spaces at
+   * columns 61-79. During unpaused play sidebar rows 4 and 5 hold nothing
+   * else: the unpause branch of GamePlayLoop and every sidebar prompt end
+   * with SidebarClearLine(5) (SidebarPromptYesNo, SidebarPromptString,
+   * GameDebugPrompt).
+   */
+  var SIDEBAR_TEXT_X = 61;
+  var SIDEBAR_BLANK = '                   ';
+  /**
+   * GAME.PAS › PromptString draws this arrow (#31) on the row above its input.
+   * The '?' prompt (GameDebugPrompt, PromptString at (63, 5)) leaves sidebar
+   * row 5 blank while its input is empty; the arrow at (63, 4) gives it away.
+   */
+  var PROMPT_ARROW = '\x1F';
+  /**
+   * TXTWIND.PAS › TextWindowInit(5, 3, 50, 18) (ZZT.PAS): the frame lines
+   * #198#209 + 45 x #205 + #209#181 (top) and #198#207 ... #207#181 (bottom).
+   */
+  var WINDOW_LINE = new Array(46).join('\xCD');
+  var WINDOW_TOP = '\xC6\xD1' + WINDOW_LINE + '\xD1\xB5';
+  var WINDOW_BOTTOM = '\xC6\xCF' + WINDOW_LINE + '\xCF\xB5';
+  /**
+   * Modal frames that take every key while they are open:
+   * - an open text window (TXTWIND.PAS › TextWindowDrawOpen: top at
+   *   TextWindowY = 3, bottom at TextWindowY + TextWindowHeight = 21):
+   *   scrolls, object messages, help, the about screen, high scores, file lists;
+   * - GAME.PAS › PopupPromptString (the high-score name prompt), rows 18-23 at x = 3.
+   */
+  var MODAL_FRAMES = [
+    [{ x: 5, y: 3, text: WINDOW_TOP }, { x: 5, y: 21, text: WINDOW_BOTTOM }],
+    [{ x: 3, y: 18, text: WINDOW_TOP }, { x: 3, y: 23, text: WINDOW_BOTTOM }]
+  ];
   var PROBE_INTERVAL_MS = 100;
-  /** Wall-clock interval of the paused-state watcher (zgc:paused). */
+  /** Wall-clock interval of the game-state watcher (zgc:paused). */
   var PAUSE_WATCH_MS = 250;
+  /**
+   * Unpaused play is reported once the screen has shown it for this much
+   * emulated time. GamePlayLoop draws the player's sidebar with a clear row 5
+   * and runs the board transition before its first pass writes "Pausing...",
+   * and a game that ends shows the same until the title sidebar is drawn;
+   * those moments are not play. Every other state is reported at once.
+   */
+  var PLAYING_SETTLE_MS = 200;
   /** Emulated time to wait for the title screen, then for "Pausing..." after P. */
   var TITLE_WAIT_MS = 10000;
   var PLAY_WAIT_MS = 10000;
@@ -242,9 +290,12 @@
     var keyQueue = [];
     var keyBusy = false;
     var lastFocused = null;
-    /** Last paused state reported with zgc:paused (null = none reported yet). */
-    var lastPaused = null;
-    /** zgc:started has been posted (auto play): paused-state reports follow it, never precede it. */
+    /** Last game state reported with zgc:paused (null = none reported yet). */
+    var lastGameState = null;
+    /** Emulated-time stopwatch of a 'playing' screen not reported yet (see PLAYING_SETTLE_MS), or null. */
+    var playingLap = null;
+    var playingFor = 0;
+    /** zgc:started has been posted (auto play): game-state reports follow it, never precede it. */
     var startedPosted = false;
     var watchdog = null;
     var keyInjectionReported = false;
@@ -521,7 +572,7 @@
       });
       notifyFocusChange();
       pumpKeys();
-      watchPaused();
+      watchGameState();
       if (options.autoPlay) scheduleAutoPlay(options.pDelayMs);
     }
 
@@ -577,31 +628,75 @@
       }
     }
 
-    // --- Paused state --------------------------------------------------------------
+    // --- Game state ----------------------------------------------------------------
 
     /**
-     * Reports ZZT's paused state whenever it changes (zgc:paused). GAME.PAS ›
-     * GamePlayLoop writes "Pausing..." at (64, 5) on every pass while
-     * GamePaused is set and clears the line when a direction unpauses it, so
-     * the marker also catches what host-side key events cannot see: P during
-     * play, a passage or the zap restart (GAME.PAS, ELEMENTS.PAS set
-     * GamePaused). Runs only while the screen can be read.
+     * What ZZT is doing, read from the emulated screen; null when it cannot be read.
+     * - 'busy': a text window or the high-score name prompt is open (MODAL_FRAMES).
+     * - 'paused': "Pausing..." at (64, 5): GamePlayLoop writes it on every pass
+     *   while GamePaused is set, so it also catches what host-side key events
+     *   cannot see (P during play, a passage, the zap restart).
+     * - 'title': "Pick a command:" at (62, 5), also after a game ends.
+     * - 'playing': the player's sidebar is up (PLAYER_SIDEBAR_MARKER), sidebar
+     *   row 5 is clear (the unpause branch and every prompt leave it so) and no
+     *   prompt arrow is on row 4.
+     * - 'busy' for anything else: a sidebar prompt ("End this game?" and
+     *   "Quit ZZT?" at (63, 5), the save-game name, the '?' prompt),
+     *   "Loading....." / "Saving...", the title screen's game-speed slider.
      */
-    function watchPaused() {
+    function readGameState() {
+      var row5 = readScreenText(SIDEBAR_TEXT_X, 5, SIDEBAR_BLANK.length);
+      var row4 = readScreenText(SIDEBAR_TEXT_X, 4, SIDEBAR_BLANK.length);
+      if (row5 === null || row4 === null) return null;
+      for (var i = 0; i < MODAL_FRAMES.length; i++) {
+        if (screenShows(MODAL_FRAMES[i][0]) && screenShows(MODAL_FRAMES[i][1])) return 'busy';
+      }
+      if (screenShows(PAUSE_MARKER)) return 'paused';
+      if (screenShows(TITLE_MARKER)) return 'title';
+      if (screenShows(PLAYER_SIDEBAR_MARKER) && row5 === SIDEBAR_BLANK && row4.indexOf(PROMPT_ARROW) < 0) {
+        return 'playing';
+      }
+      return 'busy';
+    }
+
+    function reportGameState(gameState) {
+      if (gameState === lastGameState) return;
+      // Nothing to report until play has started: GameTitleLoop starts play paused (P and R set GamePaused).
+      if (lastGameState === null && gameState !== 'paused') return;
+      lastGameState = gameState;
+      post({ type: 'zgc:paused', paused: gameState !== 'playing', state: gameState });
+    }
+
+    /**
+     * Reports what ZZT is doing whenever it changes (zgc:paused; see
+     * readGameState). `paused` is true unless ZZT is in unpaused play with
+     * no prompt or window open, so keys typed for the game (cheats) are only
+     * sent when ElementPlayerTick reads them. Runs only while the screen can
+     * be read.
+     */
+    function watchGameState() {
       if (state !== 'running') return;
-      if (readScreenText(PAUSE_MARKER.x, PAUSE_MARKER.y, PAUSE_MARKER.text.length) === null) return;
-      if (options.autoPlay && !startedPosted) {
-        // Auto play confirms the start itself (zgc:started); report the paused state after it.
-        env.setTimeout(watchPaused, PAUSE_WATCH_MS);
-        return;
+      var gameState = readGameState();
+      if (gameState === null) return;
+      // Auto play confirms the start itself (zgc:started); report the game state after it.
+      if (!options.autoPlay || startedPosted) {
+        if (gameState !== 'playing') {
+          playingLap = null;
+          reportGameState(gameState);
+        } else if (lastGameState !== 'playing') {
+          if (playingLap === null) {
+            playingLap = emulatedStopwatch();
+            playingFor = 0;
+          } else {
+            playingFor += playingLap(PAUSE_WATCH_MS);
+          }
+          if (playingFor >= PLAYING_SETTLE_MS) {
+            playingLap = null;
+            reportGameState(gameState);
+          }
+        }
       }
-      var paused = screenShows(PAUSE_MARKER);
-      if (paused !== lastPaused) {
-        // Nothing to report until the game has been paused once (the title screen is not "unpaused play").
-        if (lastPaused !== null || paused) post({ type: 'zgc:paused', paused: paused });
-        lastPaused = paused;
-      }
-      env.setTimeout(watchPaused, PAUSE_WATCH_MS);
+      env.setTimeout(watchGameState, PAUSE_WATCH_MS);
     }
 
     // --- Focus -----------------------------------------------------------------
@@ -859,8 +954,11 @@
       MAX_WALL_WAIT_MS: MAX_WALL_WAIT_MS,
       TITLE_MARKER: TITLE_MARKER,
       PAUSE_MARKER: PAUSE_MARKER,
+      PLAYER_SIDEBAR_MARKER: PLAYER_SIDEBAR_MARKER,
+      MODAL_FRAMES: MODAL_FRAMES,
       PROBE_INTERVAL_MS: PROBE_INTERVAL_MS,
       PAUSE_WATCH_MS: PAUSE_WATCH_MS,
+      PLAYING_SETTLE_MS: PLAYING_SETTLE_MS,
       TITLE_WAIT_MS: TITLE_WAIT_MS,
       PLAY_WAIT_MS: PLAY_WAIT_MS,
       TITLE_SETTLE_MS: TITLE_SETTLE_MS,

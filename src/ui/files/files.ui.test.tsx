@@ -19,12 +19,13 @@ import { SaveAsDialog } from './SaveAsDialog'
 import { SavDialog } from './SavDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { OpenController } from './OpenController'
+import { noticesBox } from './FileNotices'
 import { DropOverlay } from './DropOverlay'
 import { installDropListeners } from './dropState'
 
 function resetStore(): void {
   appStore.setState((s) => ({
-    files: { ...s.files, recent: [], currentKey: null, prompt: null, notices: [], recovery: null, ready: false, lastKey: null, snapshots: [], savedRev: null, savedWorld: null, savedAt: null, handle: null, lock: 'owner' },
+    files: { ...s.files, recent: [], currentKey: null, prompt: null, notices: [], recovery: null, ready: false, lastKey: null, snapshots: [], savedRev: null, savedWorld: null, savedAt: null, handle: null, lock: 'owner', unstoredKey: null },
     view: { ...s.view, dialogs: [], toasts: [], screen: 'home' },
   }))
 }
@@ -276,5 +277,107 @@ describe('OpenController, banners, prompts and drop (§15.3, §19)', () => {
     expect(screen.queryByTestId('DropOverlay')).toBeNull()
     expect(onDrop).toHaveBeenCalledWith(file)
     off()
+  })
+})
+
+describe('storage full (ba-1) and read-only tabs (r3-8)', () => {
+  it("the editor banner's Manage storage opens Settings › Storage and never leaves the world", async () => {
+    startTestPersistence(appStore)
+    act(() => appStore.getState().files.newWorld({ name: 'BAQUOTA' }))
+    act(() =>
+      appStore.setState((s) => ({
+        files: { ...s.files, notices: [{ id: 'storageFull', kind: 'storageFull', tone: 'block', message: '', action: 'save' }] },
+      })),
+    )
+    const { node } = withRegistry(<OpenController />)
+    render(node)
+    expect(screen.getByText('Browser storage is full — autosave paused. Save a .ZZT now.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Manage storage' }))
+    const s = appStore.getState()
+    expect(s.view.screen).toBe('editor')
+    expect(s.files.currentKey).not.toBeNull()
+    expect(s.view.dialogs.at(-1)).toMatchObject({ kind: 'settings', props: { section: 'storage' } })
+  })
+
+  it('Home says where the unstored changes are, and its Continue brings the document in memory back', async () => {
+    const { runtime, kv } = startTestPersistence(appStore)
+    await runtime.ready
+    act(() => appStore.getState().files.newWorld({ name: 'BAQUOTA' }))
+    await act(async () => {
+      await settle(10)
+      kv.failWritesWith = new DOMException('full', 'QuotaExceededError')
+      appStore.getState().doc.apply('Unstored', (w) => ({ ...w, boards: [...w.boards, w.boards[1]] }))
+      await runtime.autosave.flush()
+      await settle(5)
+      appStore.getState().view.setScreen('home')
+      await settle(10)
+    })
+    const edited = appStore.getState().doc.world
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    const banner = screen.getByTestId('StorageFullBanner')
+    expect(banner.textContent).toMatch(/Browser storage is full\. The latest changes to BAQUOTA are only in this tab/)
+    const card = screen.getByRole('region', { name: 'Continue where you left off' })
+    expect(card.textContent).toMatch(/latest changes only in this tab \(browser storage is full\)/)
+    expect(card.textContent).not.toMatch(/changes kept in this browser/)
+    fireEvent.click(screen.getByRole('button', { name: 'Manage storage' }))
+    expect(appStore.getState().view.dialogs.at(-1)).toMatchObject({ kind: 'settings', props: { section: 'storage' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue BAQUOTA' }))
+      await settle(10)
+    })
+    expect(appStore.getState().view.screen).toBe('editor')
+    expect(appStore.getState().doc.world).toBe(edited)
+    kv.failWritesWith = null
+  })
+
+  it('Version history disables Restore here in a read-only tab', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    act(() => appStore.getState().files.newWorld({ name: 'VERS' }))
+    await act(async () => {
+      await settle(5)
+      await appStore.getState().files.snapshotNow('Checkpoint')
+    })
+    act(() => appStore.setState((s) => ({ files: { ...s.files, lock: 'readonly' } })))
+    render(<VersionHistoryDialog dialog={dialog('versionHistory')} onClose={() => {}} />)
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restore as new world' }).getAttribute('aria-disabled')).not.toBe('true'))
+    const here = screen.getByRole('button', { name: 'Restore here' })
+    expect(here.getAttribute('aria-disabled') === 'true' || (here as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('banner placement (bb-10)', () => {
+  it('centres the banners in the canvas column, clear of the docks and the Code panel', () => {
+    // 1600 px window, left dock 0–392, Code panel from 1041: the well spans 392–1041.
+    expect(noticesBox({ left: 392, top: 88, width: 649, bottom: 868 }, 900, false)).toEqual({ centre: 717, room: 617, top: 96, bottom: 40 })
+    // Maximised Code panel: its tabs are at the top, so the banners sit at the bottom.
+    expect(noticesBox({ left: 48, top: 88, width: 1500, bottom: 868 }, 900, true)?.top).toBeNull()
+    expect(noticesBox({ left: 0, top: 0, width: 0, bottom: 0 }, 900, false)).toBeNull()
+  })
+
+  it('sets the measured box on the banner container', () => {
+    startTestPersistence(appStore)
+    act(() => appStore.getState().files.newWorld({ name: 'PLACE' }))
+    const well = document.createElement('div')
+    well.setAttribute('data-region', 'board')
+    well.getBoundingClientRect = () => ({ left: 392, top: 88, width: 649, height: 780, right: 1041, bottom: 868, x: 392, y: 88, toJSON: () => ({}) }) as DOMRect
+    document.body.appendChild(well)
+    try {
+      act(() =>
+        appStore.setState((s) => ({
+          files: { ...s.files, notices: [{ id: 'readonly', kind: 'readonly', tone: 'warning', message: '', action: 'takeLock' }] },
+        })),
+      )
+      const { node } = withRegistry(<OpenController />)
+      render(node)
+      const box = screen.getByTestId('FileNotices')
+      expect(box.style.getPropertyValue('--notices-centre')).toBe('717px')
+      expect(box.style.getPropertyValue('--notices-room')).toBe('617px')
+      expect(box.style.getPropertyValue('--notices-top')).toBe('96px')
+    } finally {
+      well.remove()
+    }
   })
 })

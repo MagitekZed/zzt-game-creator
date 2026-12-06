@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, Kbd, MenuButton } from '../primitives'
 import type { MenuEntry } from '../primitives'
-import { FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, WarningIcon } from '../icons'
+import { BlockerIcon, FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, WarningIcon } from '../icons'
 import { useCommandKeyLabel, useRegistryVersion, useRunCommand } from '../input'
 import { useCommandRegistry } from '../../state/commands'
 import { appStore, getState, useStore, useStoreShallow } from '../../state/store'
@@ -19,6 +19,7 @@ import type { RecentEntry } from '../../state/slices/files'
 import { clockTime, recentMeta, relativeTime } from './format'
 import { Cp437Box, HeroAttract } from './HeroAttract'
 import { WorldThumb } from './WorldThumb'
+import { openStorageSettings } from './FileNotices'
 import styles from './HomeScreen.module.css'
 
 const TUTORIAL_COMMAND = 'help.restartTutorial'
@@ -71,13 +72,57 @@ function RecoveryBanner() {
   )
 }
 
+/**
+ * §15.5 storage full, on Home too (ba-1): autosave is paused, and the world
+ * just left may have changes that exist only in this tab. Continue brings
+ * that document back (files.openRecent resumes it); Manage storage opens
+ * Settings › Storage.
+ */
+function StorageFullBanner({ run }: { readonly run: (id: string) => boolean }) {
+  const full = useStore((s) => s.files.notices.some((n) => n.kind === 'storageFull'))
+  const unstoredKey = useStore((s) => s.files.unstoredKey)
+  const unstoredName = useStore((s) => (s.files.unstoredKey ? s.files.recent.find((r) => r.id === s.files.unstoredKey)?.name || 'Untitled' : null))
+  if (!full && !unstoredKey) return null
+  return (
+    <div className={[styles.recovery, styles.storageFull].join(' ')} role="alert" data-testid="StorageFullBanner">
+      <BlockerIcon />
+      <span className={styles.recoveryText}>
+        {unstoredKey ? (
+          <>
+            Browser storage is full. The latest changes to <strong>{unstoredName}</strong> are only in this tab: continue it and save a .ZZT before you
+            open another world or close the tab.
+          </>
+        ) : (
+          'Browser storage is full — autosave is paused. Free some space, or save your worlds as .ZZT files.'
+        )}
+      </span>
+      <span className={styles.recoveryActions}>
+        {unstoredKey && (
+          <Button size="sm" variant="primary" onClick={() => void getState().files.openRecent(unstoredKey)}>
+            Continue {unstoredName}
+          </Button>
+        )}
+        <Button size="sm" onClick={() => openStorageSettings(run)}>
+          Manage storage
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+/** The Continue card's state line: where the latest changes are (ba-1: never "kept in this browser" when they could not be stored). */
+export function continueStateText(entry: RecentEntry, unstoredKey: string | null): string {
+  if (entry.id === unstoredKey) return 'latest changes only in this tab (browser storage is full)'
+  return entry.unsaved ? 'changes kept in this browser' : 'saved to a file'
+}
+
 function ContinueCard({ entry }: { readonly entry: RecentEntry }) {
+  const unstoredKey = useStore((s) => s.files.unstoredKey)
   return (
     <section className={styles.continue} aria-label="Continue where you left off">
       <WorldThumb thumb={entry.thumb} width={120} height={50} />
       <p className={styles.continueText}>
-        Continue <strong className={styles.mono}>{displayName(entry)}</strong> · edited {relativeTime(entry.editedAt)} ·{' '}
-        {entry.unsaved ? 'changes kept in this browser' : 'saved to a file'}
+        Continue <strong className={styles.mono}>{displayName(entry)}</strong> · edited {relativeTime(entry.editedAt)} · {continueStateText(entry, unstoredKey)}
       </p>
       <Button variant="primary" onClick={() => void getState().files.openRecent(entry.id)}>
         Continue
@@ -190,6 +235,7 @@ export function HomeScreen() {
     <div className={styles.home} data-testid="HomeScreen" data-scope="global">
       <div className={styles.container}>
         <RecoveryBanner />
+        <StorageFullBanner run={run} />
         {storage === 'memory' && (
           <p className={styles.storageNote} role="note">
             This browser isn't letting the editor keep worlds (a private window?). Your work lasts only until this tab closes, so save .ZZT files.

@@ -41,6 +41,22 @@ describe('computePosition', () => {
     expect(sub.availableHeight).toBe(800 - 16)
   })
 
+  it('minY keeps the box below a top bar in every placement (tip cards never cover Play, r4-6)', () => {
+    const card = { width: 300, height: 142 }
+    // A zero rect at the window's corner (an unmounted anchor) with a top placement: flipped, then clamped.
+    const corner = computePosition({ x: 0, y: 0, width: 0, height: 0 }, card, viewport, { placement: 'top-start', offset: 8, minY: 44 })
+    expect(corner.y).toBeGreaterThanOrEqual(44)
+    // No room above the bar's bottom: flips below, never above it.
+    const high = computePosition({ x: 400, y: 120, width: 40, height: 20 }, card, viewport, { placement: 'top-start', offset: 8, minY: 44 })
+    expect(high.side).toBe('bottom')
+    // A side placement is clamped below the bar too.
+    const side = computePosition({ x: 400, y: 10, width: 40, height: 20 }, card, viewport, { placement: 'right-start', offset: 8, minY: 44 })
+    expect(side.y).toBe(44)
+    expect(side.availableHeight).toBe(800 - 44 - 8)
+    // Without minY the padding is the limit, as before.
+    expect(computePosition({ x: 400, y: 10, width: 40, height: 20 }, card, viewport, { placement: 'right-start', offset: 8 }).y).toBe(10)
+  })
+
   it('centres tooltips and reports the transform origin', () => {
     const r = computePosition(anchor, { width: 40, height: 20 }, viewport, { placement: 'top', offset: 8 })
     expect(r).toMatchObject({ x: 120, y: 72, side: 'top', align: 'center' })

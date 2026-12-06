@@ -304,6 +304,15 @@ export function elementLabel(element: number): string {
   return entryFor(element)?.label ?? getElement(element).displayName
 }
 
+/**
+ * The Unsafe-element confirmation (Expert, §9.1): the element's own catalog
+ * note, or a generic line, plus "Place anyway?". The palette's confirmation
+ * and the board's drop confirmation (DropConfirmPopover) both show it.
+ */
+export function unsafeConfirmText(element: number): string {
+  return `${entryFor(element)?.note ?? `${elementLabel(element)} is not meant to be placed on a board.`} Place anyway?`
+}
+
 export interface PaletteGroup {
   /** Stable id (DOM ids, React keys). */
   readonly id: string

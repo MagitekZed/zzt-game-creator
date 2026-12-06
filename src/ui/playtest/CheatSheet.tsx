@@ -68,10 +68,15 @@ function useTypeIt(): TypeItState {
     const cheat = pt.cheat
     let disabledReason: string | null = null
     if (pt.status === 'error' || pt.stopping || pt.run === null) disabledReason = 'The game is not running.'
+    // ZZT is back on its title screen (the game ended, r3-3).
+    else if (pt.gameState === 'title') disabledReason = 'The game is on the title screen: press P to play.'
     else if (pt.step !== 'playing') disabledReason = 'Works once the game is playing.'
+    // Before the busy check: the '?' prompt that Type it opens itself reads as 'busy'.
+    else if (cheat !== null) disabledReason = `Typing ${cheat.text}…`
+    // A sidebar prompt ("End this game?", a save name) or a window is open: typed keys would answer it (r3-4).
+    else if (pt.gameState === 'busy') disabledReason = 'ZZT is asking a question or showing a window: finish it in the game first.'
     // The screen-read paused state when known (P, passages and zaps pause again), else the first direction key.
     else if (pt.gamePaused ?? !pt.gameKeyPressed) disabledReason = 'ZZT is paused: press an arrow key in the game first.'
-    else if (cheat !== null) disabledReason = `Typing ${cheat.text}…`
     return {
       disabledReason,
       activeText: cheat?.text ?? null,

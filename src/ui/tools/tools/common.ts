@@ -20,6 +20,7 @@ import { E } from '../../../core/elements'
 import { statAt } from '../../../core/ops'
 import { tileIndex } from '../../../core/model'
 import type { ToolId } from '../../../state/types'
+import { revealRightDock } from '../../shell/dockAccess'
 import { commitFloatChecked } from '../selectionService'
 import type { GetState } from '../shared'
 import { currentBoard, guard } from '../shared'
@@ -75,12 +76,19 @@ export function openCodeAt(get: GetState, x: number, y: number): boolean {
   return true
 }
 
-/** Ctrl+click: move the cursor there and inspect (§4.6). */
-export function inspectCell(get: GetState, x: number, y: number): void {
+/**
+ * Ctrl+click: move the cursor there and inspect (§4.6). `reveal` (Ctrl+click,
+ * the context menu's Inspect) also shows the inspector: below 1280 px it opens
+ * the right flyout (r5-9). While the Code panel is open it stays (Ctrl+click
+ * is its Follow selection gesture, §11.1), and the Tile tab shows the cell when
+ * it closes. Select-tool clicks inspect without revealing.
+ */
+export function inspectCell(get: GetState, x: number, y: number, opts: { readonly reveal?: boolean } = {}): void {
   const s = get()
   s.editor.setCursor(x, y)
   get().editor.inspect({ boardIndex: s.editor.boardIndex, x, y })
   get().view.setLayout({ rightTab: 'tile', rightCollapsed: false })
+  if (opts.reveal === true && !get().code.panelOpen) revealRightDock(get)
 }
 
 /** Pick the tile (and stat template) into the brush; Shift: colour only (§7.7). */
@@ -152,7 +160,7 @@ export function withCommon(m: ToolModule, delegates: { eraser: () => ToolModule 
         const count = clickCountOf(ev)
         if (ev.ctrl && !ev.alt) {
           if (count >= 2 && openCodeAt(get, ev.cell.x, ev.cell.y)) return
-          if (ev.inside) inspectCell(get, ev.cell.x, ev.cell.y)
+          if (ev.inside) inspectCell(get, ev.cell.x, ev.cell.y, { reveal: true })
           return
         }
         if (get().editor.float) {

@@ -21,6 +21,7 @@ import { renderTile } from './glyphs'
 import { MODE_HINTS, emptyMessage, paletteItems, parseQuery } from './palette'
 import type { PaletteIcon, PaletteItem, PaletteMode } from './palette'
 import { shellStore, useShell } from './shellStore'
+import { isChunkLoadError, showChunkErrorToast } from './chunkErrors'
 import { loadHelpSearch, useHelpSearchReady } from './helpSearch'
 import styles from './CommandPalette.module.css'
 
@@ -132,7 +133,10 @@ function PaletteSurface({ initial, base }: { initial: string; base: 'commands' |
   // '?' help topics arrive with the help search chunk (q-2): start loading it with the palette, re-list when it lands.
   const helpReady = useHelpSearchReady()
   useEffect(() => {
-    void loadHelpSearch().catch(() => undefined)
+    // Without it '?' lists only the Help commands: say why and offer Reload (r4-1).
+    void loadHelpSearch().catch((error: unknown) => {
+      if (isChunkLoadError(error)) showChunkErrorToast(appStore)
+    })
   }, [])
   const { mode, items } = useMemo(
     () => paletteItems({ registry, state: appStore.getState(), preset, recent: recentCommands() }, text, base),

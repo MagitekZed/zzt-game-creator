@@ -268,7 +268,7 @@ export function labelItems(world: World, boardIndex: number, term: string): Pale
         icon: 'label',
         action: {
           type: 'locate',
-          target: { boardIndex, x: p.stat.x, y: p.stat.y, statIndex: p.statIndex, code: { statIndex: p.statIndex, line: l.line } },
+          target: { boardIndex, x: p.stat.x, y: p.stat.y, statIndex: p.statIndex, code: { statIndex: p.statIndex, line: l.line + 1, col: 1 } },
         },
         score,
       })

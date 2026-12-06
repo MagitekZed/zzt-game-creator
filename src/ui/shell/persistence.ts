@@ -13,7 +13,7 @@
 import { appStore } from '../../state/store'
 import type { AppStore } from '../../state/store'
 import { installPrefsPersistence } from '../../state/slices/prefs'
-import type { PrefsPersistenceOptions, PrefsState } from '../../state/slices/prefs'
+import type { LayoutPrefs, PrefsPersistenceOptions, PrefsState } from '../../state/slices/prefs'
 import type { OverlayFlags } from '../../state/types'
 import { prefersReducedMotion } from '../styles/tokens'
 
@@ -25,13 +25,20 @@ export function motionReduced(p: Pick<PrefsState, 'reducedMotion'>): boolean {
 }
 
 /**
- * Overlay flags implied by prefs: the defaults, rulers, blink (Still under
- * reduced motion), and Stats under tiles, which is on in Expert mode unless
- * the user chose a default for it (§5.3 "Off (On in Expert)").
+ * Overlay flags implied by prefs: the defaults, rulers, blink (Auto: Still
+ * under reduced motion; an explicit Animate or Still is honoured, ba-5), and
+ * Stats under tiles, which is on in Expert mode unless the user chose a
+ * default for it (§5.3 "Off (On in Expert)").
  */
 export function overlaysFromPrefs(p: PrefsState): Partial<OverlayFlags> {
-  const blink: OverlayFlags['blink'] = p.defaultOverlays.blink ?? (p.blink === 'still' || motionReduced(p) ? 'still' : 'animate')
+  const blink: OverlayFlags['blink'] = p.defaultOverlays.blink ?? blinkFromPrefs(p)
   return { ...p.defaultOverlays, rulers: p.defaultOverlays.rulers ?? p.rulers, blink, statsUnder: p.defaultOverlays.statsUnder ?? p.experience === 'expert' }
+}
+
+/** The board blink the Blink setting means now: Auto follows reduced motion (§22 "Still under reduced motion (overridable)"). */
+export function blinkFromPrefs(p: Pick<PrefsState, 'blink' | 'reducedMotion'>): 'animate' | 'still' {
+  if (p.blink === 'auto') return motionReduced(p) ? 'still' : 'animate'
+  return p.blink
 }
 
 /** §21 UI scale: the font tokens multiply by --ui-scale on <html> (board zoom is independent). */
@@ -41,6 +48,9 @@ export function applyUiScale(p: Pick<PrefsState, 'uiScale'>): void {
   if (p.uiScale === 1) root.style.removeProperty('--ui-scale')
   else root.style.setProperty('--ui-scale', String(p.uiScale))
 }
+
+/** view.layout fields persisted as they are in prefs.layout (the drawer height is nested). */
+const LAYOUT_PREF_KEYS = ['leftWidth', 'rightWidth', 'codeWidth', 'leftCollapsed', 'rightCollapsed', 'brushCollapsed'] as const
 
 /** prefs.layout → view.layout (start-up). */
 export function applyLayoutPrefs(store: AppStore): void {
@@ -73,19 +83,16 @@ export function installShellPersistence(store: AppStore, opts: PrefsPersistenceO
   applyLayoutPrefs(store)
   store.getState().view.setOverlays(overlaysFromPrefs(store.getState().prefs))
 
-  // view.layout sizes → prefs.layout (persisted).
+  // view.layout sizes → prefs.layout (persisted). Only the sizes this change touched: the other
+  // fields may hold another tab's newer values (cross-tab prefs, r4-8), which a tab switch or
+  // Focus mode here must not revert.
   const stopLayout = store.subscribe(
     (s) => s.view.layout,
-    (l) => {
-      store.getState().prefs.setLayoutPrefs({
-        leftWidth: l.leftWidth,
-        rightWidth: l.rightWidth,
-        codeWidth: l.codeWidth,
-        leftCollapsed: l.leftCollapsed,
-        rightCollapsed: l.rightCollapsed,
-        brushCollapsed: l.brushCollapsed,
-        drawerHeight: l.drawer.height,
-      })
+    (l, prev) => {
+      const patch: { -readonly [K in keyof LayoutPrefs]?: LayoutPrefs[K] } = {}
+      for (const k of LAYOUT_PREF_KEYS) if (l[k] !== prev[k]) (patch as Record<string, unknown>)[k] = l[k]
+      if (l.drawer.height !== prev.drawer.height) patch.drawerHeight = l.drawer.height
+      if (Object.keys(patch).length > 0) store.getState().prefs.setLayoutPrefs(patch)
     },
   )
   // Settings that change overlays now (not only at the next start).

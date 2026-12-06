@@ -257,7 +257,10 @@ export function BoardInfoPanel({ boardIndex: explicit }: BoardInfoPanelProps) {
               valueText={`${budget.stats - 1} of ${budget.maxStats - 1} active tiles, plus the player`}
             />
           </div>
-          <p className={shared.caption}>ZZT refuses to load a board over 20,000 bytes; a board holds 150 active tiles plus the player.</p>
+          <p className={shared.caption}>
+            {/* B-SIZE-1: WorldLoad reads any length (GAME.PAS); BoardClose copies the board into IoTmpBuf, array[0..19999] (GAMEVARS.PAS). */}
+            A board must fit in 20,000 bytes: ZZT loads a bigger one, but overruns its 20,000-byte buffer the first time it leaves or saves that board, which usually crashes the game. A board holds 150 active tiles plus the player.
+          </p>
         </Section>
 
         {isCurrent && (duplicateId || exportId || importId || clearId || deleteId) && (

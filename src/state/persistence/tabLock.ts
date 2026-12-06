@@ -15,6 +15,9 @@
  * - ping {key, from, nonce}: "is any live tab showing key?" (crash recovery
  *   asks before treating a quiet heartbeat as a crash); every tab that has
  *   key open answers pong {key, from, to, nonce}, owner or read-only.
+ * - tabPing {key: 'tab:<id>', from, to: <id>, nonce}: "is tab <id> still
+ *   alive?" (crash detection asks about a recent heartbeat record whose tab
+ *   didn't exit cleanly, r3-6); that tab answers pong, wherever it is.
  */
 
 export interface ChannelLike {
@@ -34,6 +37,7 @@ type LockMessage =
   | { readonly t: 'yielded'; readonly key: string; readonly from: string; readonly to: string }
   | { readonly t: 'ping'; readonly key: string; readonly from: string; readonly nonce: number }
   | { readonly t: 'pong'; readonly key: string; readonly from: string; readonly to: string; readonly nonce: number }
+  | { readonly t: 'tabPing'; readonly key: string; readonly from: string; readonly to: string; readonly nonce: number }
 
 export const LOCK_CHANNEL = 'zgc-world-locks'
 /** How long `take` waits for the old owner to flush before going ahead. */
@@ -144,6 +148,22 @@ export class TabLock {
    * tab does.
    */
   probe(key: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<boolean> {
+    return this.ask(key, timeoutMs, (nonce) => ({ t: 'ping', key, from: this.opts.tabId, nonce }))
+  }
+
+  /**
+   * Asks whether the tab `tabId` (another page of the app, Home or editor)
+   * is still alive. Resolves true when it answers, false after `timeoutMs`.
+   * Tab ids are new on every page load, so a crashed or reloaded tab never
+   * answers for its old id.
+   */
+  probeTab(tabId: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<boolean> {
+    if (tabId === this.opts.tabId) return Promise.resolve(true)
+    const key = `tab:${tabId}`
+    return this.ask(key, timeoutMs, (nonce) => ({ t: 'tabPing', key, from: this.opts.tabId, to: tabId, nonce }))
+  }
+
+  private ask(key: string, timeoutMs: number, message: (nonce: number) => LockMessage): Promise<boolean> {
     if (!this.channel) return Promise.resolve(false)
     const nonce = this.nextNonce++
     return new Promise<boolean>((resolve) => {
@@ -156,7 +176,7 @@ export class TabLock {
         resolve(alive)
       }
       this.probes.set(nonce, { key, finish })
-      this.post({ t: 'ping', key, from: this.opts.tabId, nonce })
+      this.post(message(nonce))
     })
   }
 
@@ -179,6 +199,11 @@ export class TabLock {
     if (data.t === 'pong') {
       const p = this.probes.get(data.nonce)
       if (data.to === me && p && p.key === data.key) p.finish(true)
+      return
+    }
+    if (data.t === 'tabPing') {
+      // This tab is alive, whatever world it shows (or Home).
+      if (data.to === me) this.post({ t: 'pong', key: data.key, from: me, to: data.from, nonce: data.nonce })
       return
     }
     if (data.key !== this.key) return

@@ -14,7 +14,9 @@
  * - `stopRun` collects saved games (*.SAV) from the emulator's RAM disk
  *   before the iframe goes away and offers them as downloads (§17.5). A
  *   restart (F5, Restart, retry) replaces the iframe too, so it collects and
- *   offers them first as well.
+ *   offers them first as well; a Stop or second restart during that read
+ *   shares it, so each save is offered once. Several saves download one per
+ *   click (one toast each), as browsers allow one download per click.
  */
 
 import { PlaytestSession } from '../../playtest/session'
@@ -109,6 +111,12 @@ export class PlaytestHost implements PlaytestDriver {
   private runId: number | null = null
   private sessionRunId = -1
   private removeGameKeyListener: (() => void) | null = null
+  /**
+   * The saved-game collection of the engine run now in the iframe: a second
+   * restart or a Stop while it is in flight (≤ savesTimeoutMs) reuses it, so
+   * each saved game is offered once per run (r3-10).
+   */
+  private collecting: { readonly session: SessionLike; readonly engineRun: number; readonly saves: Promise<SavedGameFile[]> } | null = null
 
   constructor(opts: PlaytestHostOptions) {
     this.store = opts.store
@@ -150,7 +158,11 @@ export class PlaytestHost implements PlaytestDriver {
       }),
       session.on('paused', (e) => {
         const run = this.ownRun(e.runId)
-        if (run !== null) this.store.getState().playtest.setGamePaused(run, e.paused)
+        if (run === null) return
+        // The page reads ZZT's state from the screen (r3-3): play, paused, a prompt or window, or the title screen (r3-4).
+        const state = (e as { readonly state?: unknown }).state
+        if (state === 'playing' || state === 'paused' || state === 'title' || state === 'busy') this.store.getState().playtest.setGameState(run, state)
+        else this.store.getState().playtest.setGamePaused(run, e.paused)
       }),
       session.on('error', (e) => {
         const run = this.ownRun(e.runId)
@@ -209,7 +221,11 @@ export class PlaytestHost implements PlaytestDriver {
       finish([])
       return
     }
-    void settleWithin(collectSavedGames(session), this.savesTimeoutMs, [] as SavedGameFile[]).then(finish)
+    // A restart may already be reading this run's saves: wait for it, and leave the offer to it.
+    const { saves, first } = this.collectSaves(session)
+    // ...and that restart must not start its new run once the read is done: the test is ending.
+    if (!first) this.runId = null
+    void saves.then((found) => finish(first ? found : []))
   }
 
   typeKeys(strokes: readonly KeyStroke[], onProgress: (delivered: number, total: number) => void): Promise<void> {
@@ -258,13 +274,28 @@ export class PlaytestHost implements PlaytestDriver {
       this.sessionRunId = -1 // the old run's events no longer count
       this.removeGameKeyListener?.()
       this.removeGameKeyListener = null
-      void settleWithin(collectSavedGames(session), this.savesTimeoutMs, [] as SavedGameFile[]).then((saves) => {
-        if (saves.length > 0) this.offerSaves(saves)
+      // A second restart (or F5 twice) within the window reuses the collection: the saves are offered once (r3-10).
+      const { saves, first } = this.collectSaves(session)
+      void saves.then((found) => {
+        if (first && found.length > 0) this.offerSaves(found)
         if (this.session === session && this.runId === run.id) this.startRun(session, run)
       })
       return
     }
     this.startRun(session, run)
+  }
+
+  /**
+   * Reads the saved games of the engine run now in `session`, once: `first`
+   * is true for the caller that started the read (it offers them); later
+   * callers for the same engine run share the result and offer nothing.
+   */
+  private collectSaves(session: SessionLike): { saves: Promise<SavedGameFile[]>; first: boolean } {
+    const c = this.collecting
+    if (c !== null && c.session === session && c.engineRun === session.runId) return { saves: c.saves, first: false }
+    const saves = settleWithin(collectSavedGames(session), this.savesTimeoutMs, [] as SavedGameFile[])
+    this.collecting = { session, engineRun: session.runId, saves }
+    return { saves, first: true }
   }
 
   private startRun(session: SessionLike, run: PlaytestRun): void {
@@ -319,27 +350,46 @@ export class PlaytestHost implements PlaytestDriver {
     }
   }
 
-  /** One toast for the games a run saved; its action downloads every one it mentions (bb-3). */
+  /**
+   * One toast for the games a run saved, naming them all (bb-3). Its action
+   * downloads one file per click (r3-11): browsers allow one download per
+   * click and ask (or refuse) before more, so several saves come one after
+   * another, each with its own toast that stays until it is used or dismissed.
+   */
   private offerSaves(saves: readonly SavedGameFile[]): void {
-    const view = this.store.getState().view
     const first = saves[0]
     const message =
       saves.length === 1
         ? `Your test saved a game (${first.name}). It is not kept after this playtest.`
         : `Your test saved ${saves.length} games (${saves.map((f) => f.name).join(', ')}). They are not kept after this playtest.`
-    view.toast({
+    this.offerSave(saves, 0, message, 12_000)
+  }
+
+  /** The toast that downloads save `i` and then offers the next one. */
+  private offerSave(saves: readonly SavedGameFile[], i: number, message: string, durationMs: number | null): void {
+    const f = saves[i]
+    const n = saves.length
+    this.store.getState().view.toast({
       kind: 'info',
       message,
-      durationMs: 12_000,
+      durationMs,
       actions: [
-        saves.length === 1
-          ? { label: `Download ${first.name}`, run: () => this.download(first.name, first.bytes) }
-          : {
-              label: `Download all (${saves.length})`,
-              run: () => {
-                for (const f of saves) this.download(f.name, f.bytes)
-              },
-            },
+        {
+          label: n === 1 ? `Download ${f.name}` : `Download ${f.name} (${i + 1} of ${n})`,
+          run: () => {
+            this.download(f.name, f.bytes)
+            const next = saves[i + 1]
+            if (next === undefined) return
+            // A new toast for the next file (its own click, so its own download). Sticky: the files are not kept anywhere else.
+            const rest = n - i - 1
+            this.offerSave(
+              saves,
+              i + 1,
+              `Downloaded ${f.name}. ${rest === 1 ? `One more saved game: ${next.name}.` : `${rest} more saved games: ${saves.slice(i + 1).map((x) => x.name).join(', ')}.`}`,
+              null,
+            )
+          },
+        },
       ],
     })
   }

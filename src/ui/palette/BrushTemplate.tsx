@@ -14,6 +14,7 @@
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { E, getElement } from '../../core/elements'
 import { bstrToUnicode } from '../../core/cp437'
+import { selectIsEditLocked } from '../../state/selectors'
 import { appStore, useStore } from '../../state/store'
 import { defaultStatTemplate } from '../../state/slices/editor'
 import type { Brush, StatTemplate } from '../../state/types'
@@ -88,11 +89,17 @@ export function codeLines(code: string): number {
   return parts[parts.length - 1] === '' ? parts.length - 1 : parts.length
 }
 
-/** Apply a template change: brush + remembered element template (without the program). */
+/**
+ * Apply a template change: brush + remembered element template (without the
+ * program). In a read-only tab only the brush changes: the remembered
+ * templates are the author's metadata (doc.setMeta would refuse each step
+ * of a slider with the lock HUD, r1-5).
+ */
 export function setBrushTemplate(next: StatTemplate): void {
   const s = appStore.getState()
   const b = s.editor.brush
   s.editor.setBrush({ ...b, stat: next }, 'template')
+  if (selectIsEditLocked(s)) return
   const remembered: StatTemplate = { cycle: next.cycle, p1: next.p1, p2: next.p2, p3: next.p3, stepX: next.stepX, stepY: next.stepY }
   s.doc.setMeta((m) => ({ ...m, elementTemplates: { ...m.elementTemplates, [b.element]: remembered } }))
 }
@@ -104,6 +111,7 @@ export function resetBrushTemplate(): void {
   const t = defaultStatTemplate(b.element)
   if (!t) return
   s.editor.setBrush({ ...b, stat: t }, 'template')
+  if (selectIsEditLocked(s)) return
   s.doc.setMeta((m) => {
     if (!(b.element in m.elementTemplates)) return m
     const rest = { ...m.elementTemplates }

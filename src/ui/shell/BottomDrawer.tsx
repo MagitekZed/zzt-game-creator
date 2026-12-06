@@ -6,15 +6,16 @@
  * WP1, FindView WP9 — a tab whose view does not exist is hidden).
  */
 
+import { Suspense } from 'react'
 import { useStore } from '../../state/store'
 import { appStore } from '../../state/store'
 import { DEFAULT_LAYOUT } from '../../state/slices/view'
 import type { DrawerTab } from '../../state/types'
 import { regionProps } from '../input/focus'
 import { Drawer, TabPanel, Tabs } from '../primitives'
-import { externalDrawerView, isDrawerTabAvailable } from './drawerTabs'
+import { PanelLoading } from '../primitives/PanelLoading'
+import { LazyHistoryView, externalDrawerView, isDrawerTabAvailable } from './drawerTabs'
 import { useWindowSize } from './hooks'
-import { HistoryView } from './HistoryView'
 import { clampDrawerHeight, isShortViewport, LIMITS } from './layout'
 import { RegionBoundary } from './RegionBoundary'
 import styles from './BottomDrawer.module.css'
@@ -34,10 +35,15 @@ export function drawerHeightFor(stored: number, windowHeight: number): number {
   return clampDrawerHeight(base, windowHeight)
 }
 
+/** The tab's view: each is a lazy chunk (r4-2), shown with a "Loading…" placeholder while it downloads. */
 function TabContent({ tab }: { tab: DrawerTab }) {
-  if (tab === 'history') return <HistoryView />
-  const View = externalDrawerView(tab)
-  return View ? <View /> : null
+  const View = tab === 'history' ? LazyHistoryView : externalDrawerView(tab)
+  if (!View) return null
+  return (
+    <Suspense fallback={<PanelLoading what={`the ${tab} tab`} testId="DrawerTabLoading" />}>
+      <View />
+    </Suspense>
+  )
 }
 
 export function BottomDrawer() {
@@ -84,7 +90,8 @@ export function BottomDrawer() {
       }}
     >
       <TabPanel tabsId={TABS_ID} value={current} selected className={styles.panel}>
-        <RegionBoundary name={`The ${current} tab`}>
+        {/* Keyed by tab: a failure in one view (or its chunk, r4-1) is not shown on the next. */}
+        <RegionBoundary key={current} name={`The ${current} tab`}>
           <TabContent tab={current} />
         </RegionBoundary>
       </TabPanel>

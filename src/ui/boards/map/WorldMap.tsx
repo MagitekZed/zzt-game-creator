@@ -16,8 +16,8 @@ import { MAX_BOARDS } from '../../../core/model'
 import type { World } from '../../../core/model'
 import { PALETTE_RGB } from '../../../core/elements'
 import { oppositeExit } from '../../../core/ops'
+import { selectIsEditLocked } from '../../../state/selectors'
 import { getState, useStore } from '../../../state/store'
-import { selectBoardSummaries } from '../../../state/validation/guards'
 import { focusRegion } from '../../input/focus'
 import { Badge, Button, ConfirmDialog, ContextMenu, IconButton, Tooltip, cx } from '../../primitives'
 import type { MenuEntry, Point } from '../../primitives'
@@ -27,7 +27,7 @@ import { BoardLinksDialog, TitleScreenDialog, addBoardAndRename, boardMenuItems,
 import { DIR_NAMES, addLinkedBoard, linkBoards, unlinkExit } from '../boardOps'
 import { boardLabel, formatBytes } from '../names'
 import { boardBudget } from '../../../core/validate'
-import { problemText } from '../problems'
+import { problemText, selectBoardProblemMap } from '../problems'
 import type { ProblemSummary } from '../problems'
 import {
   LABEL_H,
@@ -115,9 +115,11 @@ export function WorldMap() {
   const world = useStore((s) => s.doc.world)
   const worldId = useStore((s) => s.doc.worldId)
   const positions = useStore((s) => s.doc.meta.atlasPositions)
+  const editLocked = useStore(selectIsEditLocked)
   const current = useStore((s) => s.editor.boardIndex)
   // Every finding per board (validator, located world findings, code lint), ignored ones excluded (§13.4, §14.1).
-  const summaries = useStore(selectBoardSummaries)
+  // Blockers, errors and warnings per board (tidy-ups never make a dot, r3-2).
+  const summaries = useStore(selectBoardProblemMap)
   const [toggles, setToggles] = useState<Toggles>({ exits: true, passages: true, labels: true, problems: true })
   const [view, setView] = useState<ViewState>(() => savedViews.get(worldId) ?? { zoom: 1, panX: 24, panY: 24 })
   const [nodeDrag, setNodeDrag] = useState<{ board: number; x: number; y: number } | null>(null)
@@ -311,6 +313,11 @@ export function WorldMap() {
       viewportRef.current?.focus({ preventScroll: true })
       const node = nodesRef.current[board]
       if (!node) return
+      // A read-only tab can't move nodes (doc.setMeta refuses the position, r1-5): a press only selects.
+      if (selectIsEditLocked(getState())) {
+        selectBoard(board)
+        return
+      }
       const start = { x: e.clientX, y: e.clientY }
       let moved = false
       let last = { x: node.x, y: node.y }
@@ -475,7 +482,14 @@ export function WorldMap() {
           ))}
         </div>
         <span className={styles.sep} />
-        <Button size="sm" variant="ghost" icon={<RestartIcon />} onClick={() => getState().doc.setMeta((m) => ({ ...m, atlasPositions: {} }))} disabled={Object.keys(positions).length === 0} disabledReason="No board has been moved by hand">
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<RestartIcon />}
+          onClick={() => getState().doc.setMeta((m) => ({ ...m, atlasPositions: {} }))}
+          disabled={editLocked || Object.keys(positions).length === 0}
+          disabledReason={editLocked ? 'Read-only: this world is open in another tab' : 'No board has been moved by hand'}
+        >
           Re-layout
         </Button>
         <span className={styles.grow} />

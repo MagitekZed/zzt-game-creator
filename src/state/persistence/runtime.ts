@@ -15,7 +15,7 @@ import { AutosaveService, isUnsaved, savedSyncPatch } from './autosave'
 import type { AutosaveOptions } from './autosave'
 import { PROBE_TIMEOUT_MS, TabLock, defaultChannelFactory } from './tabLock'
 import type { ChannelFactory, LockState } from './tabLock'
-import { SessionTracker, collectCrashedSessions, defaultSessionStorage, readLastWorld } from './session'
+import { SessionTracker, collectSessions, defaultSessionStorage, forgetSession, readLastWorld } from './session'
 import type { StorageLike } from './session'
 import { supportsFileSystemAccess } from './fileAccess'
 
@@ -194,6 +194,7 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     attach(key) {
       detachedKey = null
       detachedWorldId = null
+      if (store.getState().files.unstoredKey !== null) setFiles(store, { unstoredKey: null })
       autosave.attach(key, null)
       lock.claim(key)
       session?.setWorld(key)
@@ -202,6 +203,10 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
       const s = store.getState()
       const key = s.files.currentKey
       await autosave.flush()
+      // The last write failed (e.g. storage full): the latest changes exist only in this tab's memory (ba-1).
+      // (A read-only tab never stores anything: the other tab has the latest copy.)
+      const after = store.getState()
+      const unstored = key !== null && s.files.lock === 'owner' && after.files.autosave.state === 'error' && after.doc.worldId === s.doc.worldId
       autosave.detach()
       if (key) {
         detachedKey = key
@@ -213,6 +218,7 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
         currentKey: null,
         // The world just left is the one to continue.
         lastKey: key ?? f.lastKey,
+        unstoredKey: unstored ? key : null,
         notices: f.notices.filter((n) => n.kind === 'storageFull' || n.kind === 'storageMemory'),
       }))
     },
@@ -243,6 +249,8 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
         }
         detachedKey = null
         detachedWorldId = null
+        // The document whose changes were only in memory is gone.
+        if (store.getState().files.unstoredKey !== null) setFiles(store, { unstoredKey: null })
       },
     ),
   )
@@ -257,8 +265,11 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
           void runtime.detach().then(() => s.files.refreshRecent())
         } else if (screen === 'editor' && s.files.currentKey === null && detachedKey !== null && s.doc.worldId === detachedWorldId) {
           const key = detachedKey
+          const unstored = s.files.unstoredKey === key
           setFiles(store, { currentKey: key })
           runtime.attach(key)
+          // Changes the last autosave couldn't store (storage full): try again now (ba-1).
+          if (unstored) void autosave.writeNow()
         }
       },
     ),
@@ -340,7 +351,7 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
   autosave.start()
 
   // Load Home data.
-  const crashed = storage ? collectCrashedSessions(storage, now()) : []
+  const collected = storage ? collectSessions(storage, now()) : { crashed: [], maybe: [] }
   const lastKey = readLastWorld(storage)
   session?.start()
   if (session && typeof document !== 'undefined' && events !== null && typeof window !== 'undefined' && events === window) {
@@ -356,6 +367,16 @@ export function startPersistence(store: AppStore, deps: PersistenceDeps = {}): P
     } catch (e) {
       if (isQuotaError(e)) recent = []
     }
+    // r3-6: a recent record whose tab doesn't answer belongs to a tab that crashed moments ago ("Aw, Snap" → Reload,
+    // a session restore): report it now and forget it, so it never turns up later for an unrelated session.
+    const gone = await Promise.all(collected.maybe.map(async (m) => ((await lock.probeTab(m.tabId, runtime.probeMs)) ? null : m)))
+    const crashed = [...collected.crashed]
+    for (const m of gone) {
+      if (!m) continue
+      if (storage) forgetSession(storage, m.tabId)
+      crashed.push({ key: m.key, beat: m.beat })
+    }
+    crashed.sort((a, b) => b.beat - a.beat)
     let recovery: RootState['files']['recovery'] = null
     for (const c of crashed) {
       const summary = recent.find((x) => x.id === c.key)

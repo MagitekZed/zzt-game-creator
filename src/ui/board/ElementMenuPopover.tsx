@@ -27,6 +27,7 @@ import { Glyph, Kbd, Popover } from '../primitives'
 import type { AnchorProp, VirtualAnchor } from '../primitives'
 import type { PaletteCategory } from '../palette/catalog'
 import { paletteStore } from '../palette/paletteStore'
+import { revealLeftDock } from '../shell/dockAccess'
 import { boardUiStore } from './boardUiStore'
 import { MENU_INFO, categoryForFunctionKey, elementMenuEntries, entryForKey, previewGlyph } from './elementMenu'
 import type { ElementMenuEntry, MenuCategory } from './elementMenu'
@@ -52,20 +53,32 @@ export const PALETTE_CATEGORY_FOR_MENU: Readonly<Record<MenuCategory, PaletteCat
   [CATEGORY_TERRAIN]: 'terrain',
 })
 
+/** Frames "More…" waits for the element list to mount (the left flyout opens a frame or two later). */
+const PALETTE_FOCUS_FRAMES = 6
+
 /**
  * F-menu footer "More…": open the Elements tab of the left dock on the
  * menu's own category (clearing a search that would hide it) and move focus
- * to the element list once it has rendered.
+ * to the element list once it has rendered. The dock is revealed like the
+ * brush chip, Shift+B and '/' do (ux-3, r5-8): un-collapsed, out of Focus
+ * mode, and as the shell's left flyout below 1280 px or while the Code
+ * panel squeezes the canvas.
  */
 export function openPaletteCategory(category: MenuCategory): void {
   const ps = paletteStore.getState()
   ps.setQuery('')
   ps.setCategory(PALETTE_CATEGORY_FOR_MENU[category])
-  appStore.getState().view.setLayout({ leftTab: 'elements', leftCollapsed: false })
+  const get = appStore.getState
+  if (get().view.layout.leftTab !== 'elements') get().view.setLayout({ leftTab: 'elements' })
+  revealLeftDock(get)
   if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return
-  requestAnimationFrame(() => {
-    document.querySelector<HTMLElement>('[data-region="leftDock"] [role="listbox"]')?.focus()
-  })
+  let frames = 0
+  const focusList = (): void => {
+    const list = document.querySelector<HTMLElement>('[data-region="leftDock"] [role="listbox"]')
+    if (list) list.focus()
+    else if (++frames < PALETTE_FOCUS_FRAMES) requestAnimationFrame(focusList)
+  }
+  requestAnimationFrame(focusList)
 }
 
 function isEditableTarget(ev: KeyEventLike): boolean {

@@ -130,7 +130,7 @@
 
 .chipIndex {
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
 }
 
@@ -379,7 +379,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-scale));
 }
 
 .struck {
@@ -389,7 +389,7 @@
 
 .count {
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
 }
 
@@ -477,7 +477,7 @@
 
 .problemLine {
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
 }
 
@@ -498,7 +498,7 @@
 
 .ruleChip {
   font: var(--t-mono);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-scale));
   color: var(--text-3);
 }
 
@@ -552,7 +552,7 @@
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-panel);
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
@@ -672,7 +672,7 @@
 .refsLine {
   flex: none;
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
   width: 56px;
 }
@@ -774,7 +774,7 @@
 
 .pickLine {
   font: var(--t-mono);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale));
   color: var(--text-3);
 }
 

@@ -141,16 +141,40 @@ export interface ZgcStartedMessage {
 }
 
 /**
- * ZZT's paused state changed (bb-4): the page watches GAME.PAS ›
- * GamePlayLoop's "Pausing..." sidebar text at (64, 5), written on every pass
- * while GamePaused is set and cleared when a direction unpauses play. Sent
- * only when the screen can be read, on each change, and (auto play) never
- * before `zgc:started`. Catches pauses key events cannot see: P during play,
- * a passage, the zap restart.
+ * What ZZT is doing, as the playtest page reads it from the emulated screen
+ * (bb-4, r3-3; public/playtest/playtest.js › readGameState):
+ * - 'playing': unpaused play with no prompt or window open. The player's
+ *   sidebar is up (" Health:" at (64, 7), GAME.PAS › GameDrawSidebar), sidebar
+ *   row 5 is clear (SidebarClearLine(5): the unpause branch of GamePlayLoop
+ *   and every sidebar prompt leave it so) and no PromptString arrow is on
+ *   row 4. Only now does ELEMENTS.PAS › ElementPlayerTick read typed keys
+ *   (the '?' cheat prompt included).
+ * - 'paused': "Pausing..." at (64, 5) (GamePlayLoop, GamePaused branch). Play
+ *   always starts paused; P during play, passages and the zap restart pause again.
+ * - 'title': "Pick a command:" at (62, 5): the title screen, also after a game ends.
+ * - 'busy': anything else. A sidebar prompt ("End this game?", the save-game
+ *   name, the '?' prompt; SidebarPromptYesNo / SidebarPromptString /
+ *   GameDebugPrompt), "Loading....." / "Saving...", an open text window
+ *   (scroll, object message, help, high scores) or the high-score name prompt
+ *   (PopupPromptString). Keys typed now answer the prompt or window.
+ */
+export type PlaytestGameState = 'playing' | 'paused' | 'title' | 'busy'
+
+export const PLAYTEST_GAME_STATES: readonly PlaytestGameState[] = ['playing', 'paused', 'title', 'busy']
+
+/**
+ * ZZT's game state changed (see {@link PlaytestGameState}). Sent only when the
+ * screen can be read, on each change, never before play has first been seen
+ * paused (play always starts paused) and, with auto play, never before
+ * `zgc:started`. Unpaused play is reported once it has lasted 200 ms of
+ * emulated time (the player's sidebar shows a clear row 5 for a moment before
+ * play starts paused and after a game ends); every other state at once.
  */
 export interface ZgcPausedMessage {
   readonly type: 'zgc:paused'
+  /** True unless `state` is 'playing': keys typed for the game (cheats) would not reach play now. */
   readonly paused: boolean
+  readonly state: PlaytestGameState
 }
 
 export interface ZgcErrorMessage {
@@ -269,6 +293,11 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+/** True for one of the {@link PLAYTEST_GAME_STATES}. */
+export function isPlaytestGameState(value: unknown): value is PlaytestGameState {
+  return typeof value === 'string' && (PLAYTEST_GAME_STATES as readonly string[]).includes(value)
+}
+
 /** A key stroke Zeta can deliver: both codes are bytes and at least one is non-zero. */
 export function isKeyStroke(value: unknown): value is KeyStroke {
   return (
@@ -332,7 +361,7 @@ export function isPageToHostMessage(value: unknown): value is ZgcPageToHostMessa
     case 'zgc:started':
       return typeof value.confirmed === 'boolean'
     case 'zgc:paused':
-      return typeof value.paused === 'boolean'
+      return isPlaytestGameState(value.state) && value.paused === (value.state !== 'playing')
     case 'zgc:error':
       return typeof value.message === 'string'
     case 'zgc:file':

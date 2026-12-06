@@ -11,22 +11,23 @@
  *
  * Kinds without a component here (e.g. WP6's RenameDialog) are rendered by
  * their owners.
+ *
+ * Every kind except `confirm` is its own lazy chunk (r4-2): none is needed
+ * for the first paint. They load from their leaf modules (never a package
+ * barrel, which would pull them back into the entry) inside a Suspense with
+ * a small "Loading…" card. A chunk that fails to load (a new deploy, or
+ * offline) closes the dialog with the Reload toast (r4-1). jsdom tests that
+ * open a dialog through DialogHost wait for it with findBy*.
  */
 
-import type { ComponentType, ReactNode } from 'react'
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { useCommandRegistry } from '../../state/commands'
 import { appStore, useStore } from '../../state/store'
 import type { DialogState } from '../../state/types'
-import { ClearBoardDialog, BrdImportDialog, DeleteBoardDialog, TransferDialog } from '../boards/BoardDialogs'
-import { WorldSettingsDialog } from '../boards/WorldSettingsDialog'
-import { NewWorldDialog, SavDialog, SaveAsDialog, VersionHistoryDialog } from '../files'
-import { WelcomeSheet } from '../help/onboarding/WelcomeSheet'
-import { PlayWithDialog } from '../playtest/PlayWithDialog'
-import { ExportGateDialog } from '../validation'
 import { ConfirmDialog } from '../primitives'
+import { isChunkLoadError, showChunkErrorToast } from './chunkErrors'
 import { RegionBoundary } from './RegionBoundary'
-import { SettingsDialog } from './SettingsDialog'
-import { ShortcutSheet } from './ShortcutSheet'
+import styles from './DialogHost.module.css'
 
 export interface DialogComponentProps {
   readonly dialog: DialogState
@@ -67,23 +68,53 @@ export function ConfirmDialogAdapter({ dialog, onClose }: DialogComponentProps) 
   )
 }
 
-/** Kind → component (BUILD-PLAN §6 "Dialogs"). */
+/** A dialog component loaded on first use from its leaf module. */
+function lazyDialog(load: () => Promise<ComponentType<never>>): DialogComponent {
+  return lazy(() => load().then((C) => ({ default: C as DialogComponent })))
+}
+
+const SettingsDialog = lazyDialog(() => import('./SettingsDialog').then((m) => m.SettingsDialog))
+const ShortcutSheet = lazyDialog(() => import('./ShortcutSheet').then((m) => m.ShortcutSheet))
+const WorldSettingsDialog = lazyDialog(() => import('../boards/WorldSettingsDialog').then((m) => m.WorldSettingsDialog))
+const loadBoardDialogs = () => import('../boards/BoardDialogs')
+const DeleteBoardDialog = lazyDialog(() => loadBoardDialogs().then((m) => m.DeleteBoardDialog))
+const ClearBoardDialog = lazyDialog(() => loadBoardDialogs().then((m) => m.ClearBoardDialog))
+const TransferDialog = lazyDialog(() => loadBoardDialogs().then((m) => m.TransferDialog))
+const BrdImportDialog = lazyDialog(() => loadBoardDialogs().then((m) => m.BrdImportDialog))
+const NewWorldDialog = lazyDialog(() => import('../files/NewWorldDialog').then((m) => m.NewWorldDialog))
+const SaveAsDialog = lazyDialog(() => import('../files/SaveAsDialog').then((m) => m.SaveAsDialog))
+const SavDialog = lazyDialog(() => import('../files/SavDialog').then((m) => m.SavDialog))
+const VersionHistoryDialog = lazyDialog(() => import('../files/VersionHistoryDialog').then((m) => m.VersionHistoryDialog))
+const ExportGateDialog = lazyDialog(() => import('../validation/ExportGateDialog').then((m) => m.ExportGateDialog))
+const PlayWithDialog = lazyDialog(() => import('../playtest/PlayWithDialog').then((m) => m.PlayWithDialog))
+const WelcomeSheet = lazyDialog(() => import('../help/onboarding/WelcomeSheet').then((m) => m.WelcomeSheet))
+
+/** Kind → component (BUILD-PLAN §6 "Dialogs"); every kind but `confirm` is a lazy chunk (r4-2). */
 export const DIALOG_COMPONENTS: Readonly<Record<string, DialogComponent>> = {
   confirm: ConfirmDialogAdapter,
-  settings: SettingsDialog as DialogComponent,
-  shortcutSheet: ShortcutSheet as DialogComponent,
-  worldSettings: WorldSettingsDialog as DialogComponent,
-  deleteBoard: DeleteBoardDialog as DialogComponent,
-  clearBoard: ClearBoardDialog as DialogComponent,
-  transfer: TransferDialog as DialogComponent,
-  brdImport: BrdImportDialog as DialogComponent,
-  newWorld: NewWorldDialog as DialogComponent,
-  saveAs: SaveAsDialog as DialogComponent,
-  sav: SavDialog as DialogComponent,
-  versionHistory: VersionHistoryDialog as DialogComponent,
-  exportGate: ExportGateDialog as DialogComponent,
-  playWith: PlayWithDialog as DialogComponent,
-  welcome: WelcomeSheet as DialogComponent,
+  settings: SettingsDialog,
+  shortcutSheet: ShortcutSheet,
+  worldSettings: WorldSettingsDialog,
+  deleteBoard: DeleteBoardDialog,
+  clearBoard: ClearBoardDialog,
+  transfer: TransferDialog,
+  brdImport: BrdImportDialog,
+  newWorld: NewWorldDialog,
+  saveAs: SaveAsDialog,
+  sav: SavDialog,
+  versionHistory: VersionHistoryDialog,
+  exportGate: ExportGateDialog,
+  playWith: PlayWithDialog,
+  welcome: WelcomeSheet,
+}
+
+/** Shown while a dialog's chunk downloads (usually a few ms; long only on a slow network). */
+function DialogLoading() {
+  return (
+    <div className={styles.loading} role="status" aria-busy="true" data-testid="DialogLoading">
+      Loading…
+    </div>
+  )
 }
 
 export function DialogHost() {
@@ -99,13 +130,16 @@ export function DialogHost() {
             key={d.id}
             name="This dialog"
             compact
-            onError={() => {
+            onError={(error) => {
               // Never leave an invisible modal behind (it would keep the keyboard in dialog scope).
               close()
-              appStore.getState().view.toast({ kind: 'error', message: 'That dialog hit a problem and was closed. Your world is safe.' })
+              if (isChunkLoadError(error)) showChunkErrorToast(appStore)
+              else appStore.getState().view.toast({ kind: 'error', message: 'That dialog hit a problem and was closed. Your world is safe.' })
             }}
           >
-            <C dialog={d} onClose={close} />
+            <Suspense fallback={<DialogLoading />}>
+              <C dialog={d} onClose={close} />
+            </Suspense>
           </RegionBoundary>
         )
       })}

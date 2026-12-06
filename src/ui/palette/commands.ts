@@ -187,7 +187,8 @@ export function paletteCommands(): Command[] {
         const s = ctx.get()
         const el = s.editor.brush.element
         const was = isFavourite(s, el)
-        toggleFavourite(ctx.get, el)
+        // Refused in a read-only tab: keep doc.setMeta's lock HUD (r1-5).
+        if (!toggleFavourite(ctx.get, el)) return
         s.view.showHud({ text: `${elementLabel(el)} ${was ? 'removed from' : 'added to'} favourites`, kind: 'info', durationMs: 1600 })
       },
     },

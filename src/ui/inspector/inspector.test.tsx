@@ -20,6 +20,8 @@ import { mapBoard } from './logic/worldEdit'
 import { textToCode } from '../code/codeText'
 import { CODE_TEMPLATES } from '../code/templates'
 import { makeWorld, place, resetStore } from './testUtils'
+import { HUD_EDIT_LOCKED } from '../../state/selectors'
+import shared from './Inspector.module.css'
 
 // RightDock renders the Code panel through its lazy chunk wrapper (q-2).
 vi.mock('../code/LazyCodePanel', () => ({
@@ -311,6 +313,14 @@ describe('BoardInfoPanel (§10.3)', () => {
     expect(get().doc.world.boards[1].title).toBe('Dungeon entrance')
     expect(screen.getByText('16 / 50')).toBeTruthy()
   })
+
+  it("the Size caption follows the engine: ZZT loads a big board and overruns IoTmpBuf later (r4-13, ba-6)", () => {
+    act(() => get().editor.switchBoard(1))
+    render(<BoardInfoPanel />)
+    // WorldLoad (GAME.PAS) reads any BoardLen; BoardClose writes into the 20,000-byte IoTmpBuf.
+    expect(screen.queryByText(/refuses to load/)).toBeNull()
+    expect(screen.getByText(/ZZT loads a bigger one, but overruns its 20,000-byte buffer the first time it leaves or saves that board/)).toBeTruthy()
+  })
 })
 
 describe('StatsList (§10.5)', () => {
@@ -359,6 +369,66 @@ describe('StatsList (§10.5)', () => {
       get().history.undo()
     })
     expect(order().slice(1)).toEqual(['5,5', '9,3'])
+  })
+
+  it("the Tile tab's ⋯ stat-order items name no Alt+↑/↓ keys: those work only in the Stats list (r4-12)", () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c).world
+    world = place(world, 1, 9, 3, E.BEAR, 0x06).world
+    resetStore(world)
+    act(() => get().prefs.set('experience', 'expert'))
+    inspect(1, 9, 3, 2)
+    render(<TileInspector />)
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    for (const name of ['Move up in stat order', 'Move down in stat order']) {
+      const item = screen.getByRole('menuitem', { name: new RegExp(`^${name}`) })
+      expect(item.textContent).not.toMatch(/Alt/)
+      expect(item.getAttribute('aria-keyshortcuts')).toBeNull()
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Move up in stat order/ }))
+    expect(get().doc.world.boards[1].stats.map((s) => `${s.x},${s.y}`).slice(1)).toEqual(['9,3', '5,5'])
+  })
+
+  it('undo/redo of a stat move keeps the active row and the inspection on the moved stat (bb-7)', () => {
+    let world = place(makeWorld(2), 1, 5, 5, E.LION, 0x0c).world
+    world = place(world, 1, 9, 3, E.BEAR, 0x06).world
+    world = place(world, 1, 12, 4, E.TIGER, 0x0b).world
+    resetStore(world)
+    act(() => {
+      get().prefs.set('experience', 'expert')
+      get().editor.switchBoard(1)
+    })
+    render(<StatsList />)
+    const grid = screen.getByRole('grid')
+    const order = () => get().doc.world.boards[1].stats.map((s) => `${s.x},${s.y}`).slice(1)
+    const activeName = () => {
+      const id = grid.getAttribute('aria-activedescendant')
+      const row = id ? document.getElementById(id) : grid.querySelector('[data-active="true"]')
+      return row?.textContent ?? ''
+    }
+    fireEvent.click(within(grid).getByText('Tiger').closest('[role="row"]') as HTMLElement)
+    fireEvent.keyDown(grid, { key: 'ArrowUp', altKey: true })
+    expect(order()).toEqual(['5,5', '12,4', '9,3'])
+    expect(activeName()).toContain('Tiger')
+    // Undo: the tiger is stat 3 again; the active row and editor.inspected follow it (not stat 2, now the bear).
+    act(() => {
+      get().history.undo()
+    })
+    expect(order()).toEqual(['5,5', '9,3', '12,4'])
+    expect(activeName()).toContain('Tiger')
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 12, y: 4, statIndex: 3 })
+    // Alt+↑ moves the stat the Inspector shows.
+    fireEvent.keyDown(grid, { key: 'ArrowUp', altKey: true })
+    expect(get().history.past.at(-1)?.label).toBe('Move stat #3 up')
+    expect(order()).toEqual(['5,5', '12,4', '9,3'])
+    act(() => {
+      get().history.undo()
+    })
+    act(() => {
+      get().history.redo()
+    })
+    expect(order()).toEqual(['5,5', '12,4', '9,3'])
+    expect(activeName()).toContain('Tiger')
+    expect(get().editor.inspected).toMatchObject({ boardIndex: 1, x: 12, y: 4, statIndex: 2 })
   })
 })
 
@@ -432,6 +502,85 @@ describe('Program templates (§10.1 [Templates ▾])', () => {
     expect(get().view.toasts.at(-1)?.actions?.[0]).toMatchObject({ label: 'Undo', commandId: 'edit.undo' })
     act(() => get().history.undo())
     expect(resolveCode(get().doc.world.boards[1], stat)).toBe(textToCode(talker.text).code)
+  })
+
+  it('the Program actions row wraps so [Templates ▾] stays inside a narrow dock (bb-11)', () => {
+    const { world } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+    resetStore(world)
+    inspect(1, 6, 6)
+    render(<TileInspector />)
+    const row = screen.getByTestId('ProgramActions')
+    expect(row.contains(screen.getByRole('button', { name: /^Templates/ }))).toBe(true)
+    expect(row.classList.contains(shared.wrap)).toBe(true)
+  })
+
+  it("a read-only tab names the lock, not a parse error, on the disabled Templates button (r4-14)", () => {
+    const files = get().files
+    vi.useFakeTimers()
+    try {
+      const { world } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+      resetStore(world)
+      // Another tab holds the world's lock (§15.3): the board decoded fine.
+      act(() => appStore.setState((st) => ({ files: { ...st.files, lock: 'readonly', currentKey: 'world-1' } })))
+      inspect(1, 6, 6)
+      render(<TileInspector />)
+      const button = screen.getByRole('button', { name: /^Templates/ })
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.pointerOver(button)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const tip = screen.getByRole('tooltip')
+      expect(tip.textContent).toBe(HUD_EDIT_LOCKED)
+      expect(tip.textContent).not.toMatch(/couldn't be read/)
+    } finally {
+      act(() => appStore.setState({ files }))
+      vi.useRealTimers()
+    }
+  })
+
+  it('a read-only tab still opens the program and reads the stat; only the edit controls are disabled (rg-2)', () => {
+    const files = get().files
+    try {
+      let { world, stat } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+      world = mapBoard(world, 1, (b) => setStatCode(b, stat, '@guard\r:touch\r"Hello\r'))
+      resetStore(world)
+      act(() => appStore.setState((st) => ({ files: { ...st.files, lock: 'readonly', currentKey: 'world-1' } })))
+      inspect(1, 6, 6)
+      render(<TileInspector />)
+      // Reading: Edit program is not disabled (no disabled fieldset around it) and opens the Code panel, as Ctrl+E does.
+      const edit = screen.getByRole('button', { name: /Edit program/ })
+      expect(edit.closest('fieldset[disabled]')).toBeNull()
+      expect(edit.getAttribute('aria-disabled')).toBeNull()
+      fireEvent.click(edit)
+      expect(get().code.panelOpen).toBe(true)
+      expect(get().code.buffers[0]).toEqual({ boardIndex: 1, statIndex: stat })
+      // Advanced still opens to show the raw values.
+      const advanced = screen.getByRole('button', { name: 'Advanced' })
+      fireEvent.click(advanced)
+      expect(advanced.getAttribute('aria-expanded')).toBe('true')
+      // Editing stays off: Templates, Character, Speed and the raw fields.
+      expect(screen.getByRole('button', { name: /^Templates/ }).getAttribute('aria-disabled')).toBe('true')
+      expect(screen.getByRole('button', { name: /Character: Char 2/ }).getAttribute('aria-disabled')).toBe('true')
+      expect((screen.getByRole('spinbutton', { name: 'Speed (cycle)' }) as HTMLInputElement).disabled).toBe(true)
+      expect((screen.getByRole('spinbutton', { name: 'P1' }) as HTMLInputElement).disabled).toBe(true)
+      const before = get().doc.world
+      fireEvent.click(screen.getByRole('button', { name: /Character: Char 2/ }))
+      expect(screen.queryByRole('button', { name: 'pick A' })).toBeNull()
+      expect(get().doc.world).toBe(before)
+    } finally {
+      act(() => appStore.setState({ files }))
+    }
+  })
+
+  it('an undecodable board still disables Edit program with everything else', () => {
+    const { world } = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f, { p1: 2 })
+    const opaque: World = { ...world, boards: world.boards.map((b, i) => (i === 1 ? { ...b, parseError: 'bad board' } : b)) }
+    resetStore(opaque)
+    inspect(1, 6, 6)
+    render(<TileInspector />)
+    const edit = screen.getByRole('button', { name: /Edit program/ })
+    expect(edit.closest('fieldset')?.disabled).toBe(true)
   })
 
   it('scrolls have no Templates menu', () => {

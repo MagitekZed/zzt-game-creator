@@ -249,6 +249,54 @@ describe('TipCard (UI-SPEC §18.5)', () => {
   })
 })
 
+describe('TipCard when its target unmounts (r4-6)', () => {
+  it('re-resolves the target (or falls back) instead of jumping to the corner over the TopBar', () => {
+    const size = { w: window.innerWidth, h: window.innerHeight }
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+    document.body.innerHTML =
+      '<header data-region="topBar"><button data-play-button>Play</button></header><aside data-region="rightDock"><div data-tour="exits">compass</div></aside>'
+    const box = (x: number, y: number, width: number, height: number) =>
+      ({ x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON: () => ({}) }) as DOMRect
+    const compass = document.querySelector('[data-tour="exits"]') as HTMLElement
+    vi.spyOn(document.querySelector('[data-region="topBar"]') as HTMLElement, 'getBoundingClientRect').mockReturnValue(box(0, 0, 1280, 44))
+    vi.spyOn(document.querySelector('[data-region="rightDock"]') as HTMLElement, 'getBoundingClientRect').mockReturnValue(box(980, 44, 300, 728))
+    // A detached element measures 0 × 0 at the top-left corner, as in a browser.
+    vi.spyOn(compass, 'getBoundingClientRect').mockImplementation(() => (compass.isConnected ? box(990, 600, 280, 160) : box(0, 0, 0, 0)))
+    const ow = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'dialog' ? 300 : 0
+    })
+    const oh = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'dialog' ? 142 : 0
+    })
+    try {
+      render(<TipCard />)
+      act(() => tutorialStore.getState().queueTip('oneWayExit'))
+      const card = screen.getByRole('dialog', { name: 'Exits are one-way in ZZT' })
+      // Above the compass.
+      expect(parseFloat(card.style.top)).toBe(600 - 8 - 142)
+      // The Board tab is replaced (the compass unmounts), then anything scrolls.
+      act(() => {
+        compass.remove()
+        window.dispatchEvent(new Event('scroll'))
+      })
+      const top = parseFloat(card.style.top)
+      const left = parseFloat(card.style.left)
+      expect(top).toBeGreaterThanOrEqual(44)
+      // Beside the inspector dock it now points at, fully on screen.
+      expect(left + 300).toBeLessThanOrEqual(980)
+      expect(left).toBeGreaterThan(8)
+    } finally {
+      ow.mockRestore()
+      oh.mockRestore()
+      cleanup()
+      document.body.innerHTML = ''
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: size.w })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: size.h })
+    }
+  })
+})
+
 describe('spotlight targets', () => {
   it('prefers data-tour, then known controls, then the region; skips invisible elements', () => {
     document.body.innerHTML = `
@@ -269,6 +317,24 @@ describe('spotlight targets', () => {
     expect(resolveTarget('element:21')).toBe(solid)
     play.setAttribute('data-tour', 'save')
     expect(resolveTarget('save')).toBe(play)
+    document.body.innerHTML = ''
+  })
+
+  it('the meter tips point at the Limits chip when the meters are folded (below 1366 px, ba-8)', () => {
+    document.body.innerHTML = `
+      <footer data-region="statusBar"><span id="readout">(1, 1)</span>
+        <div role="group" aria-label="Limits"><button type="button" data-tour="limits" aria-label="Limits: within limits. Show details" id="chip">Limits</button></div>
+      </footer>`
+    const rect = (el: Element, w: number) => vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: w, height: w, top: 0, left: 0, right: w, bottom: w, toJSON: () => ({}) } as DOMRect)
+    rect(document.querySelector('[data-region="statusBar"]') as HTMLElement, 100)
+    rect(document.querySelector('[role="group"]') as HTMLElement, 40)
+    const chip = document.getElementById('chip') as HTMLElement
+    rect(chip, 30)
+    expect(resolveTarget('meter:stats')).toBe(chip)
+    expect(resolveTarget('meters')).toBe(chip)
+    // Without the data-tour mark the label still finds it.
+    chip.removeAttribute('data-tour')
+    expect(resolveTarget('meters')).toBe(chip)
     document.body.innerHTML = ''
   })
 })

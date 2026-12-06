@@ -14,7 +14,9 @@
 import { autoFixAll } from '../../core/validate'
 import type { SliceCreator } from '../store'
 import type { Meters, UiDiagnostic } from '../types'
-import { AnalysisCache, analyseBoard, analyseWorldLevel, oopKeyBoard } from '../validation/analyse'
+import { AnalysisCache, analyseBoard, analyseWorldLevel, oopKey, oopKeyBoard } from '../validation/analyse'
+import { lintBaseId, parseLintId, suppressionKeysForLintId } from '../validation/suppressions'
+import { refuseIfEditLocked } from './docLock'
 import { runFix } from '../validation/fixes'
 import { findDiagnostic } from '../validation/guards'
 import { locateDiagnostic } from '../validation/locate'
@@ -72,8 +74,20 @@ export interface ValidationResults {
 
 export interface ValidationActions {
   receive(results: ValidationResults): void
-  /** Hide a finding (stored per world in doc.meta.ignoredDiagnostics, not undoable). */
+  /**
+   * Hide a finding (stored per world in doc.meta.ignoredDiagnostics, not
+   * undoable). A lint finding is hidden with its siblings: the same rule on
+   * identical lines of the program ('#2', '#3' IDs), as the Code panel hides
+   * them by line text. Refused (HUD) in a read-only tab.
+   */
   ignore(id: string): void
+  /**
+   * Show a finding again: its ID and lint siblings leave the ignored list,
+   * and the "Ignore on this line" keys that hide it are removed. `id` may
+   * also be a parked entry Problems › Ignored lists (validation/parked.ts):
+   * a parked Problems ID (with its siblings) or a parked line key, which is
+   * then forgotten. Refused (HUD) in a read-only tab.
+   */
   unignore(id: string): void
   /** Applies a fix of a finding (default: its first). Returns true when something changed. */
   applyFix(id: string, fixId?: string): boolean
@@ -167,11 +181,33 @@ export const createValidationSlice: SliceCreator<ValidationSlice> = (set, get, a
     },
 
     ignore(id) {
-      get().doc.setMeta((m) => (m.ignoredDiagnostics.includes(id) ? m : { ...m, ignoredDiagnostics: [...m.ignoredDiagnostics, id] }))
+      if (refuseIfEditLocked(get)) return
+      const base = lintBaseId(id)
+      const p = base === null ? null : parseLintId(id)
+      // Lint findings on identical lines share a base ID: hide them together (r2-4).
+      const siblings = p ? (get().validation.oop[oopKey(p.board, p.stat)] ?? []).map((d) => d.id).filter((x) => x !== id && lintBaseId(x) === base) : []
+      const ids = [id, ...siblings]
+      get().doc.setMeta((m) => {
+        const add = ids.filter((x) => !m.ignoredDiagnostics.includes(x))
+        return add.length === 0 ? m : { ...m, ignoredDiagnostics: [...m.ignoredDiagnostics, ...add] }
+      })
     },
 
     unignore(id) {
-      get().doc.setMeta((m) => (m.ignoredDiagnostics.includes(id) ? { ...m, ignoredDiagnostics: m.ignoredDiagnostics.filter((x) => x !== id) } : m))
+      if (refuseIfEditLocked(get)) return
+      // A parked "Ignore on this line" key that Problems › Ignored lists (its program is off the board, fc1-3): forget it.
+      if (id.startsWith('oop:')) {
+        get().doc.setMeta((m) => (m.suppressions.includes(id) ? { ...m, suppressions: m.suppressions.filter((k) => k !== id) } : m))
+        return
+      }
+      const base = lintBaseId(id)
+      const same = (x: string): boolean => x === id || (base !== null && lintBaseId(x) === base)
+      const keys = suppressionKeysForLintId(get().doc.world, get().doc.meta.suppressions, id)
+      get().doc.setMeta((m) => {
+        const ignoredDiagnostics = m.ignoredDiagnostics.some(same) ? m.ignoredDiagnostics.filter((x) => !same(x)) : m.ignoredDiagnostics
+        const suppressions = keys.length > 0 ? m.suppressions.filter((k) => !keys.includes(k)) : m.suppressions
+        return ignoredDiagnostics === m.ignoredDiagnostics && suppressions === m.suppressions ? m : { ...m, ignoredDiagnostics, suppressions }
+      })
     },
 
     applyFix(id, fixId) {

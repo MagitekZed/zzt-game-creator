@@ -12,13 +12,14 @@
  * "ZZT board" (§23).
  */
 
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { Board } from '../../core/model'
 import type { BlinkMode } from '../../state/types'
 import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
 import { E } from '../../core/elements'
 import { TILE_BORDER } from '../../core/create'
 import { appStore, useStore } from '../../state/store'
+import type { RootState } from '../../state/store'
 import { getEditorServices, isCoreClip } from '../../state/slices/editor'
 import { useDevicePixelRatio } from '../primitives'
 import { prefersReducedMotion } from '../styles/tokens'
@@ -434,18 +435,60 @@ export function isEmptyNewBoard(board: Board | undefined): boolean {
 }
 
 /**
+ * Board objects painted on, or painted back to empty (§18.4: the hint goes
+ * after the first paint on a board, and an undo or an erase back to an empty
+ * board does not bring it back). Undo restores the very board object from
+ * before the paint, so marking both sides of a paint covers it.
+ */
+const paintedBoards = new WeakSet<Board>()
+
+/**
+ * Records a paint on the board shown between two store states (ba-7): the
+ * same world, board number and board count, another board object, and
+ * either side not an empty new board (or the old one painted before).
+ * Board operations (add, delete, move, import: the count or the number
+ * changes), board switches and changes that leave an untouched board empty
+ * (an exit, a title, the doorway "+ New board" opens) are not paints.
+ * Returns true when it marked a board.
+ */
+export function notePaint(s: RootState, prev: RootState): boolean {
+  if (s.doc.world === prev.doc.world || s.doc.worldId !== prev.doc.worldId) return false
+  const i = s.editor.boardIndex
+  if (i !== prev.editor.boardIndex || s.doc.world.boards.length !== prev.doc.world.boards.length) return false
+  const before = prev.doc.world.boards[i]
+  const after = s.doc.world.boards[i]
+  if (!before || !after || before === after) return false
+  const wasPainted = paintedBoards.has(before)
+  if (!wasPainted && isEmptyNewBoard(before) && isEmptyNewBoard(after)) return false
+  if (wasPainted && paintedBoards.has(after)) return false
+  paintedBoards.add(before)
+  paintedBoards.add(after)
+  return true
+}
+
+/** True when the empty-board hint belongs on the board shown (§18.4, §19 "New board, first sessions"). */
+export function showsEmptyBoardHint(s: RootState): boolean {
+  const board = s.doc.world.boards[s.editor.boardIndex]
+  return s.prefs.onboarding.sessions <= 3 && s.prefs.onboarding.tourStep === null && board !== undefined && !paintedBoards.has(board) && isEmptyNewBoard(board)
+}
+
+/**
  * §18.4 empty-board hint: first 3 sessions, no tutorial running, on an empty
- * new board, until the first paint — then it fades out over 180 ms
- * (reduced motion: at once). Sits below the south exit chip when there is one.
+ * new board — one opened or one added in this session — until the first
+ * paint on it; then it fades out over 180 ms (reduced motion: at once).
+ * Sits below the south exit chip when there is one (ux-18).
  */
 function EmptyBoardHint() {
-  const show = useStore(
-    (s) =>
-      s.prefs.onboarding.sessions <= 3 &&
-      s.prefs.onboarding.tourStep === null &&
-      s.history.past.length === 0 &&
-      isEmptyNewBoard(s.doc.world.boards[s.editor.boardIndex]),
+  // A paint that leaves the board empty (an undo, an erase) re-renders through this (the selector reads paintedBoards).
+  const [, repaint] = useReducer((n: number) => n + 1, 0)
+  useEffect(
+    () =>
+      appStore.subscribe((s, prev) => {
+        if (notePaint(s, prev)) repaint()
+      }),
+    [],
   )
+  const show = useStore(showsEmptyBoardHint)
   const southExit = useStore((s) => (s.doc.world.boards[s.editor.boardIndex]?.info.exits[1] ?? 0) !== 0)
   // Keep the node mounted for the exit animation (decided during render, so it never blinks out first).
   const [prevShow, setPrevShow] = useState(show)

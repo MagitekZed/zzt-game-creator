@@ -7,7 +7,7 @@ import { createDefaultMeta } from '../slices/doc'
 import { MemoryKv } from './kv'
 import { WorldRepository, summarize } from './repository'
 import { buildNewWorld } from './templates'
-import { HIDDEN_STALE_MS, SESSION_PREFIX, STALE_MS, SessionTracker, collectCrashedSessions, readLastWorld } from './session'
+import { HIDDEN_STALE_MS, SESSION_PREFIX, STALE_MS, SessionTracker, collectCrashedSessions, collectSessions, forgetSession, readLastWorld } from './session'
 import { TabLock, createChannelHub } from './tabLock'
 import type { LockState } from './tabLock'
 import { AutosaveService } from './autosave'
@@ -96,7 +96,50 @@ describe('crash detection: throttled background tabs (st-12)', () => {
   })
 })
 
+describe('crash detection: recent records (r3-6)', () => {
+  it('recent records that are not clean are kept as "maybe" (their tab is asked), clean and world-less ones are not', () => {
+    const storage = memoryStorage()
+    const a = new SessionTracker(storage, 'tab-a', () => 1000)
+    a.setWorld('world-x')
+    const b = new SessionTracker(storage, 'tab-b', () => 1000)
+    b.setWorld('world-y')
+    b.setHidden(true)
+    const clean = new SessionTracker(storage, 'tab-c', () => 1000)
+    clean.setWorld('world-z')
+    clean.markClean()
+    new SessionTracker(storage, 'tab-home', () => 1000).beat()
+    const r = collectSessions(storage, 1000 + 20_000)
+    expect(r.crashed).toEqual([])
+    expect(r.maybe.map((m) => [m.tabId, m.key])).toEqual(
+      expect.arrayContaining([
+        ['tab-a', 'world-x'],
+        ['tab-b', 'world-y'],
+      ]),
+    )
+    expect(r.maybe).toHaveLength(2)
+    // Kept until the caller forgets them.
+    forgetSession(storage, 'tab-a')
+    expect(collectSessions(storage, 1000 + 20_000).maybe.map((m) => m.tabId)).toEqual(['tab-b'])
+  })
+})
+
 describe('TabLock (§15.3 multi-tab)', () => {
+  it('probeTab: a live tab answers for its own id, whatever it shows; a gone tab never does (r3-6)', async () => {
+    const hub = createChannelHub()
+    const home = new TabLock({ tabId: 'home', channel: hub, onChange: () => {} })
+    const editing = new TabLock({ tabId: 'editing', channel: hub, onChange: () => {} })
+    editing.claim('w')
+    const asker = new TabLock({ tabId: 'asker', channel: hub, onChange: () => {} })
+    expect(await asker.probeTab('home', 50)).toBe(true)
+    expect(await asker.probeTab('editing', 50)).toBe(true)
+    expect(await asker.probeTab('crashed', 20)).toBe(false)
+    expect(await asker.probeTab('asker', 20)).toBe(true)
+    editing.close()
+    expect(await asker.probeTab('editing', 20)).toBe(false)
+    home.close()
+    asker.close()
+  })
+
   it('probe: a live tab that has the world open answers, owner or read-only; nobody answers for a gone tab', async () => {
     const hub = createChannelHub()
     const a = new TabLock({ tabId: 'a', channel: hub, now: () => 1, onChange: () => {} })

@@ -25,6 +25,7 @@ import { tileIndex } from '../../core/model'
 import { statAt } from '../../core/ops'
 import type { KeyEventLike } from '../../state/commands'
 import type { Brush, BrushSource, KeymapPreset, ShapeAnchor } from '../../state/types'
+import { revealRightDock } from '../shell/dockAccess'
 import { ensureToolsLayer, registerToolsLayerHandler } from './keyLayer'
 import { placeSingle } from './placementPrompt'
 import { combineSelection, commitFloatChecked, deleteFloat, deleteSelection, fillSelection, rectMask } from './selectionService'
@@ -287,7 +288,13 @@ export function inspectAtCursor(get: GetState, preset: KeymapPreset = get().pref
   if (preset === 'zzt' || preset === 'kevedit') get().editor.pickTile(x, y, { source: 'pickup' })
   // An Object/Scroll opens its code; anything else: focus the Tile panel's first field (§7.10,
   // like ZZT's Enter opening the stat editor). Esc returns focus to the board.
-  if (!openCodeAt(get, x, y)) focusInspectorFirstField()
+  if (openCodeAt(get, x, y)) return true
+  // The Tile tab must be on screen (r5-9): the open Code panel takes the RightDock's place, so
+  // close it as Shift+I does; below 1280 px open the right flyout (bb-6). The layout request
+  // above changes nothing when the Tile tab is already chosen, so the shell can't see it.
+  if (get().code.panelOpen) get().code.closePanel()
+  revealRightDock(get)
+  focusInspectorFirstField(6)
   return true
 }
 
@@ -297,8 +304,8 @@ export const INSPECTOR_FIRST_FIELD_SELECTOR =
 
 /**
  * Move focus to the Tile panel's first field once the Inspector has rendered
- * the inspected cell (next frame; one retry when the dock is still opening).
- * No-op without a DOM (tests, workers).
+ * the inspected cell (next frame; retried for `attempts` frames while the dock
+ * or its flyout is still opening). No-op without a DOM (tests, workers).
  */
 export function focusInspectorFirstField(attempts = 2): void {
   if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return

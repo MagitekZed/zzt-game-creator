@@ -12,6 +12,7 @@ import { bstrToUnicode } from '../../../core/cp437'
 import { programName as oopProgramName } from '../../../core/oop'
 import { bindStats, codeOwnerOf, moveStat, movePlayer, placeElement, setStatCode, setTileRaw, unbindStat, updateStat } from '../../../core/ops'
 import { appStore, useStore } from '../../../state/store'
+import { HUD_EDIT_LOCKED, selectIsEditLocked } from '../../../state/selectors'
 import type { CellRef } from '../../../state/types'
 import { deriveBrushColour } from '../../../state/slices/editor'
 import { Badge, Button, Glyph, MenuButton, NumberField, Popover, cx } from '../../primitives'
@@ -196,7 +197,19 @@ export function applyProgramTemplate(boardIndex: number, statIndex: number, temp
   return true
 }
 
+/**
+ * Why the Program actions are disabled (r4-14): an undecodable board, a
+ * read-only tab (another tab holds the world's lock, §15.3), or neither.
+ */
+function readOnlyReason(opaque: boolean, locked: boolean): string {
+  if (opaque) return "This board couldn't be read, so it is read-only."
+  if (locked) return HUD_EDIT_LOCKED
+  return 'Read-only here.'
+}
+
 function TemplatesMenu({ boardIndex, statIndex, empty, disabled }: { boardIndex: number; statIndex: number; empty: boolean; disabled: boolean }) {
+  const opaque = useStore((s) => s.doc.world.boards[boardIndex]?.parseError !== undefined)
+  const locked = useStore(selectIsEditLocked)
   const items: MenuEntry[] = [
     ...(empty ? [] : [{ type: 'label' as const, id: 'replaces', label: 'Replaces the current program' }]),
     ...CODE_TEMPLATES.map((t) => ({ id: t.id, label: t.title, textValue: t.title, onSelect: () => void applyProgramTemplate(boardIndex, statIndex, t) })),
@@ -208,7 +221,7 @@ function TemplatesMenu({ boardIndex, statIndex, empty, disabled }: { boardIndex:
       size="md"
       variant="secondary"
       disabled={disabled}
-      disabledReason={disabled ? "This board couldn't be read, so it is read-only." : undefined}
+      disabledReason={disabled ? readOnlyReason(opaque, locked) : undefined}
       minWidth={220}
     />
   )
@@ -253,7 +266,8 @@ export function ProgramSummary({ boardIndex, statIndex, element, cell, disabled,
         {fmtInt(lines.length)} line{lines.length === 1 ? '' : 's'} · {fmtBytes(code.length)}
         {warnings > 0 ? ` · ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}
       </p>
-      <div className={shared.row}>
+      {/* Wraps: at 1280 px or 125 % UI scale [Templates ▾] would run past the dock's edge (bb-11). */}
+      <div className={cx(shared.row, shared.wrap)} data-testid="ProgramActions">
         <PromptFieldFrame field="code" cell={cell} onAccept={() => openCode(boardIndex, statIndex)}>
           <Button variant="primary" size="md" icon={<CodeIcon size={14} aria-hidden="true" />} onClick={() => openCode(boardIndex, statIndex)} aria-keyshortcuts="Control+E">
             {isScroll ? 'Edit text' : 'Edit program'} <span className={styles.kbdHint}>Ctrl+E</span>

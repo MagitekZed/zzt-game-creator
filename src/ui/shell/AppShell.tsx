@@ -27,10 +27,12 @@ import { DEFAULT_LAYOUT } from '../../state/slices/view'
 import { toToastItem, Toasts, ResizeHandle, Drawer, IconButton } from '../primitives'
 import { regionProps } from '../input/focus'
 import { BoardViewport } from '../board'
-// Heavy panels are separate chunks (q-2): leaf modules only, never the package barrels.
+// Heavy panels and the dialogs are separate chunks (q-2, r4-2): leaf modules only, never the package barrels.
 import { LazyWorldMap } from '../boards/map/LazyWorldMap'
 import { LazyCodePanel, preloadCodePanel } from '../code/LazyCodePanel'
-import { DropOverlay, HomeScreen, OpenController } from '../files'
+import { DropOverlay } from '../files/DropOverlay'
+import { HomeScreen } from '../files/HomeScreen'
+import { OpenController } from '../files/OpenController'
 import { LazyHelpDrawer } from '../help/LazyHelpDrawer'
 import { Celebration } from '../help/onboarding/Celebration'
 import { CoachCard } from '../help/onboarding/CoachCard'
@@ -40,13 +42,13 @@ import { PassageDestinationPopover, RightDock } from '../inspector'
 import { LeftDock } from '../palette'
 import { PlaytestController } from '../playtest/PlaytestController'
 import { LazyPlaytestOverlay } from '../playtest/LazyPlaytestOverlay'
-import { PreflightSheet } from '../validation'
+import { PreflightSheet } from '../validation/PreflightSheet'
 import { Announcer } from './Announcer'
 import { BottomDrawer } from './BottomDrawer'
 import { CenterHeader, ToolOptionsBar } from './CenterHeader'
 import { CommandPalette } from './CommandPalette'
 import { DialogHost } from './DialogHost'
-import { installFocusModeExit } from './focusExit'
+import { installFocusModeExit, installRightDockReveal } from './focusExit'
 import { useWindowSize, usePresence } from './hooks'
 import { CloseIcon, PanelRightIcon } from './icons'
 import { computeShellLayout, LIMITS } from './layout'
@@ -135,6 +137,7 @@ export function AppShell() {
 }
 
 function ShellContent() {
+  const registry = useCommandRegistry()
   const { width, height } = useWindowSize()
   const screen = useStore((s) => s.view.screen)
   const layout = useStore((s) => s.view.layout)
@@ -147,6 +150,7 @@ function ShellContent() {
 
   const shell = computeShellLayout({ windowWidth: width, windowHeight: height, layout, codeOpen, codeMaximized, screen })
   const editing = screen === 'editor'
+  const backToEditor = useMemo(() => ({ label: 'Back to editor', onClick: () => void registry.run('playtest.stop', { source: 'button' }) }), [registry])
   const leftFlyout = (shell.flyouts || shell.squeezed) && flyout === 'left'
   const rightFlyout = shell.flyouts && flyout === 'right'
 
@@ -170,8 +174,11 @@ function ShellContent() {
 
   // Code panel, inspector tabs and prompts asked for while in Focus mode show their panel (§2.3).
   useEffect(() => installFocusModeExit(appStore), [])
+  // Below 1280 px the same requests open the right flyout (bb-6).
+  useEffect(() => installRightDockReveal(appStore), [])
 
   // Warm the Code panel chunk once the editor is up and the browser is idle, so Ctrl+E opens without a wait (q-2).
+  // A failure is reported when the panel is opened (its RegionBoundary offers Reload, r4-1), not at idle.
   useEffect(() => {
     if (screen !== 'editor' || typeof window === 'undefined' || typeof window.requestIdleCallback !== 'function') return
     const id = window.requestIdleCallback(() => void preloadCodePanel().catch(() => undefined), { timeout: 5000 })
@@ -258,7 +265,8 @@ function ShellContent() {
               </div>
             )}
             <div className={styles.well} {...(codeOpen && codeMaximized ? regionProps('code') : regionProps('board'))}>
-              <RegionBoundary name={codeOpen && codeMaximized ? 'The code panel' : centerMode === 'map' ? 'The world map' : 'The board'}>
+              {/* Keyed by what the well shows: a failure (e.g. the map chunk, r4-1) is not carried over to the board. */}
+              <RegionBoundary key={codeOpen && codeMaximized ? 'code' : centerMode} name={codeOpen && codeMaximized ? 'The code panel' : centerMode === 'map' ? 'The world map' : 'The board'}>
                 {codeOpen && codeMaximized ? <LazyCodePanel /> : centerMode === 'map' ? <LazyWorldMap /> : <BoardViewport />}
               </RegionBoundary>
               <RegionBoundary name="The key hints" compact>
@@ -276,7 +284,7 @@ function ShellContent() {
               )}
               {rightFlyout && (
                 <Flyout side="right" width={codeOpen ? Math.min(shell.codeWidth, Math.max(320, width - 96)) : shell.rightWidth}>
-                  <RegionBoundary name={codeOpen ? 'The code panel' : 'The inspector'}>
+                  <RegionBoundary key={codeOpen ? 'code' : 'inspector'} name={codeOpen ? 'The code panel' : 'The inspector'}>
                     <RightDock />
                   </RegionBoundary>
                 </Flyout>
@@ -291,7 +299,7 @@ function ShellContent() {
               {...(rightKind === 'code' ? {} : regionProps('rightDock'))}
             >
               {/* RightDock (WP5) shows the inspector tabs, its collapsed tab, or the CodePanel while code is open (BUILD-PLAN §6). */}
-              <RegionBoundary name={rightKind === 'code' ? 'The code panel' : 'The inspector'}>
+              <RegionBoundary key={rightKind === 'code' ? 'code' : 'inspector'} name={rightKind === 'code' ? 'The code panel' : 'The inspector'}>
                 <RightDock />
               </RegionBoundary>
               {right === 'shown' && rightKind === 'dock' && (
@@ -326,8 +334,12 @@ function ShellContent() {
                 aria-label={codeOpen ? 'Show the code panel' : 'Show the inspector'}
                 aria-expanded={flyout === 'right'}
                 onClick={() => {
+                  if (flyout === 'right') {
+                    shellStore.getState().setFlyout(null)
+                    return
+                  }
                   if (layout.rightCollapsed) setLayout({ rightCollapsed: false })
-                  shellStore.getState().setFlyout(flyout === 'right' ? null : 'right')
+                  shellStore.getState().setFlyout('right')
                 }}
               >
                 <PanelRightIcon size={14} aria-hidden="true" />
@@ -380,8 +392,11 @@ function ShellContent() {
       </RegionBoundary>
       {playing && (
         <div className={styles.playtest}>
-          <RegionBoundary name="Playtest">
+          {/* The TopBar is hidden while playing: a failed overlay (or its chunk, r4-1) must still leave a way back. */}
+          <RegionBoundary name="The playtest controller" fill action={backToEditor}>
             <PlaytestController />
+          </RegionBoundary>
+          <RegionBoundary name="The playtest" fill action={backToEditor}>
             <LazyPlaytestOverlay />
           </RegionBoundary>
         </div>

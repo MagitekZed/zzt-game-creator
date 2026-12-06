@@ -11,7 +11,7 @@ import { useStore as useVanillaStore } from 'zustand'
 import { appStore } from '../../state/store'
 import { Button, Popover } from '../primitives'
 import type { VirtualAnchor } from '../primitives'
-import { elementLabel } from '../palette/catalog'
+import { elementLabel, unsafeConfirmText } from '../palette/catalog'
 import { boardUiStore } from './boardUiStore'
 import type { DropConfirmRequest } from './boardUiStore'
 import { placeDroppedElement } from './placement'
@@ -28,6 +28,16 @@ function dropAnchor(req: DropConfirmRequest): VirtualAnchor {
   }
 }
 
+/**
+ * The confirmation text, the palette's own (§9.1, eng-6): the element's
+ * catalog note — what it really does in the playfield (ELEMENTS.PAS: a
+ * Message timer away from (0,0) is an inert wall; a Monitor's stat can end
+ * the game on keys) — plus "Place anyway?".
+ */
+export function dropConfirmText(element: number): string {
+  return unsafeConfirmText(element)
+}
+
 /** Close the confirmation; on `ok`, place the dropped element. */
 export function concludeDropConfirm(ok: boolean): void {
   const req = boardUiStore.getState().dropConfirm
@@ -42,7 +52,7 @@ export function DropConfirmPopover() {
   const label = req ? elementLabel(req.element) : ''
   return (
     <Popover open={req !== null} anchor={anchor} onClose={() => concludeDropConfirm(false)} placement="right-start" offset={8} width={280} title={`Use ${label}?`} initialFocus={cancelRef}>
-      <p className={styles.dropConfirmText}>{label} at a playfield position can corrupt ZZT. Place anyway?</p>
+      <p className={styles.dropConfirmText}>{req ? dropConfirmText(req.element) : ''}</p>
       <div className={styles.dropConfirmActions}>
         <Button ref={cancelRef} size="sm" variant="secondary" onClick={() => concludeDropConfirm(false)}>
           Cancel

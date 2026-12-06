@@ -8,9 +8,9 @@ import { COMMAND_ENTRIES } from '../../core/oop'
 import type { KeySpec } from '../../state/commands'
 import { useCommandRegistry } from '../../state/commands'
 import { KEYMAP_PRESETS, formatKeySpec, keymapPresetInfo } from '../../state/keymaps'
-import { appStore, useStore } from '../../state/store'
+import { useStore } from '../../state/store'
 import type { KeymapPreset } from '../../state/types'
-import { useRegistryVersion } from '../input'
+import { useRegistryVersion, useRunCommand } from '../input'
 import { SearchIcon } from '../icons'
 import { Badge, Glyph, Input, Segmented, cx } from '../primitives'
 import { CommandKeys, SpecKbd } from './CommandKeys'
@@ -26,7 +26,6 @@ import { LIMITS, QUIRKS } from './content/limits'
 import { RULES, RULE_GROUPS, RULE_LEVEL_LABELS } from './content/rules'
 import type { RuleLevel } from './content/rules'
 import { NOTICES_MD } from './content/notices'
-import { startTourState, tutorialStore, updateOnboarding } from './onboarding/tutorialStore'
 import { HLP_CREDIT, RECONSTRUCTION_MIT_NOTICE, findLabelLine, hlpDoc, hlpHeadingSection, hlpLabelSection } from './hlp'
 import type { HlpFileName } from './hlp'
 import { parseMarkdown } from './markdown'
@@ -70,6 +69,7 @@ function PageTitle({ children, lead, hidden }: { children: ReactNode; lead?: Rea
 
 export function GettingStartedPage({ onNavigate }: PageProps): ReactElement {
   const touring = useStore((s) => s.prefs.onboarding.tourStep !== null)
+  const run = useRunCommand()
   return (
     <div className={styles.page}>
       <PageTitle lead="Make worlds for the real ZZT 3.2: what you draw here is exactly what ZZT plays.">Getting started</PageTitle>
@@ -79,10 +79,9 @@ export function GettingStartedPage({ onNavigate }: PageProps): ReactElement {
           <button
             type="button"
             className={styles.textLink}
-            onClick={() => {
-              tutorialStore.getState().reset()
-              updateOnboarding(appStore, startTourState)
-            }}
+            // The command, not a bare state change: off the editor screen (Help on Home, xp-25)
+            // it creates MYFIRST and opens it, so the tour never runs on the next world (xp-5).
+            onClick={() => run('help.restartTutorial')}
           >
             Start the tutorial
           </button>
@@ -439,6 +438,7 @@ const LEVEL_TONE: Readonly<Record<RuleLevel, BadgeTone>> = {
   tidy: 'ok',
   info: 'info',
   style: 'style',
+  encoding: 'error',
 }
 
 export function RulesPage({ anchor }: PageProps): ReactElement {

@@ -35,18 +35,28 @@ export function helpSearchApi(): HelpSearchApi | null {
   return api
 }
 
-/** Load the help search (idempotent). Resolves with the API; listeners hear about it once. */
+/**
+ * Load the help search (idempotent). Resolves with the API; listeners hear
+ * about it once. A failed load (offline, or a new deploy, r4-1) is not kept:
+ * the next call tries again, and the caller reports the failure.
+ */
 export function loadHelpSearch(): Promise<HelpSearchApi> {
   if (api) return Promise.resolve(api)
-  pending ??= Promise.all([import('../help/search'), import('../help/topics')]).then(([search, topics]) => {
-    const loaded: HelpSearchApi = {
-      search: (term, limit) => search.searchHelp(search.staticSearchIndex(), term, limit),
-      pageTitle: (id) => (topics.PAGES as Readonly<Record<string, { readonly title: string }>>)[id]?.title ?? id,
-    }
-    api = loaded
-    for (const l of [...listeners]) l()
-    return loaded
-  })
+  pending ??= Promise.all([import('../help/search'), import('../help/topics')]).then(
+    ([search, topics]) => {
+      const loaded: HelpSearchApi = {
+        search: (term, limit) => search.searchHelp(search.staticSearchIndex(), term, limit),
+        pageTitle: (id) => (topics.PAGES as Readonly<Record<string, { readonly title: string }>>)[id]?.title ?? id,
+      }
+      api = loaded
+      for (const l of [...listeners]) l()
+      return loaded
+    },
+    (error: unknown) => {
+      pending = null
+      throw error
+    },
+  )
   return pending
 }
 

@@ -23,6 +23,8 @@ export interface PopoverProps {
   placement?: Placement
   /** Gap to the anchor. Default 4. */
   offset?: number
+  /** Lowest y the panel may use (e.g. below the TopBar); default 8 px from the top. */
+  minY?: number
   /** Fixed width in px (e.g. 300 for Overlays) or any CSS width. */
   width?: number | string
   /** Heading shown at the top; also labels the dialog. */
@@ -61,6 +63,7 @@ export function Popover({
   anchor,
   placement = 'bottom-start',
   offset = 4,
+  minY,
   width,
   title,
   role = 'dialog',
@@ -88,7 +91,7 @@ export function Popover({
     closeOnEscape,
     closeOnOutsidePress,
   })
-  const { style: position } = useFloating(mounted, anchor, ref, { placement, offset })
+  const { style: position } = useFloating(mounted, anchor, ref, { placement, offset, ...(minY !== undefined ? { minY } : {}) })
   useFocusManagement(open, ref, {
     autoFocus,
     initialFocus,

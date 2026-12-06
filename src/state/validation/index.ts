@@ -57,6 +57,7 @@ export {
   analyseBoard,
   analyseBoardLint,
   analyseWorldLevel,
+  lineSuppressedDiagnostics,
   flagCount,
   flagsKeyOf,
   lintTargets,
@@ -64,6 +65,7 @@ export {
   oopKeyBoard,
   reuseIfSame,
   signature,
+  withoutLintOwned,
   worldBytesOf,
 } from './analyse'
 export {
@@ -76,7 +78,10 @@ export {
   parseLintId,
   ignoredLintSuppressions,
   ignoredIdsOnLine,
+  lintBaseId,
+  suppressionKeysForLintId,
 } from './suppressions'
+export { PARKED_IGNORE_NOTE, parkedIgnoreDiagnostics } from './parked'
 export {
   inspectorRequestStore,
   requestInspectorField,

@@ -19,6 +19,7 @@ import { useRegistryVersion, useRunCommand } from '../input/useCommand'
 import { Button, Dialog, NumberField, Segmented, Switch } from '../primitives'
 import { KeymapEditor } from './KeymapEditor'
 import { OVERLAY_INFO } from './overlayInfo'
+import { blinkFromPrefs } from './persistence'
 import type { SettingsSection } from './shellStore'
 import styles from './SettingsDialog.module.css'
 
@@ -211,6 +212,14 @@ function Editing() {
   )
 }
 
+/** What Auto means right now, so the setting shown matches the board (ba-5). */
+function BlinkNote() {
+  const blink = usePref('blink')
+  const reducedMotion = usePref('reducedMotion')
+  const auto = blink === 'auto' ? ` Auto: ${blinkFromPrefs({ blink, reducedMotion }) === 'still' ? 'still, because motion is reduced' : 'animating'}.` : ''
+  return <>{`Animate like ZZT, or keep blinking text still.${auto} O B changes it for this session.`}</>
+}
+
 function View() {
   const defaults = usePref('defaultOverlays')
   const expert = useStore((s) => s.prefs.experience === 'expert')
@@ -220,8 +229,9 @@ function View() {
       <Choice
         k="blink"
         label="Blink"
-        description="Animate like ZZT, or keep blinking text still. Reduced motion always starts still."
+        description={<BlinkNote />}
         options={[
+          { value: 'auto', label: 'Auto', tooltip: 'Still under reduced motion, else Animate' },
           { value: 'animate', label: 'Animate' },
           { value: 'still', label: 'Still' },
         ]}
@@ -342,6 +352,21 @@ function StoredWorlds() {
   }, [])
   // Every recent world has a copy stored here (also those linked to a file).
   const stored = recent
+  // The deleted row takes its Delete… button with it: keep focus in the dialog (ba-10).
+  const listRef = useRef<HTMLUListElement | null>(null)
+  const emptyRef = useRef<HTMLParagraphElement | null>(null)
+  const pending = useRef<{ id: string; index: number } | null>(null)
+  useEffect(() => {
+    const p = pending.current
+    if (!p || stored.some((r) => r.id === p.id)) return
+    pending.current = null
+    if (typeof document === 'undefined') return
+    const active = document.activeElement
+    if (active && active !== document.body && active.isConnected) return
+    const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>(':scope > li button') ?? [])
+    const next = buttons[Math.min(p.index, buttons.length - 1)] ?? emptyRef.current
+    next?.focus()
+  }, [stored])
   return (
     <>
       <Heading>Stored worlds</Heading>
@@ -351,10 +376,12 @@ function StoredWorlds() {
           : 'Worlds kept in this browser. Deleting one does not touch .ZZT files on your computer.'}
       </p>
       {stored.length === 0 ? (
-        <p className={styles.empty}>No worlds are stored in this browser yet.</p>
+        <p ref={emptyRef} className={styles.empty} tabIndex={-1}>
+          No worlds are stored in this browser yet.
+        </p>
       ) : (
-        <ul className={styles.worlds} aria-label="Stored worlds">
-          {stored.map((r) => {
+        <ul ref={listRef} className={styles.worlds} aria-label="Stored worlds">
+          {stored.map((r, index) => {
             const open = r.id === currentKey
             const name = r.fileName ?? `${r.name || 'UNTITLED'}.ZZT`
             return (
@@ -370,7 +397,10 @@ function StoredWorlds() {
                   variant="ghost"
                   disabled={open}
                   aria-label={open ? `${name} is open; close it to delete it` : `Delete ${name} from this browser`}
-                  onClick={() => appStore.getState().files.requestDelete(r.id)}
+                  onClick={() => {
+                    pending.current = { id: r.id, index }
+                    appStore.getState().files.requestDelete(r.id)
+                  }}
                 >
                   Delete…
                 </Button>

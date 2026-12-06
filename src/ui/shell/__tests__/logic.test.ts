@@ -123,7 +123,7 @@ describe('command palette (§16.2)', () => {
     const labels = labelItems(world, 2, '').map((i) => i.title)
     expect(labels).toEqual(expect.arrayContaining([':touch', ':open']))
     const open = labelItems(world, 2, 'open')[0]
-    expect(open.action).toMatchObject({ type: 'locate', target: { boardIndex: 2, code: { statIndex: 1, line: 3 } } })
+    expect(open.action).toMatchObject({ type: 'locate', target: { boardIndex: 2, code: { statIndex: 1, line: 4, col: 1 } } })
     expect(labelItems(world, 0, '')).toEqual([])
   })
 

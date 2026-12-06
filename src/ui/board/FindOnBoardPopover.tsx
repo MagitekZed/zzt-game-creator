@@ -73,8 +73,12 @@ export function FindOnBoardPopover() {
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    // Enter steps through the matches from the popover's own fields only. Keys from the 'Any element' /
+    // 'Any colour' menus bubble here through the React tree (the menus are portalled, outside this
+    // element): Enter on a menu item only picks that filter (the menu handled it), r4-10.
+    if (e.defaultPrevented || !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return
     if (e.key === 'Enter') {
-      // Enter on a button (the 'Any element' / 'Any colour' menus, Prev/Next) activates that button.
+      // Enter on a button (the menu triggers, Prev/Next) activates that button.
       if (e.target instanceof Element && e.target.closest('button')) return
       e.preventDefault()
       go(e.shiftKey ? -1 : 1)

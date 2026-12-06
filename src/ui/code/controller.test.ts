@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { E } from '../../core/elements'
-import { removeStat } from '../../core/ops'
+import { moveBoard, removeStat } from '../../core/ops'
 import type { World } from '../../core/model'
 import { storeWith, withStat, withTile, worldWithBoards } from '../../state/testUtils'
 import type { AppStore } from '../../state/store'
-import { CodeEditorController, FLUSH_MS, SEAL_AFTER_BLUR_MS } from './controller'
+import { CodeEditorController, FLUSH_MS, HUD_OPAQUE_PROGRAM, SEAL_AFTER_BLUR_MS } from './controller'
+import { HUD_EDIT_LOCKED } from '../../state/slices/docLock'
 import type { CaretInfo, ControllerHooks } from './controller'
 import { CodeSession, programCode, withProgramCode } from './session'
 import type { CodeProblem } from './problems'
@@ -225,6 +226,62 @@ describe('CodeEditorController (§11.11 undo integration)', () => {
     expect(ctl.buffer).toEqual({ boardIndex: 1, statIndex: 1 })
     ctl.flush()
     expect(programCode(store.getState().doc.world, { boardIndex: 1, statIndex: 1 })).toBe('@door\r#end\r:x\r')
+  })
+
+  it('follows its board when boards are renumbered with the same count (Boards-tab move), and back on undo (bb-1)', () => {
+    store.getState().doc.apply('Add board', (w) => ({ ...w, boards: [...w.boards, { ...w.boards[0], title: 'Third', stats: w.boards[0].stats.slice(0, 1) }] }))
+    ctl.view.dispatch({ changes: { from: ctl.view.state.doc.length, insert: '!' }, userEvent: 'input.type' })
+    const map = (i: number): number => (i === 1 ? 2 : i === 2 ? 1 : i)
+    const ok = store.getState().doc.apply('Move board', (w) => {
+      const r = moveBoard(w, 1, 2)
+      if (!r.ok) throw new Error(r.error)
+      return r.world
+    }, { boardMap: map })
+    expect(ok).toBe(true)
+    expect(ctl.buffer).toEqual({ boardIndex: 2, statIndex: 1 })
+    ctl.flush()
+    // The pending typing lands in @guard (now on board 2), not in board 1's program.
+    expect(programCode(store.getState().doc.world, { boardIndex: 2, statIndex: 1 })).toBe('@guard\r#end\r:touch\rHello!\r')
+    expect(store.getState().doc.world.boards[1].title).toBe('Third')
+    ctl.seal()
+    store.getState().history.undo()
+    store.getState().history.undo()
+    expect(ctl.buffer).toEqual({ boardIndex: 1, statIndex: 1 })
+  })
+
+  it('"Stop ignoring on this line" knows the ⊘ lines; Ignore and Stop ignoring are refused in a read-only tab (r2-1, r2-3)', () => {
+    ctl.setText('@guard\n#end\n:touch\n#send nowhere')
+    ctl.flush()
+    expect(ctl.isLineIgnored(3)).toBe(false)
+    ctl.ignore('L65', 3)
+    expect(ctl.isLineIgnored(3)).toBe(true)
+    store.setState((st) => ({ files: { ...st.files, lock: 'readonly', currentKey: 'k1' } }))
+    const meta = store.getState().doc.meta
+    ctl.unignoreLine(3)
+    expect(store.getState().doc.meta).toBe(meta)
+    expect(store.getState().view.hud).toMatchObject({ kind: 'refusal', text: HUD_EDIT_LOCKED })
+    ctl.ignore('L65', 2)
+    expect(store.getState().doc.meta).toBe(meta)
+    store.setState((st) => ({ files: { ...st.files, lock: 'owner' } }))
+    ctl.unignoreLine(3)
+    expect(ctl.isLineIgnored(3)).toBe(false)
+  })
+
+  it('read-only programs stay focusable; an edit attempt is refused with a HUD (bb-4)', () => {
+    store.setState((st) => ({ files: { ...st.files, lock: 'readonly', currentKey: 'k1' } }))
+    ctl.setBuffer(door, programCode(store.getState().doc.world, door), true, 'Program of @door')
+    expect(ctl.view.contentDOM.getAttribute('contenteditable')).toBe('true')
+    expect(ctl.view.contentDOM.getAttribute('aria-readonly')).toBe('true')
+    const ev = new InputEvent('beforeinput', { inputType: 'insertText', data: 'z', bubbles: true, cancelable: true })
+    ctl.view.contentDOM.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(store.getState().view.hud).toMatchObject({ kind: 'refusal', text: HUD_EDIT_LOCKED })
+    expect(ctl.text()).toBe('@door\n#end')
+    // An opaque board (not locked): its own message.
+    store.setState((st) => ({ files: { ...st.files, lock: 'owner' } }))
+    ctl.insertText('x')
+    expect(store.getState().view.hud?.text).toBe(HUD_OPAQUE_PROGRAM)
+    expect(ctl.text()).toBe('@door\n#end')
   })
 
   it('goes to a label in this program (Alt+G)', () => {

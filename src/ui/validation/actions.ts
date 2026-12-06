@@ -7,6 +7,7 @@
 import type { RootState } from '../../state/store'
 import type { UiDiagnostic } from '../../state/types'
 import { DEFAULT_PROBLEMS_FILTER, isIgnorableLevel, locateDiagnostic } from '../../state/validation'
+import { isEditLocked } from '../../state/slices/docLock'
 
 /** Help › Engine rules › <rule> (WP11 topic grammar: 'rule:<ID>'). */
 export function ruleHelpTopic(rule: string): string {
@@ -36,7 +37,8 @@ export function showInProblems(get: () => RootState, d: UiDiagnostic | null, opt
   if (d && !levels[d.level]) levels[d.level] = true
   s.validation.setFilter({ scope: 'all', levels, query: '' })
   if (d) {
-    if (s.doc.meta.ignoredDiagnostics.includes(d.id) && isIgnorableLevel(d.level)) s.validation.unignore(d.id)
+    // Showing an ignored finding un-ignores it (not in a read-only tab, which can't change the ignore list).
+    if (s.doc.meta.ignoredDiagnostics.includes(d.id) && isIgnorableLevel(d.level) && !isEditLocked(s)) s.validation.unignore(d.id)
     get().validation.focusProblem(d.id, { expand: opts.expand === true })
   }
 }

@@ -20,12 +20,12 @@
 }
 
 .name {
-  font: 600 13px/16px var(--font-mono);
+  font: 600 calc(13px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-mono);
   letter-spacing: 0.02em;
 }
 
 .ext {
-  font: 400 13px/16px var(--font-mono);
+  font: 400 calc(13px * var(--ui-scale))/calc(16px * var(--ui-scale)) var(--font-mono);
   color: var(--text-3);
   margin-left: calc(-1 * var(--sp-3));
 }
@@ -77,7 +77,7 @@
 }
 
 .status {
-  font: 500 12px/16px var(--font-ui);
+  font: var(--t-label);
   color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -91,7 +91,7 @@
 }
 
 .nameInput {
-  font: 600 16px/20px var(--font-mono);
+  font: 600 calc(16px * var(--ui-scale))/calc(20px * var(--ui-scale)) var(--font-mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }

@@ -254,7 +254,7 @@ export function LimitMeters({ mode = 'full' }: { mode?: 'full' | 'compact' | 'ch
   return (
     <div ref={ref} className={styles.meters} role="group" aria-label="Limits">
       {mode === 'chip' ? (
-        <button type="button" className={styles.limitsChip} data-level={worst} aria-haspopup="dialog" aria-expanded={open} aria-label={`Limits: ${LEVEL_WORD[worst]}. Show details`} onClick={toggle}>
+        <button type="button" className={styles.limitsChip} data-level={worst} data-tour="limits" aria-haspopup="dialog" aria-expanded={open} aria-label={`Limits: ${LEVEL_WORD[worst]}. Show details`} onClick={toggle}>
           {worst === 'block' ? <BlockerIcon size={12} aria-hidden="true" /> : worst === 'warn' ? <WarningIcon size={12} aria-hidden="true" /> : null}
           Limits
         </button>

@@ -14,6 +14,7 @@ import {
   isKeyStroke,
   startPayloadProblems,
   type KeyStroke,
+  type PlaytestGameState,
   type PlaytestHotkeyAction,
   type PlaytestStartPayload,
   type ZgcHostToPageMessage,
@@ -52,8 +53,14 @@ export interface PlaytestSessionEventMap {
   readonly stateChange: { readonly runId: number; readonly state: PlaytestState }
   readonly ready: { readonly runId: number } & PlaytestCapabilities
   readonly started: { readonly runId: number; readonly confirmed: boolean }
-  /** ZZT's paused state changed ("Pausing..." on the sidebar; only when the screen can be read). */
-  readonly paused: { readonly runId: number; readonly paused: boolean }
+  /**
+   * ZZT's game state changed, read from the screen (only when it can be read;
+   * see PlaytestGameState in protocol.ts): 'playing', 'paused' ("Pausing..."),
+   * 'title' ("Pick a command:") or 'busy' (a prompt, window, load or save).
+   * `paused` is true unless `state` is 'playing', i.e. keys typed for the game
+   * (cheats) would not reach play now.
+   */
+  readonly paused: { readonly runId: number; readonly paused: boolean; readonly state: PlaytestGameState }
   readonly error: { readonly runId: number; readonly message: string }
   readonly focusLost: { readonly runId: number }
   readonly focusGained: { readonly runId: number }
@@ -474,7 +481,7 @@ export class PlaytestSession {
         return
       case 'zgc:paused':
         if (!this.engineReady) return
-        this.emit('paused', { runId, paused: message.paused })
+        this.emit('paused', { runId, paused: message.paused, state: message.state })
         return
       case 'zgc:error':
         this.clearBootTimer()

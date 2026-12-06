@@ -2,16 +2,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { World } from '../../core/model'
+import { removeStat } from '../../core/ops'
 import { E } from '../../core/elements'
 import { CommandRegistry, CommandRegistryContext } from '../../state/commands'
 import { appStore } from '../../state/store'
 import { withStat, withTile, worldWithBoards } from '../../state/testUtils'
-import { DEFAULT_PROBLEMS_FILTER, guardPlaytest, playableAnyway, preflightStore, readExportGateProps } from '../../state/validation'
+import { DEFAULT_PROBLEMS_FILTER, findInWorld, suppressionKey, guardPlaytest, playableAnyway, preflightStore, readExportGateProps } from '../../state/validation'
 import { parseTopic } from '../help/topics'
 import { ruleHelpTopic } from './actions'
 import { registerCommands } from './commands'
 import { ExportGateDialog } from './ExportGateDialog'
-import { FindView } from './FindView'
+import { FindView, locateFindResult } from './FindView'
 import { PreflightSheet } from './PreflightSheet'
 import { ProblemsView } from './ProblemsView'
 
@@ -93,6 +94,72 @@ describe('ProblemsView', () => {
     const ignoredRow = screen.getByText(/one-way/).closest('[role="treeitem"]') as HTMLElement
     fireEvent.click(within(ignoredRow).getByRole('button', { name: 'Unignore' }))
     expect(get().doc.meta.ignoredDiagnostics).toHaveLength(0)
+  })
+
+  it("lists findings hidden by the Code panel's 'Ignore on this line' under Ignored; Unignore brings them back (r2-1, bb-2)", async () => {
+    await load(withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#if energize thing\r#end\r'))
+    await act(async () => {
+      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L46', '#if energize thing')] }))
+      await get().validation.validateNow()
+    })
+    render(<ProblemsView />)
+    const ignoredGroup = screen.getByRole('treeitem', { name: /^Ignored, 1 problem$/ })
+    fireEvent.click(ignoredGroup)
+    const row = screen.getAllByRole('treeitem').find((el) => el.getAttribute('aria-level') === '2' && /energize/i.test(el.textContent ?? '')) as HTMLElement
+    expect(row).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: 'Unignore' }))
+    expect(get().doc.meta.suppressions).toEqual([])
+  })
+
+  it('lists ignores whose program left the board (erased or cut) under Ignored, where Unignore forgets them (fc1-3)', async () => {
+    await load(withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#if energize thing\r#if energize other\r#end\r'))
+    await act(async () => {
+      const l46 = Object.values(get().validation.oop)
+        .flat()
+        .filter((d) => d.rule === 'L46')
+      expect(l46).toHaveLength(2)
+      get().validation.ignore(l46[0]?.id ?? '')
+      get().doc.setMeta((m) => ({ ...m, suppressions: [suppressionKey(1, 1, 'L46', '#if energize other')] }))
+      // Erase the object: both ignores are parked until its program comes back.
+      get().editor.switchBoard(1)
+      get().doc.apply('Erase', (w) => ({ ...w, boards: w.boards.map((b, i) => (i === 1 ? removeStat(b, 1).board : b)) }))
+      await get().validation.validateNow()
+    })
+    expect(get().doc.meta.ignoredDiagnostics).toEqual([expect.stringMatching(/^o\|L46\|1\|@10,10~/)])
+    expect(get().doc.meta.suppressions).toEqual([expect.stringMatching(/^oop:1:@10,10~/)])
+    render(<ProblemsView />)
+    fireEvent.click(screen.getByRole('treeitem', { name: /^Ignored, 2 problems$/ }))
+    const rows = screen.getAllByRole('treeitem').filter((el) => el.getAttribute('aria-level') === '2' && /no longer on the board/.test(el.textContent ?? ''))
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      expect(row.textContent).toContain('Misspelt condition (program no longer on the board)')
+      expect(row.textContent).toContain('B1 (10,10)')
+    }
+    fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: 'Unignore' }))
+    fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Unignore' }))
+    expect(get().doc.meta.ignoredDiagnostics).toEqual([])
+    expect(get().doc.meta.suppressions).toEqual([])
+    expect(screen.queryByRole('treeitem', { name: /^Ignored/ })).toBeNull()
+  })
+
+  it('disables Ignore and Unignore in a read-only tab (r2-3)', async () => {
+    await load(problemWorld())
+    act(() => appStore.setState((st) => ({ files: { ...st.files, lock: 'readonly', currentKey: 'k1' } })))
+    try {
+      render(<ProblemsView />)
+      const row = screen.getByText(/one-way/).closest('[role="treeitem"]') as HTMLElement
+      const ignore = within(row).getByRole('button', { name: 'Ignore' })
+      expect(ignore.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(ignore)
+      expect(get().doc.meta.ignoredDiagnostics).toEqual([])
+      // Del on the row is refused with the read-only HUD.
+      fireEvent.focus(row)
+      fireEvent.keyDown(row, { key: 'Delete' })
+      expect(get().doc.meta.ignoredDiagnostics).toEqual([])
+      expect(get().view.hud?.kind).toBe('refusal')
+    } finally {
+      act(() => appStore.setState((st) => ({ files: { ...st.files, lock: 'owner', currentKey: null } })))
+    }
   })
 
   it('is keyboard operable: arrows move, Space explains, Enter locates', async () => {
@@ -339,6 +406,24 @@ describe('FindView', () => {
     expect(get().editor.cursor).toEqual({ x: 10, y: 10 })
     fireEvent.change(input, { target: { value: 'zzzz-nothing' } })
     expect(await screen.findByText('Nothing matches in this world.')).toBeTruthy()
+  })
+
+  it('opens a text or flag result with the caret on the first character of the match (r2-2)', async () => {
+    await load(withObject(worldWithBoards(2), 1, 10, 10, '@guard\r#set door\rHello there\r#end\r'))
+    const world = get().doc.world
+    const at = (text: string, kind: string): { line: number; col: number } => {
+      const r = findInWorld(world, { text, scope: 'all', boardIndex: 1 }).results.find((x) => x.kind === kind)
+      expect(r).toBeDefined()
+      if (!r) throw new Error(kind)
+      act(() => locateFindResult(r))
+      const reveal = get().code.reveal
+      return { line: reveal?.line ?? -1, col: reveal?.col ?? -1 }
+    }
+    // '#set door': 'door' starts at 0-based offset 5, i.e. column 6.
+    expect(at('door', 'flag')).toEqual({ line: 2, col: 6 })
+    expect(at('door', 'text')).toEqual({ line: 2, col: 6 })
+    // 'Hello there': 'there' starts at column 7.
+    expect(at('there', 'text')).toEqual({ line: 3, col: 7 })
   })
 })
 

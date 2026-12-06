@@ -4,7 +4,9 @@
  *
  * - `selectBoardMarkers` → `O M` canvas markers (WP2 OverlayCanvas; shape by
  *   level, never colour alone);
- * - `selectBoardSummaries` → board-row and map-node dots (WP7);
+ * - `selectBoardSummaries` → per-board worst level and count (blocker, error,
+ *   warning; WP7's ui/boards/problems.ts builds the board-row and map-node
+ *   dots on it);
  * - `selectCellDiagnostics` / `selectStatDiagnostics` → Inspector problem
  *   strip and Stats-row icons (WP5);
  * - `selectEditGuards` + `GUARD_COPY` → HUD refusals and disabled reasons
@@ -114,12 +116,18 @@ export function selectBoardMarkers(s: RootState, boardIndex: number): readonly C
   })
 }
 
-/** Worst level + count per board (board rows, map nodes). Boards without findings are absent. */
+/** The levels board-row and map-node dots count (UI-SPEC §13.1, §14.1): tidy-ups, info and style never do. */
+const SUMMARY_LEVELS: ReadonlySet<UiLevel> = new Set<UiLevel>(['blocker', 'error', 'warning'])
+
+/**
+ * Worst level + count per board (board rows, map nodes): blockers, errors and
+ * warnings that are not ignored. Boards without such findings are absent.
+ */
 export function selectBoardSummaries(s: RootState): Readonly<Record<number, BoardSummary>> {
   return memo(s, `summaries:${s.doc.world.boards.length}`, () => {
     const out: Record<number, BoardSummary> = {}
     for (let i = 0; i < s.doc.world.boards.length; i++) {
-      const list = boardDiagnostics(s, i).filter((d) => d.level !== 'style' && d.level !== 'info')
+      const list = boardDiagnostics(s, i).filter((d) => SUMMARY_LEVELS.has(d.level))
       if (list.length === 0) continue
       out[i] = {
         level: worstLevel(list.map((d) => d.level)) ?? 'warning',

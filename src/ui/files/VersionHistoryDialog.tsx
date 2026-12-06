@@ -13,6 +13,7 @@ import { bstrToUnicode } from '../../core/cp437'
 import { Button, Dialog } from '../primitives'
 import { HistoryIcon } from '../icons'
 import { getState, useStore } from '../../state/store'
+import { selectIsEditLocked } from '../../state/selectors'
 import { getPersistence } from '../../state/persistence/runtime'
 import { thumbOf } from '../../state/persistence/repository'
 import type { StoredThumb } from '../../state/persistence/types'
@@ -30,6 +31,8 @@ interface Preview {
 export function VersionHistoryDialog({ onClose }: FilesDialogProps) {
   const snapshots = useStore((s) => s.files.snapshots)
   const hasWorld = useStore((s) => s.files.currentKey !== null)
+  // A read-only tab (§15.3 Multi-tab) can't change the document: Restore here would be refused.
+  const locked = useStore(selectIsEditLocked)
   const [selected, setSelected] = useState<string | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -99,7 +102,12 @@ export function VersionHistoryDialog({ onClose }: FilesDialogProps) {
           <Button disabled={!ready} disabledReason="Choose a version first" onClick={() => void restore('new')}>
             Restore as new world
           </Button>
-          <Button variant="primary" disabled={!ready || !hasWorld} disabledReason="Choose a version first" onClick={() => void restore('here')}>
+          <Button
+            variant="primary"
+            disabled={!ready || !hasWorld || locked}
+            disabledReason={locked ? 'Read-only: this world is open in another tab. Choose "Edit here instead" first, or restore it as a new world.' : 'Choose a version first'}
+            onClick={() => void restore('here')}
+          >
             Restore here
           </Button>
         </>

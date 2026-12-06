@@ -42,7 +42,7 @@ export function useFloating(
   options: PositionOptions,
 ): { style: CSSProperties; result: PositionResult | null; update: () => void } {
   const [result, setResult] = useState<PositionResult | null>(null)
-  const { placement, offset, crossOffset, padding, flip, shift } = options
+  const { placement, offset, crossOffset, padding, minY, flip, shift } = options
 
   const update = useCallback(() => {
     const a = resolveAnchor(anchor)
@@ -53,10 +53,10 @@ export function useFloating(
       { x: r.x, y: r.y, width: r.width, height: r.height },
       { width: f.offsetWidth, height: f.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight },
-      { placement, offset, crossOffset, padding, flip, shift },
+      { placement, offset, crossOffset, padding, minY, flip, shift },
     )
     setResult((prev) => (same(prev, next) ? prev : next))
-  }, [anchor, floatingRef, placement, offset, crossOffset, padding, flip, shift])
+  }, [anchor, floatingRef, placement, offset, crossOffset, padding, minY, flip, shift])
 
   useLayoutEffect(() => {
     if (!open) {

@@ -63,7 +63,8 @@ describe('AppShell (full app)', () => {
     act(() => appStore.getState().doc.apply('Paint 1 tile', (w) => withTile(w, 0, 3, 3, E.SOLID, 0x0e)))
     act(() => appStore.getState().view.openDrawer('history'))
     const drawer = await screen.findByTestId('BottomDrawer')
-    expect(within(drawer).getByText('Paint 1 tile')).toBeTruthy()
+    // The History view is a lazy chunk (r4-2).
+    expect(await within(drawer).findByText('Paint 1 tile', undefined, { timeout: 15_000 })).toBeTruthy()
     act(() => appStore.getState().view.closeDrawer())
 
     // Ctrl+K opens the palette; Esc closes it.

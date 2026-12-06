@@ -247,8 +247,8 @@
   border-radius: var(--radius-xs);
   color: var(--text-2);
   font: var(--t-mono);
-  font-size: 11px;
-  line-height: 14px;
+  font-size: calc(11px * var(--ui-scale));
+  line-height: calc(14px * var(--ui-scale));
 }
 
 .actions {

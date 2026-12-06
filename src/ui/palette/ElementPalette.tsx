@@ -2,9 +2,11 @@
  * ElementPalette (UI-SPEC §9.1): the Elements tab of the LeftDock.
  *
  * - Search ("Search elements  /"): names, ZZT names, ZZT-OOP kind words and
- *   synonyms; ↓ moves into the list, Enter chooses the first match.
+ *   synonyms; ↓ moves into the list, Enter chooses the first match. The
+ *   list/grid view toggle sits at the end of the search row.
  * - Category tabs ★ · Items · Creatures · Terrain · Text · All (←/→ switch
- *   while the list has focus).
+ *   while the list has focus); they have the whole row and wrap onto a
+ *   second line rather than scroll or clip in a narrow dock or at 125 %.
  * - Rows (listbox, 32 h): glyph box, name, S badge (uses a stat), NS / Trick /
  *   Unsafe badges, ZZT shortcut keycap, ☆ favourite on hover.
  * - Group headers are ZZT's CategoryName strings; "Not in ZZT's editor (n)"
@@ -38,6 +40,7 @@ import {
   elementFacts,
   isUnsafeElement,
   paletteGroups,
+  unsafeConfirmText,
 } from './catalog'
 import { TEXT_STYLES, hexByte } from './colour'
 import { CP437PickerPopover } from './CP437Picker'
@@ -458,7 +461,7 @@ function UnsafeConfirm({ entry, anchor, onDone }: { entry: PaletteEntry; anchor:
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   return (
     <Popover open anchor={anchor} onClose={() => onDone(false)} placement="right-start" width={280} title={`Use ${entry.label}?`} initialFocus={cancelRef}>
-      <p className={styles.confirmText}>{entry.note ?? `${entry.label} is not meant to be placed on a board.`} Place anyway?</p>
+      <p className={styles.confirmText}>{unsafeConfirmText(entry.element)}</p>
       <div className={styles.confirmActions}>
         <Button ref={cancelRef} size="sm" variant="secondary" onClick={() => onDone(false)}>
           Cancel
@@ -493,14 +496,15 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
   const mainList = useRef<HTMLDivElement | null>(null)
   const cardTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const overCard = useRef(false)
-  const lastSearchFocus = useRef(searchFocus)
 
+  // '/' (palette.focusSearch). Runs on mount too: the command brings this
+  // palette up in the same tick when it wasn't mounted (left flyout, Focus
+  // mode, a collapsed dock, the Boards tab), and the request is still
+  // waiting for it then (r4-11).
   useEffect(() => {
-    if (searchFocus !== lastSearchFocus.current) {
-      lastSearchFocus.current = searchFocus
-      searchRef.current?.focus()
-      searchRef.current?.select()
-    }
+    if (!paletteStore.getState().takeSearchFocus()) return
+    searchRef.current?.focus()
+    searchRef.current?.select()
   }, [searchFocus])
 
   useEffect(
@@ -561,12 +565,14 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
 
   return (
     <div className={cx(styles.palette, compact && styles.compact)} data-testid="ElementPalette">
+      {/* The view toggle shares the search row so the six category tabs keep the whole dock width (r4-5). */}
       <div className={styles.search}>
         <Input
           ref={searchRef}
           type="search"
           aria-label="Search elements"
           placeholder="Search elements"
+          fieldClassName={styles.searchField}
           value={query}
           leading={<SearchIcon />}
           trailing={
@@ -595,6 +601,15 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
             }
           }}
         />
+        <IconButton
+          icon={<GridIcon size={14} />}
+          label="Grid view"
+          tooltip={grid ? 'Show elements as a list' : 'Show elements as a grid of tiles'}
+          size="sm"
+          pressed={grid}
+          className={styles.viewToggle}
+          onClick={() => paletteStore.getState().setView(grid ? 'list' : 'grid')}
+        />
       </div>
       {/* data-palette-tabs: WP2's ElementMenuPopover anchors F-menus here in mouse modality (§9.2). */}
       <div className={styles.tabsRow} data-palette-tabs="">
@@ -610,15 +625,6 @@ export function ElementPalette({ compact = false }: ElementPaletteProps) {
             tooltip: c === 'favourites' || c === 'all' ? CATEGORY_TOOLTIPS[c] : `${CATEGORY_TOOLTIPS[c]} · ${CATEGORY_FKEYS[c]}`,
           }))}
           onChange={(c) => paletteStore.getState().setCategory(c)}
-        />
-        <IconButton
-          icon={<GridIcon size={14} />}
-          label="Grid view"
-          tooltip={grid ? 'Show elements as a list' : 'Show elements as a grid of tiles'}
-          size="sm"
-          pressed={grid}
-          className={styles.viewToggle}
-          onClick={() => paletteStore.getState().setView(grid ? 'list' : 'grid')}
         />
       </div>
       <div className={styles.scroll}>

@@ -1,0 +1,16 @@
+/* A dialog whose chunk is still loading (r4-2): a small card where the dialog will appear. */
+.loading {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: var(--z-dialog);
+  transform: translate(-50%, -50%);
+  padding: var(--sp-5) var(--sp-7);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--e2);
+  color: var(--text-3);
+  font: var(--t-body);
+  pointer-events: none;
+}

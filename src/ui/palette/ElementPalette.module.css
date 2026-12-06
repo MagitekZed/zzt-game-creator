@@ -14,8 +14,23 @@
   padding: 0;
 }
 
+/* Search row: the field and the list/grid view toggle (r4-5: the toggle no longer squeezes the tabs).
+   The 24 px toggle and a 2 px gap leave the placeholder room up to 112.5 % in the 232 px dock; past
+   that it ends in an ellipsis rather than a cut-off letter. */
 .search {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.searchField {
+  flex: 1 1 auto;
+}
+
+.searchField input {
+  text-overflow: ellipsis;
 }
 
 .clear {
@@ -28,37 +43,33 @@
   color: var(--text-1);
 }
 
-/* Category tabs + the list/grid view toggle (data-palette-tabs: F-menu anchor in mouse modality). */
+.viewToggle {
+  flex: none;
+}
+
+/* Category tabs (data-palette-tabs: F-menu anchor in mouse modality): six segments that have the
+   whole row. They fit one line in the default docks at 100 %; a narrower dock (220 px) or a larger
+   UI scale (112.5 %, 125 %) wraps the last ones onto a second line. Never scrolled, never clipped
+   and nothing on top of them (r4-5, bb-9). */
 .tabsRow {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: var(--sp-2);
   min-width: 0;
 }
 
 .tabsRow .categories {
   flex: 1 1 auto;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--size-control);
   min-width: 0;
+  overflow: visible;
 }
 
-.viewToggle {
-  flex: none;
-}
-
-/* Category tabs: six segments in a 240 px dock — tighter than the default segment padding. */
-.categories {
-  flex: none;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.categories::-webkit-scrollbar {
-  display: none;
-}
-
-.categories button {
+/* Tighter than the default segment padding; each tab keeps its full label and grows to fill its line. */
+.tabsRow .categories button {
   flex: 1 0 auto;
+  height: calc(var(--size-control) - 2 * var(--sp-1));
   padding: 0 var(--sp-1);
   font: var(--t-caption);
 }
@@ -116,7 +127,8 @@
   flex-direction: column;
   align-items: center;
   width: 36px;
-  height: 44px;
+  /* 3 px + the 28 px glyph box + 1 px + the key line, which follows --ui-scale. */
+  height: calc(32px + 12px * var(--ui-scale));
   padding-top: 3px;
   border-radius: var(--radius-sm);
   color: var(--text-1);
@@ -133,12 +145,12 @@
 }
 
 .tileKey {
-  height: 12px;
+  height: calc(12px * var(--ui-scale));
   color: var(--text-3);
   font: var(--t-caption);
   font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 12px;
+  font-size: calc(10px * var(--ui-scale));
+  line-height: calc(12px * var(--ui-scale));
 }
 
 /* Corner dots: stat use (top right) and NS / Trick / Unsafe (top left); the names are in aria-label and the card. */

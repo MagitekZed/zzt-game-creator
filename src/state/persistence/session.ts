@@ -60,20 +60,44 @@ function safeSet(storage: StorageLike, k: string, v: string): void {
   }
 }
 
+/** A recent heartbeat record of a tab that has not exited cleanly: alive, or crashed moments ago. */
+export interface SessionCandidate {
+  /** The world it had open. */
+  readonly key: string
+  readonly beat: number
+  /** Its tab id (`zgc.session.<tabId>`): ask it with TabLock.probeTab, and `forgetSession` it when it doesn't answer. */
+  readonly tabId: string
+}
+
+export interface CollectedSessions {
+  /** Heartbeat stopped without a clean exit: crashed or killed (records removed). Newest first. */
+  readonly crashed: { key: string; beat: number }[]
+  /**
+   * Not clean and still recent, so maybe alive (records kept). A tab id is
+   * new on every page load: if the tab doesn't answer, it crashed (r3-6:
+   * "Aw, Snap" → Reload within seconds, a session restore within minutes),
+   * so the caller reports it now and forgets the record, never later.
+   */
+  readonly maybe: SessionCandidate[]
+}
+
 /**
- * Finds sessions that ended without a clean exit (heartbeat older than
- * `staleMs`, or `hiddenStaleMs` for a tab that was hidden) and returns their
- * world keys, newest first. Stale records (crashed or clean) are removed so
- * each crash is reported once (a live tab rewrites its record on its next
- * beat). The caller still checks liveness over the tab-lock channel.
+ * Sorts the heartbeat records: sessions that ended without a clean exit
+ * (heartbeat older than `staleMs`, or `hiddenStaleMs` for a tab that was
+ * hidden) are `crashed`, newest first; recent records that are not clean are
+ * `maybe` (the caller asks their tabs). Stale records (crashed or clean) are
+ * removed so each crash is reported once (a live tab rewrites its record on
+ * its next beat). The caller still checks over the tab-lock channel whether a
+ * live tab has the world open.
  */
-export function collectCrashedSessions(
+export function collectSessions(
   storage: StorageLike,
   now: number,
   staleMs: number = STALE_MS,
   hiddenStaleMs: number = HIDDEN_STALE_MS,
-): { key: string; beat: number }[] {
-  const found: { key: string; beat: number }[] = []
+): CollectedSessions {
+  const crashed: { key: string; beat: number }[] = []
+  const maybe: SessionCandidate[] = []
   const keys: string[] = []
   for (let i = 0; i < storage.length; i++) {
     const k = storage.key(i)
@@ -85,11 +109,34 @@ export function collectCrashedSessions(
       storage.removeItem(k)
       continue
     }
-    if (now - rec.beat < (rec.hidden ? Math.max(staleMs, hiddenStaleMs) : staleMs)) continue // another live tab (maybe throttled)
-    if (!rec.clean && rec.key) found.push({ key: rec.key, beat: rec.beat })
+    if (now - rec.beat < (rec.hidden ? Math.max(staleMs, hiddenStaleMs) : staleMs)) {
+      // Another live tab (maybe throttled), or one that crashed moments ago.
+      if (!rec.clean && rec.key) maybe.push({ key: rec.key, beat: rec.beat, tabId: k.slice(SESSION_PREFIX.length) })
+      continue
+    }
+    if (!rec.clean && rec.key) crashed.push({ key: rec.key, beat: rec.beat })
     storage.removeItem(k)
   }
-  return found.sort((a, b) => b.beat - a.beat)
+  return { crashed: crashed.sort((a, b) => b.beat - a.beat), maybe: maybe.sort((a, b) => b.beat - a.beat) }
+}
+
+/** The stale crashed sessions only (see `collectSessions`). */
+export function collectCrashedSessions(
+  storage: StorageLike,
+  now: number,
+  staleMs: number = STALE_MS,
+  hiddenStaleMs: number = HIDDEN_STALE_MS,
+): { key: string; beat: number }[] {
+  return collectSessions(storage, now, staleMs, hiddenStaleMs).crashed
+}
+
+/** Removes the heartbeat record of tab `tabId` (it crashed and has been reported). */
+export function forgetSession(storage: StorageLike, tabId: string): void {
+  try {
+    storage.removeItem(`${SESSION_PREFIX}${tabId}`)
+  } catch {
+    // Best effort.
+  }
 }
 
 export function readLastWorld(storage: StorageLike | null): string | null {

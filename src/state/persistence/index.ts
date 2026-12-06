@@ -12,8 +12,8 @@ export { AutosaveService, AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_MAX_WAIT_MS, SNAPSHOT_E
 export type { AutosaveOptions, AutosaveListener } from './autosave'
 export { TabLock, createChannelHub, defaultChannelFactory, LOCK_CHANNEL, TAKE_TIMEOUT_MS } from './tabLock'
 export type { ChannelFactory, ChannelLike, LockState, TabLockOptions } from './tabLock'
-export { SessionTracker, collectCrashedSessions, readLastWorld, defaultSessionStorage, SESSION_PREFIX, LAST_WORLD_KEY, HEARTBEAT_MS, STALE_MS } from './session'
-export type { SessionRecord, StorageLike } from './session'
+export { SessionTracker, collectCrashedSessions, collectSessions, forgetSession, readLastWorld, defaultSessionStorage, SESSION_PREFIX, LAST_WORLD_KEY, HEARTBEAT_MS, STALE_MS } from './session'
+export type { CollectedSessions, SessionCandidate, SessionRecord, StorageLike } from './session'
 export {
   supportsFileSystemAccess,
   pickFileToOpen,

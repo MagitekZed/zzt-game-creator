@@ -2,13 +2,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { E } from '../../core/elements'
-import { EXIT_EAST, EXIT_NORTH } from '../../core/model'
+import { EXIT_EAST, EXIT_NORTH, EXIT_SOUTH } from '../../core/model'
 import { placeElement, setExit, setStatCode } from '../../core/ops'
 import { rectSelection } from '../../state/slices/editor'
 import { appStore } from '../../state/store'
+import { pointerStore } from '../../state/slices/pointer'
 import { tileAt, worldWithBoards } from '../../state/testUtils'
 import { InputDispatcher, clearKeyLayers } from '../input'
+import { entryFor } from '../palette/catalog'
 import { paletteStore } from '../palette/paletteStore'
+import { shellStore } from '../shell/shellStore'
+import { selectTool } from '../tools/commands'
+import { enterTextMode, typeCharCode } from '../tools/textMode'
+import { addLinkedBoard } from './ExitChips'
 import { boardUiStore, openElementMenu, openFindOnBoard } from './boardUiStore'
 import { BoardViewport } from './BoardViewport'
 import { hoverCardPosition } from './HoverCard'
@@ -52,6 +58,7 @@ afterEach(() => {
   boardUiStore.setState({ elementMenu: null, findOpen: false, contextMenu: null, dropConfirm: null, zoomAnchor: null })
   appStore.getState().view.clearHud()
   appStore.getState().prefs.set('experience', 'basic')
+  shellStore.getState().setFlyout(null)
 })
 
 const GEOMETRY = { dpr: 1, step: 1, boardClientX: 0, boardClientY: 0, cellW: 8, cellH: 14, well: { x: 0, y: 0, width: 800, height: 600 } }
@@ -200,6 +207,22 @@ describe('BoardViewport (jsdom)', () => {
     expect(appStore.getState().view.layout).toMatchObject({ leftTab: 'elements', leftCollapsed: false })
   })
 
+  it('F-menu "More…" opens the palette as the left flyout when the dock can\'t be laid out (< 1280 px, ux-3, r5-8)', () => {
+    expect(window.innerWidth).toBeLessThan(1280) // jsdom's 1024 px window: the shell's flyout layout
+    shellStore.getState().setFlyout(null)
+    try {
+      mount()
+      act(() => openElementMenu(1))
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: /More…/ }))
+      })
+      expect(appStore.getState().view.layout.leftTab).toBe('elements')
+      expect(shellStore.getState().flyout).toBe('left')
+    } finally {
+      shellStore.getState().setFlyout(null)
+    }
+  })
+
   it('Find on board selects the matches', async () => {
     mount()
     act(() => openFindOnBoard())
@@ -209,6 +232,33 @@ describe('BoardViewport (jsdom)', () => {
     expect(screen.getByText(/1 match selected/)).toBeTruthy()
     fireEvent.keyDown(name, { key: 'Enter' })
     expect(appStore.getState().editor.cursor).toEqual({ x: 10, y: 5 })
+  })
+
+  it('Find on board: Enter on an Element menu item only picks that filter, it does not step to a match (r4-10)', async () => {
+    act(() => {
+      appStore.getState().doc.apply('Gem', (w) => {
+        const boards = w.boards.slice()
+        boards[1] = placeElement(boards[1], 30, 15, E.GEM, 0x0b, { exactColor: true }).board
+        return { ...w, boards }
+      })
+      appStore.getState().editor.setCursor(3, 3)
+    })
+    mount()
+    act(() => openFindOnBoard())
+    fireEvent.change(screen.getByLabelText('Object name'), { target: { value: 'guard' } })
+    await waitFor(() => expect(screen.getByText(/1 match selected/)).toBeTruthy())
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Any element' }))
+    })
+    const menu = screen.getByRole('menu')
+    act(() => {
+      fireEvent.keyDown(menu, { key: 'g' }) // typeahead: Gem
+    })
+    act(() => {
+      fireEvent.keyDown(menu, { key: 'Enter' })
+    })
+    expect(screen.getByRole('button', { name: 'Gem' })).toBeTruthy()
+    expect(appStore.getState().editor.cursor).toEqual({ x: 3, y: 3 })
   })
 
   it('shows HUD messages at the cursor and the float pill', () => {
@@ -251,7 +301,10 @@ describe('palette drops on the canvas (§4.6, §9.1)', () => {
     appStore.getState().prefs.set('experience', 'expert')
     mount()
     dropRow(E.MESSAGE_TIMER, 20, 8)
-    expect(screen.getByText('Message timer at a playfield position can corrupt ZZT. Place anyway?')).toBeTruthy()
+    // The palette's own wording (§9.1): the element's catalog note, not a generic (false) corruption warning (r5-4).
+    expect(screen.getByText(`${entryFor(E.MESSAGE_TIMER)?.note} Place anyway?`)).toBeTruthy()
+    expect(screen.getByText(/inert invisible wall/)).toBeTruthy()
+    expect(screen.queryByText(/can corrupt ZZT/)).toBeNull()
     expect(tileAt(appStore.getState().doc.world, 1, 20, 8).element).toBe(E.EMPTY)
     act(() => {
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -290,6 +343,30 @@ describe('empty-board hint (§18.4)', () => {
     dropRow(E.GEM, 5, 5)
     expect(screen.getByTestId('EmptyBoardHint').getAttribute('data-leaving')).toBe('true')
     await waitFor(() => expect(screen.queryByTestId('EmptyBoardHint')).toBeNull())
+  })
+
+  it('shows on a board added in this session and on the empty board it links from, until the first paint on each (ba-7)', async () => {
+    mount()
+    act(() => appStore.getState().editor.switchBoard(2, { via: 'list' }))
+    expect(screen.getByTestId('EmptyBoardHint')).toBeTruthy()
+    // Board › Add board to the south: an undoable change, a new empty board 3, and board 2 still empty with a south exit.
+    act(() => addLinkedBoard(2, EXIT_SOUTH))
+    expect(appStore.getState().history.past.length).toBeGreaterThan(0)
+    expect(appStore.getState().editor.boardIndex).toBe(3)
+    expect(screen.getByTestId('EmptyBoardHint').getAttribute('data-leaving')).toBeNull()
+    act(() => appStore.getState().editor.switchBoard(2, { via: 'list' }))
+    expect(appStore.getState().doc.world.boards[2].info.exits[EXIT_SOUTH]).toBe(3)
+    expect(screen.getByTestId('EmptyBoardHint').getAttribute('data-leaving')).toBeNull()
+    // The first paint on board 2 hides it there; undo brings the empty board back, not the hint.
+    dropRow(E.GEM, 5, 5)
+    await waitFor(() => expect(screen.queryByTestId('EmptyBoardHint')).toBeNull())
+    act(() => appStore.getState().history.undo())
+    expect(appStore.getState().editor.boardIndex).toBe(2)
+    expect(tileAt(appStore.getState().doc.world, 2, 5, 5).element).toBe(E.EMPTY)
+    expect(screen.queryByTestId('EmptyBoardHint')).toBeNull()
+    // Board 3 was never painted.
+    act(() => appStore.getState().editor.switchBoard(3, { via: 'list' }))
+    expect(screen.getByTestId('EmptyBoardHint')).toBeTruthy()
   })
 })
 
@@ -343,6 +420,155 @@ describe('tool hover preview follows the board shown (rg-8)', () => {
         appStore.getState().editor.setModality('keyboard')
       })
       vi.useRealTimers()
+    }
+  })
+
+  /** Fill with `element`, mouse modality, the pointer resting on cell (x, y) and the preview published. */
+  function restFill(element: number, x: number, y: number): HTMLElement {
+    boardUiStore.getState().setGeometry(GEOMETRY)
+    const s = appStore.getState()
+    s.editor.setTool('fill')
+    s.editor.setElement(element)
+    s.editor.setModality('mouse')
+    const surface = screen.getByTestId('CanvasInputController')
+    act(() => {
+      fireEvent.pointerMove(surface, { clientX: (x - 1) * 8 + 4, clientY: (y - 1) * 14 + 7, buttons: 0, pointerType: 'mouse' })
+      vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+    })
+    return surface
+  }
+
+  function settle(): void {
+    act(() => {
+      appStore.getState().editor.setTool('pencil')
+      appStore.getState().editor.setToolOption('fillMode', 'zzt')
+      appStore.getState().editor.setModality('keyboard')
+      boardUiStore.getState().setGeometry(GEOMETRY)
+    })
+    vi.useRealTimers()
+  }
+
+  const preview = () => toolPreviewStore.getState().preview
+
+  it('G toggling Fill\'s match mode with the pointer at rest recomputes the region and count (r5-2)', () => {
+    vi.useFakeTimers()
+    try {
+      // Row 5: red Normal walls at x 2..10, green ones at x 11..20 (the border is Normal too).
+      act(() => {
+        appStore.getState().doc.apply('Walls', (w) => {
+          const boards = w.boards.slice()
+          let b = boards[1]
+          for (let x = 2; x <= 10; x++) b = placeElement(b, x, 5, E.NORMAL, 0x0c, { exactColor: true }).board
+          for (let x = 11; x <= 20; x++) b = placeElement(b, x, 5, E.NORMAL, 0x0a, { exactColor: true }).board
+          boards[1] = b
+          return { ...w, boards }
+        })
+      })
+      mount()
+      appStore.getState().editor.setToolOption('fillMode', 'zzt')
+      restFill(E.SOLID, 5, 5)
+      expect(preview()?.label).toBe('9 tiles')
+      act(() => {
+        selectTool(appStore.getState, 'fill')
+        vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+      })
+      expect(appStore.getState().editor.toolOptions.fillMode).toBe('sameElement')
+      expect(preview()?.label).toMatch(/tiles/)
+      expect(preview()?.label).not.toBe('9 tiles')
+      expect(preview()?.ghost?.length).toBeGreaterThan(19)
+    } finally {
+      settle()
+    }
+  })
+
+  it('after a pan or zoom moves the board under a resting pointer, the hover and its replay use the cell under it now (r5-1)', () => {
+    vi.useFakeTimers()
+    try {
+      mount()
+      restFill(E.LION, 21, 13)
+      expect(preview()?.labelAt).toEqual({ x: 21, y: 13 })
+      // A wheel pan of 10 cells: the board moves left under the pointer, no pointer event.
+      act(() => {
+        boardUiStore.getState().setGeometry({ ...GEOMETRY, boardClientX: -80 })
+        vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+      })
+      expect(pointerStore.getState().hover).toEqual({ x: 31, y: 13 })
+      expect(preview()?.labelAt).toEqual({ x: 31, y: 13 })
+      act(() => {
+        appStore.getState().editor.switchBoard(2, { via: 'switcher' })
+        vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+      })
+      expect(preview()?.labelAt).toEqual({ x: 31, y: 13 })
+    } finally {
+      settle()
+    }
+  })
+
+  it('an arrow key (keyboard modality) hides the Fill hover preview; it does not come back stale on a board switch (ba-3)', () => {
+    vi.useFakeTimers()
+    try {
+      mount()
+      const vp = screen.getByTestId('BoardViewport')
+      act(() => vp.focus())
+      const surface = restFill(E.SOLID, 20, 12)
+      expect(preview()?.label).toMatch(/tiles/)
+      act(() => {
+        fireEvent.keyDown(vp, { key: 'ArrowRight', code: 'ArrowRight' })
+      })
+      expect(appStore.getState().editor.modality).toBe('keyboard')
+      expect(preview()?.label).toBeUndefined()
+      act(() => {
+        appStore.getState().editor.switchBoard(2, { via: 'switcher' })
+        vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+      })
+      expect(preview()?.label).toBeUndefined()
+      // A nudge under 4 px stays in keyboard modality and paints no hover preview either.
+      act(() => {
+        fireEvent.pointerMove(surface, { clientX: 19 * 8 + 6, clientY: 11 * 14 + 7, buttons: 0, pointerType: 'mouse' })
+        fireEvent.pointerMove(surface, { clientX: 19 * 8 + 7, clientY: 11 * 14 + 8, buttons: 0, pointerType: 'mouse' })
+        vi.advanceTimersByTime(FILL_PREVIEW_DELAY_MS + 10)
+      })
+      expect(appStore.getState().editor.modality).toBe('keyboard')
+      expect(preview()?.label).toBeUndefined()
+    } finally {
+      settle()
+    }
+  })
+
+  it('typing in Text mode with the mouse resting on the board keeps the 200 ms player-skip flash (§7.8, r5-3)', () => {
+    vi.useFakeTimers()
+    try {
+      mount()
+      boardUiStore.getState().setGeometry(GEOMETRY)
+      const s = appStore.getState()
+      s.editor.setTool('text')
+      s.editor.setModality('mouse')
+      const p = s.doc.world.boards[1].stats[0]
+      act(() => {
+        fireEvent.pointerMove(screen.getByTestId('CanvasInputController'), { clientX: 4 * 8 + 4, clientY: 4 * 14 + 7, buttons: 0, pointerType: 'mouse' })
+      })
+      act(() => {
+        enterTextMode(appStore.getState, { x: p.x - 1, y: p.y })
+      })
+      act(() => {
+        typeCharCode(appStore.getState, 65) // written left of the player
+        typeCharCode(appStore.getState, 66) // the caret reaches the player: flash, skip
+      })
+      expect(preview()?.outline).toEqual({ x: p.x, y: p.y, w: 1, h: 1 })
+      act(() => {
+        vi.advanceTimersByTime(50)
+        typeCharCode(appStore.getState, 67) // written right of the player
+      })
+      expect(preview()?.outline).toEqual({ x: p.x, y: p.y, w: 1, h: 1 })
+      act(() => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(preview()?.outline).toBeUndefined()
+    } finally {
+      act(() => {
+        if (appStore.getState().editor.mode === 'text') appStore.getState().editor.setMode('normal')
+      })
+      settle()
     }
   })
 })

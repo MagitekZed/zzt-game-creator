@@ -132,21 +132,72 @@ describe('PlaytestHost', () => {
     expect(r.downloads).toEqual([{ name: 'SAVED.SAV', bytes: new Uint8Array([1, 2, 3]) }])
   })
 
-  it('several saved games: the toast names them all and its action downloads every one (bb-3)', async () => {
+  it('several saved games: the toast names them all, and each click downloads one, then offers the next (bb-3, r3-11)', async () => {
     const r = rig()
     attach(r)
     r.store.getState().playtest.start('board')
     const s = r.session()
     s.emit('ready', { canInjectKeys: true, canReadScreen: true })
-    s.files = { 'A.SAV': new Uint8Array([1]), 'B.SAV': new Uint8Array([2]), 'C.SAV': new Uint8Array([3]), 'D.SAV': new Uint8Array([4]), 'E.SAV': new Uint8Array([5]) }
+    s.files = { 'A.SAV': new Uint8Array([1]), 'B.SAV': new Uint8Array([2]), 'C.SAV': new Uint8Array([3]) }
     r.store.getState().playtest.stop()
     await vi.advanceTimersByTimeAsync(0)
     const toast = r.store.getState().view.toasts.at(-1)
-    expect(toast?.message).toBe('Your test saved 5 games (A.SAV, B.SAV, C.SAV, D.SAV, E.SAV). They are not kept after this playtest.')
+    expect(toast?.message).toBe('Your test saved 3 games (A.SAV, B.SAV, C.SAV). They are not kept after this playtest.')
     expect(toast?.actions).toHaveLength(1)
-    expect(toast?.actions?.[0].label).toBe('Download all (5)')
+    expect(toast?.actions?.[0].label).toBe('Download A.SAV (1 of 3)')
+    // One click, one download: browsers block (or ask before) a second download from the same click.
     toast?.actions?.[0].run?.()
-    expect(r.downloads.map((d) => d.name)).toEqual(['A.SAV', 'B.SAV', 'C.SAV', 'D.SAV', 'E.SAV'])
+    expect(r.downloads.map((d) => d.name)).toEqual(['A.SAV'])
+    const second = r.store.getState().view.toasts.at(-1)
+    expect(second?.id).not.toBe(toast?.id)
+    expect(second?.message).toBe('Downloaded A.SAV. 2 more saved games: B.SAV, C.SAV.')
+    expect(second?.durationMs).toBeNull()
+    expect(second?.actions?.[0].label).toBe('Download B.SAV (2 of 3)')
+    second?.actions?.[0].run?.()
+    const third = r.store.getState().view.toasts.at(-1)
+    expect(third?.message).toBe('Downloaded B.SAV. One more saved game: C.SAV.')
+    expect(third?.actions?.[0].label).toBe('Download C.SAV (3 of 3)')
+    const count = r.store.getState().view.toasts.length
+    third?.actions?.[0].run?.()
+    expect(r.downloads.map((d) => d.name)).toEqual(['A.SAV', 'B.SAV', 'C.SAV'])
+    expect(r.store.getState().view.toasts).toHaveLength(count)
+  })
+
+  it('Restart then Stop while the saves are being read offers them once and starts no new run (r3-10)', async () => {
+    const r = rig()
+    attach(r)
+    r.store.getState().playtest.start('board')
+    const s = r.session()
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.emit('started', { confirmed: true })
+    s.files = { 'SAVED.SAV': new Uint8Array([1, 2]) }
+    r.store.getState().playtest.restart()
+    r.store.getState().playtest.stop()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.store.getState().playtest.status).toBe('idle')
+    expect(r.store.getState().view.toasts.filter((t) => t.message.includes('SAVED.SAV'))).toHaveLength(1)
+    expect(s.starts).toHaveLength(1)
+  })
+
+  it('two restarts while the saves are being read offer them once and start one new run (r3-10)', async () => {
+    const r = rig()
+    attach(r)
+    r.store.getState().playtest.start('board')
+    const s = r.session()
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.emit('started', { confirmed: true })
+    s.files = { 'SAVED.SAV': new Uint8Array([1, 2]) }
+    r.store.getState().playtest.restart()
+    r.store.getState().playtest.restart()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.store.getState().view.toasts.filter((t) => t.message.includes('SAVED.SAV'))).toHaveLength(1)
+    expect(s.starts).toHaveLength(2)
+    // The next run's saves are offered again (a new engine run).
+    s.emit('ready', { canInjectKeys: true, canReadScreen: true })
+    s.files = { 'NEXT.SAV': new Uint8Array([3]) }
+    r.store.getState().playtest.stop()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.store.getState().view.toasts.filter((t) => t.message.includes('NEXT.SAV'))).toHaveLength(1)
   })
 
   it('restart collects the games saved in the old run before the iframe is replaced (bb-2)', async () => {

@@ -14,6 +14,7 @@ import type { StatPatch } from '../../core/ops'
 import { appStore } from '../../state/store'
 import type { RootState } from '../../state/store'
 import type { EditorMeta, StatTemplate } from '../../state/types'
+import { revealRightDock } from '../shell/dockAccess'
 import type { ShownProblem } from './logic/diagnostics'
 import { mapBoard } from './logic/worldEdit'
 
@@ -157,9 +158,15 @@ export function locateStat(boardIndex: number, statIndex: number): void {
   }
 }
 
-/** Show the inspector's Tile tab (closing the Code panel and expanding a collapsed dock). */
+/**
+ * Show an inspector tab (closing the Code panel and expanding a collapsed
+ * dock). Below 1280 px it opens the right flyout, and it leaves Focus mode
+ * (bb-6, r5-9): re-asking for the tab already shown changes nothing in the
+ * layout, so the shell's own reveal can't see it.
+ */
 export function showInspectorTab(tab: 'tile' | 'board' | 'stats', getState: () => RootState = get): void {
   const s = getState()
   if (s.code.panelOpen) s.code.closePanel()
   getState().view.setLayout({ rightTab: tab, rightCollapsed: false })
+  revealRightDock(getState)
 }

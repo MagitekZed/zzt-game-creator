@@ -196,7 +196,11 @@ export function CodePanel() {
     if (!c) return
     const pos = c.caret()
     const actions = codeActionsAt(c.text(), pos, c.problems())
-    if (actions.length === 0) {
+    const items: MenuEntry[] = actions.map((a, i) => ({ id: `fix-${i}`, label: a.fix.label, onSelect: () => c.applyFix(a.problem, a.fix) }))
+    // A ⊘ line (ignored here or in Problems): its hidden findings can come back (the gutter mark says "Ctrl+. to manage").
+    const line = c.caretLine()
+    if (c.isLineIgnored(line)) items.push({ id: 'unignore-line', label: 'Stop ignoring on this line', onSelect: () => c.unignoreLine(line) })
+    if (items.length === 0) {
       hud('No quick fixes here')
       return
     }
@@ -205,7 +209,7 @@ export function CodePanel() {
     setQuickFix({
       x: coords?.left ?? box.left + 40,
       y: coords?.bottom ?? box.top + 40,
-      items: actions.map((a, i) => ({ id: `fix-${i}`, label: a.fix.label, onSelect: () => c.applyFix(a.problem, a.fix) })),
+      items,
     })
   }, [])
 

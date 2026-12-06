@@ -9,6 +9,7 @@ import { validateBoard } from '../../core/validate'
 import type { Diagnostic } from '../../core/validate'
 import { appStore, useStore } from '../../state/store'
 import { useCommandRegistry } from '../../state/commands'
+import { withoutLintOwned } from '../../state/validation/analyse'
 import { useRegistryVersion } from '../input'
 import type { ShownProblem } from './logic/diagnostics'
 import { fromCore, fromFeed } from './logic/diagnostics'
@@ -41,9 +42,10 @@ export function coreProblems(world: World, boardIndex: number, expert: boolean):
   const key = `${boardIndex}:${expert ? 1 : 0}`
   let list = byKey.get(key)
   if (!list) {
-    let diags: Diagnostic[] = []
+    let diags: readonly Diagnostic[] = []
     try {
-      diags = boardIndex < world.boards.length ? validateBoard(world, boardIndex, { expert }) : []
+      // Like the feed (r2-5): O-NAME-1 is left out for programs lint covers, where L10 reports it.
+      diags = boardIndex < world.boards.length ? withoutLintOwned(world.boards[boardIndex], validateBoard(world, boardIndex, { expert })) : []
     } catch {
       diags = []
     }

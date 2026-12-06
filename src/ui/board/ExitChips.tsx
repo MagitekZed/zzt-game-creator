@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
+import { MAX_BOARDS } from '../../core/model'
 import type { World } from '../../core/model'
 import { makeReciprocalExit, setExit } from '../../core/ops'
 import { appStore, useStore } from '../../state/store'
@@ -86,11 +87,17 @@ export function chooseExit(boardIndex: number, dir: ExitDir, target: number): vo
  * metadata remapped, and the view following to the new board. Named
  * "East of <this board>". The title screen can't be linked back to, so the
  * Boards op refuses board 0 (HUD).
+ *
+ * The picker offers it on an edge that already has an exit too (a missing
+ * exit, P-EXIT-1, or Alt+click on any exit), and there it replaces that exit
+ * (r5-5) in the same single undo step (`replaceExisting`). A refusal (board 0,
+ * a full world, a lock) leaves the exit as it was and shows the HUD.
  */
 export function addLinkedBoard(boardIndex: number, dir: ExitDir): void {
   const get = appStore.getState
-  const here = boardTitleText(get().doc.world, boardIndex) || `board ${boardIndex}`
-  const out = addLinkedBoardOp(get, boardIndex, dir, { title: `${capital(EXIT_NAMES[dir])} of ${here}` })
+  const world = get().doc.world
+  const here = boardTitleText(world, boardIndex) || `board ${boardIndex}`
+  const out = addLinkedBoardOp(get, boardIndex, dir, { title: `${capital(EXIT_NAMES[dir])} of ${here}`, replaceExisting: true })
   if (out.ok) get().view.showHud({ text: `Board ${out.value} added to the ${EXIT_NAMES[dir]}`, kind: 'info' })
 }
 
@@ -188,7 +195,7 @@ export function ExitChips() {
     })
     items.push({ type: 'separator' })
     // The title screen can't be linked both ways (no exit can lead back to board 0), so the Boards op refuses it.
-    items.push({ id: 'new', label: '+ New board here', icon: <PlusIcon />, disabled: world.boards.length >= 101 || boardIndex === 0, onSelect: () => addLinkedBoard(boardIndex, dir) })
+    items.push({ id: 'new', label: '+ New board here', icon: <PlusIcon />, disabled: world.boards.length >= MAX_BOARDS || boardIndex === 0, onSelect: () => addLinkedBoard(boardIndex, dir) })
     if (current !== 0) items.push({ id: 'none', label: 'No exit', danger: true, onSelect: () => chooseExit(boardIndex, dir, 0) })
     return items
   }

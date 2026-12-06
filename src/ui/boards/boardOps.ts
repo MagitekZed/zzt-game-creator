@@ -45,6 +45,7 @@ import { FormatError, ISSUE, parseBrd, serializeBrd } from '../../core/format'
 import type { SaveMode } from '../../core/format'
 import type { RootState } from '../../state/store'
 import type { ApplyOptions } from '../../state/slices/doc'
+import { HUD_EDIT_LOCKED, isEditLocked } from '../../state/slices/docLock'
 import type { CellPos } from '../../state/types'
 import { deleteMap, insertMap, moveMap, remapMeta, toTitleMap } from './indexMap'
 import type { IndexMap } from './indexMap'
@@ -75,8 +76,14 @@ export class Refusal extends Error {
   }
 }
 
-/** Runs one undoable change; a Refusal (or a no-op) leaves the document as it was. */
+/**
+ * Runs one undoable change; a Refusal (or a no-op) leaves the document as it was.
+ * In a read-only tab (§15.3 Multi-tab) the outcome carries the read-only
+ * explanation, so refused() and the dialogs repeat it instead of replacing
+ * doc.apply's lock HUD with "Nothing to change.".
+ */
 function applyOp<T>(get: Get, label: string, compute: (w: World) => { world: World; value: T }, opts: ApplyOptions = {}): OpOutcome<T> {
+  if (isEditLocked(get())) return { ok: false, error: HUD_EDIT_LOCKED }
   let value: T | undefined
   let computed = false
   try {
@@ -216,6 +223,8 @@ export interface LinkedBoardOptions {
   readonly title?: string
   /** World-map position for the new board (map "New board here"). */
   readonly position?: CellPos
+  /** Replace an exit this edge already has instead of refusing (the board's "+ New board here" on an exit chip, r5-5): one undo step. */
+  readonly replaceExisting?: boolean
 }
 
 /**
@@ -237,7 +246,8 @@ export function addLinkedBoard(get: Get, from: number, dir: number, opts: Linked
     return refused(get, { ok: false, error: `Board ${from} could not be read and is read-only, so its exits can't change.` })
   }
   const existing = src.info.exits[dir] ?? 0
-  if (existing !== 0) {
+  // setExit below overwrites the exit, so a replacement is the same single change.
+  if (existing !== 0 && opts.replaceExisting !== true) {
     return refused(get, { ok: false, error: `Board ${from} already has an exit ${name} (to board ${existing}).` })
   }
   const before = s.editor.boardIndex

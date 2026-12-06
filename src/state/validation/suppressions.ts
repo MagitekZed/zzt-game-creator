@@ -14,7 +14,7 @@
  * Core never suppresses ERRORs (lint `applySuppressions`). Pure.
  */
 
-import type { ByteString } from '../../core/model'
+import type { ByteString, World } from '../../core/model'
 import { bstrToUnicode } from '../../core/cp437'
 import type { OopSuppression } from '../../core/oop'
 import { hashString } from './ids'
@@ -129,4 +129,37 @@ export function ignoredIdsOnLine(ignored: readonly string[], boardIndex: number,
     const p = parseLintId(id)
     return p !== null && p.board === boardIndex && p.stat === ownerStat && p.hash === hash
   })
+}
+
+/**
+ * The base of a lint finding ID: the ID without its batch suffix ('#2'), so
+ * the findings of one rule on identical lines of a program share it; null
+ * for IDs that are not lint IDs.
+ */
+export function lintBaseId(id: string): string | null {
+  if (!id.startsWith('o|')) return null
+  const hash = id.lastIndexOf('#')
+  return hash > id.lastIndexOf('|') ? id.slice(0, hash) : id
+}
+
+/**
+ * The "Ignore on this line" keys (doc.meta.suppressions) that hide the lint
+ * finding `id` (`o|RULE|board|stat|x,y|hash`): its program's keys for that
+ * rule on the lines whose bytes have the ID's hash. Unignore in Problems
+ * removes them.
+ */
+export function suppressionKeysForLintId(world: World, keys: readonly string[], id: string): string[] {
+  const p = parseLintId(id)
+  if (!p) return []
+  const prefix = `oop:${p.board}:${p.stat}:${p.rule}:`
+  const mine = keys.filter((k) => k.startsWith(prefix))
+  if (mine.length === 0) return []
+  const code = world.boards[p.board]?.stats[p.stat]?.code ?? ''
+  const editorLines = programEditorText(code).split('\n')
+  const hashes = new Set<string>()
+  code.split('\r').forEach((bytes, line) => {
+    const text = editorLines[line]
+    if (text !== undefined && hashString(bytes) === p.hash) hashes.add(lineHash(text))
+  })
+  return mine.filter((k) => hashes.has(k.slice(prefix.length)))
 }

@@ -5,7 +5,7 @@
  * a dialog or a playtest is up.
  */
 
-import { useLayoutEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { appStore, useStore } from '../../../state/store'
 import { scopeProps } from '../../input'
 import { Button, Popover } from '../../primitives'
@@ -35,6 +35,19 @@ function anchoringFor(target: HTMLElement | null): TipAnchoring {
   return tipAnchoring({ x: r.x, y: r.y, width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight }, { width: TIP_WIDTH, height: TIP_HEIGHT }, topBarBottom())
 }
 
+/** Still in the document and laid out (an unmounted target measures 0 × 0 at the top-left corner). */
+export function isLiveTarget(el: HTMLElement | null): el is HTMLElement {
+  if (!el || !el.isConnected) return false
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0
+}
+
+/** Layout changes that mount or unmount tip targets (the inspector tabs, the Code panel, the docks). */
+function layoutKey(s: ReturnType<typeof appStore.getState>): string {
+  const l = s.view.layout
+  return [l.rightTab, l.rightCollapsed, l.leftTab, l.leftCollapsed, l.focusMode, l.helpOpen, s.code.panelOpen, s.code.maximized, s.view.centerMode].join('|')
+}
+
 export function dismissTip(id: TipId): void {
   tutorialStore.getState().dropTip(id)
   updateOnboarding(appStore, (o) => markTipSeenState(o, id))
@@ -46,34 +59,66 @@ export function TipCard(): ReactElement | null {
   const touring = useStore((s) => s.prefs.onboarding.tourStep !== null)
   const blocked = useStore((s) => s.view.dialogs.length > 0 || s.playtest.status !== 'idle' || s.view.screen !== 'editor')
   const openHelp = useStore((s) => s.view.openHelp)
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
-
   const tip = tipId ? TIPS[tipId] : null
   const active = tip !== null && showTips && !touring && !blocked
 
-  useLayoutEffect(() => {
-    if (!active || !tip) {
-      setAnchor(null)
-      return
-    }
-    setAnchor(resolveTarget(tip.target))
-  }, [active, tip])
+  // The target element, re-resolved whenever it is unmounted or hidden (an inspector tab switched,
+  // the Code panel closed): a detached element measures 0 × 0 at the window's corner (r4-6).
+  const target = useRef<HTMLElement | null>(null)
+  const liveTarget = useCallback((): HTMLElement | null => {
+    if (!tip) return null
+    if (!isLiveTarget(target.current)) target.current = resolveTarget(tip.target)
+    return target.current
+  }, [tip])
 
   // Tall targets (a whole dock or the code panel) leave no room above or below: the card then sits
-  // beside them (or inside), at its natural height and below the TopBar (rg-2). Re-picked on resize.
+  // beside them (or inside), at its natural height and below the TopBar (rg-2). The rect and the
+  // placement are picked together from the live target on every measure.
   const [anchoring, setAnchoring] = useState<TipAnchoring | null>(null)
+  const anchoringRef = useRef<TipAnchoring | null>(null)
+  const measure = useCallback((): TipAnchoring => {
+    const next = anchoringFor(liveTarget())
+    if (!sameAnchoring(anchoringRef.current, next)) {
+      anchoringRef.current = next
+      setAnchoring(next)
+    }
+    return anchoringRef.current ?? next
+  }, [liveTarget])
+
   useLayoutEffect(() => {
-    if (!active) return
-    const measure = (): void => {
-      const next = anchoringFor(anchor)
-      setAnchoring((prev) => (sameAnchoring(prev, next) ? prev : next))
+    target.current = null
+    anchoringRef.current = null
+    if (!active) {
+      setAnchoring(null)
+      return
     }
     measure()
+    let frame = 0
+    const later = (): void => {
+      // Re-resolve from the start: a better target may have mounted (the exit compass on the Board tab).
+      target.current = null
+      if (typeof window.requestAnimationFrame !== 'function') {
+        measure()
+        return
+      }
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        measure()
+      })
+    }
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [active, anchor])
-  // Live rect (the Popover re-measures on scroll / resize); the target's own rect unless the card sits inside it.
-  const virtualAnchor = useMemo(() => ({ getBoundingClientRect: (): Rect => anchoringFor(anchor).rect }), [anchor])
+    window.addEventListener('scroll', measure, true)
+    // Panels mount and unmount with the layout: re-resolve the target once React has rendered.
+    const off = appStore.subscribe(layoutKey, later)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
+      off()
+      if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
+    }
+  }, [active, measure])
+  // Live rect for the Popover (it re-measures on scroll / resize): the target's own rect unless the card sits inside it.
+  const virtualAnchor = useMemo(() => ({ getBoundingClientRect: (): Rect => measure().rect }), [measure])
 
   if (!active || !tip) return null
   const done = (): void => dismissTip(tip.id)
@@ -86,6 +131,7 @@ export function TipCard(): ReactElement | null {
       anchor={virtualAnchor}
       placement={anchoring?.placement ?? 'top-start'}
       offset={TIP_GAP}
+      minY={topBarBottom()}
       width={TIP_WIDTH}
       title={tip.title}
       autoFocus={false}

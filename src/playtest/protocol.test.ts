@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  PLAYTEST_GAME_STATES,
   PLAYTEST_STEM_PATTERN,
   isHostToPageMessage,
   isKeyStroke,
@@ -123,6 +124,22 @@ describe('isPageToHostMessage', () => {
     expect(isPageToHostMessage({ type: 'zgc:fileList', requestId: 3, names: [] })).toBe(true)
     expect(isPageToHostMessage({ type: 'zgc:focus-lost' })).toBe(true)
     expect(isPageToHostMessage({ type: 'zgc:focus-gained' })).toBe(true)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: false, state: 'playing' })).toBe(true)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true, state: 'paused' })).toBe(true)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true, state: 'title' })).toBe(true)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true, state: 'busy' })).toBe(true)
+  })
+
+  it('zgc:paused carries the game state, and paused is true exactly when it is not play (r3-3)', () => {
+    expect(PLAYTEST_GAME_STATES).toEqual(['playing', 'paused', 'title', 'busy'])
+    // The bb-4 shape without a state no longer passes: a prompt must not read as play.
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: false })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: false, state: 'busy' })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: false, state: 'title' })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true, state: 'playing' })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: 'no', state: 'playing' })).toBe(false)
+    expect(isPageToHostMessage({ type: 'zgc:paused', paused: true, state: 'prompt' })).toBe(false)
   })
 
   it('rejects malformed page messages and host messages', () => {

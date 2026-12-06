@@ -75,7 +75,8 @@ export interface PrefsState {
   readonly openDoorway: boolean
   // View
   readonly defaultOverlays: Partial<OverlayFlags>
-  readonly blink: 'animate' | 'still'
+  /** Board blink at start-up: auto = Still under reduced motion, else Animate (§21, §22); animate / still are explicit choices. */
+  readonly blink: 'auto' | 'animate' | 'still'
   readonly rulers: boolean
   readonly boardSwitchCrossfade: boolean
   readonly reducedMotion: 'system' | 'always' | 'never'
@@ -135,7 +136,7 @@ export const DEFAULT_PREFS: PrefsState = Object.freeze({
   addMatchingPassage: 'auto',
   openDoorway: true,
   defaultOverlays: {},
-  blink: 'animate',
+  blink: 'auto',
   rulers: true,
   boardSwitchCrossfade: false,
   reducedMotion: 'system',
@@ -238,7 +239,7 @@ const ENUMS: Partial<Record<PrefKey, readonly string[]>> = {
   eraseLeaves: ['keep', 'zero'],
   placementPrompts: ['never', 'essentials', 'always'],
   addMatchingPassage: ['auto', 'on', 'off'],
-  blink: ['animate', 'still'],
+  blink: ['auto', 'animate', 'still'],
   reducedMotion: ['system', 'always', 'never'],
   codeFont: ['vga', 'modern'],
   memoryProfile: ['dos622', 'himem', 'dosbox', 'zeta'],
@@ -436,7 +437,17 @@ export function prefsSnapshot(p: PrefsState): PrefsState {
 // ---------------------------------------------------------------------------
 
 export const PREFS_STORAGE_KEY = 'zgc.prefs'
-export const PREFS_VERSION = 1
+/** 2: prefs.blink gained 'auto' (the default); version 1 wrote 'animate' for everyone who never chose (ba-5). */
+export const PREFS_VERSION = 2
+
+/** The prefs object inside a stored entry, upgraded from older versions. */
+function storedPrefs(parsed: Record<string, unknown>): unknown {
+  const prefs = isRecord(parsed.prefs) ? parsed.prefs : parsed
+  const version = typeof parsed.version === 'number' ? parsed.version : 1
+  // Version 1 could not tell the default 'animate' from a choice; both followed reduced motion, as 'auto' does.
+  if (version < 2 && isRecord(prefs) && prefs.blink === 'animate') return { ...prefs, blink: 'auto' }
+  return prefs
+}
 
 /** The subset of Storage the persistence needs (tests pass a Map-backed fake). */
 export interface PrefsStorage {
@@ -463,7 +474,7 @@ export function loadPrefs(storage: PrefsStorage | null): Partial<PrefsState> {
     if (!text) return {}
     const parsed: unknown = JSON.parse(text)
     if (!isRecord(parsed)) return {}
-    return sanitizePrefs(isRecord(parsed.prefs) ? parsed.prefs : parsed)
+    return sanitizePrefs(storedPrefs(parsed))
   } catch {
     return {}
   }
@@ -483,16 +494,128 @@ export function savePrefs(storage: PrefsStorage | null, p: PrefsState): boolean 
 /** Where `storage` events come from (window; tests pass an EventTarget). */
 export type PrefsEventSource = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 
+// ---------------------------------------------------------------------------
+// This tab's tutorial (r4-7, rg-1)
+// ---------------------------------------------------------------------------
+
+/**
+ * sessionStorage key of this tab's tutorial: the step and the world
+ * (files.currentKey) it runs on. Per tab, and kept across a reload of that
+ * tab, so a reload there resumes the tour on its world, while a new tab, or
+ * another tab reloading, never inherits it (the shared `zgc.prefs` always
+ * stores `tourStep: null`).
+ */
+export const TOUR_SESSION_KEY = 'zgc.tour'
+
+/** This tab's tutorial as stored: the step and the stored world it runs on. */
+export interface TourRecord {
+  readonly step: number
+  readonly world: string
+}
+
+/** sessionStorage (or a fake): `removeItem` is optional. */
+export interface TourStorage extends PrefsStorage {
+  removeItem?(key: string): void
+}
+
+/** window.sessionStorage when usable (absent or blocked → null). */
+export function defaultTourStorage(): TourStorage | null {
+  try {
+    const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage
+    if (!ss || typeof ss.getItem !== 'function') return null
+    return ss
+  } catch {
+    return null
+  }
+}
+
+export function loadTour(storage: TourStorage | null): TourRecord | null {
+  if (!storage) return null
+  try {
+    const text = storage.getItem(TOUR_SESSION_KEY)
+    if (!text) return null
+    const v: unknown = JSON.parse(text)
+    if (!isRecord(v)) return null
+    const { step, world } = v
+    if (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || typeof world !== 'string' || world === '') return null
+    return { step, world }
+  } catch {
+    return null
+  }
+}
+
+export function saveTour(storage: TourStorage | null, rec: TourRecord | null): void {
+  if (!storage) return
+  try {
+    if (rec) storage.setItem(TOUR_SESSION_KEY, JSON.stringify(rec))
+    else if (storage.removeItem) storage.removeItem(TOUR_SESSION_KEY)
+    else storage.setItem(TOUR_SESSION_KEY, '')
+  } catch {
+    // Storage blocked: the tour still runs in this tab, it just won't survive a reload.
+  }
+}
+
 export interface PrefsPersistenceOptions {
   readonly storage?: PrefsStorage | null
   /** Write delay after the last change (resizing writes many times). Default 250 ms. */
   readonly debounceMs?: number
   /** Source of cross-tab `storage` events (default: window). */
   readonly events?: PrefsEventSource | null
+  /**
+   * This tab's own store for its running tutorial (default: window.sessionStorage
+   * when `storage` is the default too; a test that passes its own `storage` gets
+   * none unless it passes one here).
+   */
+  readonly session?: TourStorage | null
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
+}
+
+/**
+ * Three-way merge of one value: `base` is what this tab last synced,
+ * `ours` its current value, `theirs` the stored one (another tab's write).
+ * Changed only there → theirs; changed only here → ours; changed in both →
+ * `both(ours, theirs)` (default ours: this tab writes last).
+ */
+function merge3<T>(base: T, ours: T, theirs: T, both: (ours: T, theirs: T) => T = (o) => o): T {
+  if (sameValue(ours, base)) return theirs
+  if (sameValue(theirs, base)) return ours
+  return both(ours, theirs)
+}
+
+/** A string set changed in both tabs: our set, plus what the other tab added, minus what it removed. */
+function mergeSets(base: readonly string[], ours: readonly string[], theirs: readonly string[]): string[] {
+  return merge3<readonly string[]>(base, ours, theirs, () => {
+    const added = theirs.filter((x) => !base.includes(x))
+    const removed = new Set(base.filter((x) => !theirs.includes(x)))
+    return [...ours, ...added.filter((x) => !ours.includes(x))].filter((x) => !removed.has(x))
+  }) as string[]
+}
+
+/** Dock sizes field by field: another tab's collapse is not reverted by this tab's resize (r4-8). */
+function mergeLayout(base: LayoutPrefs, ours: LayoutPrefs, theirs: LayoutPrefs): LayoutPrefs {
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(DEFAULT_PREFS.layout) as (keyof LayoutPrefs)[]) out[k] = merge3(base[k], ours[k], theirs[k])
+  return out as unknown as LayoutPrefs
+}
+
+/**
+ * Onboarding field by field (r4-7). The running tutorial (`tourStep`) is this
+ * tab's session state: never taken from another tab, so a tour stays in the
+ * tab (and on the world) where it started (it is kept in sessionStorage, see
+ * TOUR_SESSION_KEY). Seen tips and completions merge as sets; sessions take
+ * the larger count.
+ */
+function mergeOnboarding(base: OnboardingState, ours: OnboardingState, theirs: OnboardingState): OnboardingState {
+  return {
+    welcomeDone: merge3(base.welcomeDone, ours.welcomeDone, theirs.welcomeDone, (o, t) => o || t),
+    tourStep: ours.tourStep,
+    completed: mergeSets(base.completed, ours.completed, theirs.completed),
+    tipsSeen: mergeSets(base.tipsSeen, ours.tipsSeen, theirs.tipsSeen),
+    sessions: merge3(base.sessions, ours.sessions, theirs.sessions, (o, t) => Math.max(o, t)),
+  }
 }
 
 /**
@@ -506,11 +629,21 @@ function sameValue(a: unknown, b: unknown): boolean {
  * merges what is stored now, keeping only this tab's own changes on top.
  * So a long-lived tab resizing a dock cannot revert Expert mode chosen in
  * another tab.
+ *
+ * The running tutorial is not a shared pref (r4-7, rg-1): `tourStep` is
+ * never read from nor written to `zgc.prefs` (always null there). This tab's
+ * tour lives in sessionStorage with the world it runs on, and shows only
+ * while this tab has that world open: opening another world,
+ * or going Home, parks it (tourStep null), and opening its world again
+ * resumes it, also after a reload of this tab.
  */
 export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceOptions = {}): () => void {
   const storage = opts.storage === undefined ? defaultPrefsStorage() : opts.storage
+  const session = opts.session !== undefined ? opts.session : opts.storage === undefined ? defaultTourStorage() : null
   const delay = opts.debounceMs ?? 250
-  const loaded = loadPrefs(storage)
+  const stored0 = loadPrefs(storage)
+  // A tourStep in the shared prefs belongs to another tab (or an older version wrote it): never start a tour from it.
+  const loaded = stored0.onboarding && stored0.onboarding.tourStep !== null ? { ...stored0, onboarding: { ...stored0.onboarding, tourStep: null } } : stored0
   if (Object.keys(loaded).length > 0) store.setState((s) => ({ prefs: { ...s.prefs, ...loaded } }))
 
   // The prefs as last synced with storage: a key whose value differs from it was changed in this tab.
@@ -518,14 +651,26 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
   const changedHere = (p: PrefsState, k: PrefKey): boolean => !sameValue(p[k], base[k])
   let applyingRemote = false
 
-  /** Take stored values for every key this tab has not changed (no write-back), and remember them as synced. */
+  /**
+   * Take stored values for every key this tab has not changed (no write-back), and remember them as synced.
+   * prefs.layout and prefs.onboarding merge field by field; the stored tourStep is never taken (another
+   * tab's tutorial), and the synced tourStep stays this tab's own.
+   */
   const adopt = (stored: Partial<PrefsState>): void => {
     const p = store.getState().prefs
     const patch: Record<string, unknown> = {}
     const nextBase: Record<string, unknown> = { ...base }
     for (const k of Object.keys(stored) as PrefKey[]) {
       const v = stored[k]
-      if (!changedHere(p, k) && !sameValue(v, p[k])) patch[k] = v
+      if (k === 'layout' && stored.layout) {
+        const merged = mergeLayout(base.layout, p.layout, stored.layout)
+        if (!sameValue(merged, p.layout)) patch.layout = merged
+      } else if (k === 'onboarding' && stored.onboarding) {
+        const merged = mergeOnboarding(base.onboarding, p.onboarding, stored.onboarding)
+        if (!sameValue(merged, p.onboarding)) patch.onboarding = merged
+        nextBase.onboarding = { ...stored.onboarding, tourStep: base.onboarding.tourStep }
+        continue
+      } else if (!changedHere(p, k) && !sameValue(v, p[k])) patch[k] = v
       nextBase[k] = v
     }
     base = nextBase as unknown as PrefsState
@@ -547,8 +692,64 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
     // Merge another tab's writes first (also covers a missed storage event), then write.
     adopt(loadPrefs(storage))
     const p = store.getState().prefs
-    if (savePrefs(storage, p)) base = prefsSnapshot(p)
+    // The running tutorial is this tab's (kept in sessionStorage): the shared prefs never carry one.
+    const out = p.onboarding.tourStep === null ? p : { ...p, onboarding: { ...p.onboarding, tourStep: null } }
+    if (savePrefs(storage, out)) base = prefsSnapshot(p)
   }
+
+  // This tab's tutorial (r4-7, rg-1): its step and the world it runs on (files.currentKey; null while that world is
+  // not stored yet, then `worldId` tells it). Shown (prefs.onboarding.tourStep) only while that world is open here.
+  let tour: { step: number; world: string | null; worldId: string | null } | null = null
+  const rec = loadTour(session)
+  if (rec) tour = { step: rec.step, world: rec.world, worldId: null }
+  let applyingTour = false
+  const persistTour = (): void => saveTour(session, tour && tour.world !== null ? { step: tour.step, world: tour.world } : null)
+  const showTourStep = (step: number | null): void => {
+    applyingTour = true
+    try {
+      const prefs = store.getState().prefs
+      prefs.set('onboarding', { ...prefs.onboarding, tourStep: step })
+    } finally {
+      applyingTour = false
+    }
+  }
+  /** Park the tour when its world is not open here; resume it when it is again. */
+  const reconcileTour = (): void => {
+    if (!tour) return
+    const s = store.getState()
+    const key = s.files.currentKey
+    // The world the tour started on was not stored yet and now is (same document): the tour follows its key.
+    if (tour.world === null && key !== null && s.doc.worldId === tour.worldId) {
+      tour = { ...tour, world: key }
+      persistTour()
+    }
+    const here = tour.world !== null ? key === tour.world : s.doc.worldId === tour.worldId
+    const shown = s.prefs.onboarding.tourStep
+    if (here && shown === null) {
+      tour = { ...tour, worldId: s.doc.worldId }
+      showTourStep(tour.step)
+    } else if (!here && shown !== null) {
+      showTourStep(null)
+      // A tour on a document that was never stored cannot come back: it ends.
+      if (tour.world === null) tour = null
+    }
+  }
+  // Started, advanced or ended in this tab: remember it with the world open now.
+  const stopTourStep = store.subscribe(
+    (s) => s.prefs.onboarding.tourStep,
+    (step) => {
+      if (applyingTour) return
+      const s = store.getState()
+      tour = step === null ? null : { step, world: s.files.currentKey, worldId: s.doc.worldId }
+      persistTour()
+    },
+  )
+  const stopTourWorld = store.subscribe(
+    (s) => [s.files.currentKey, s.doc.worldId] as const,
+    reconcileTour,
+    { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
+  )
+  reconcileTour()
   const stop = store.subscribe(
     (s) => s.prefs,
     () => {
@@ -566,7 +767,7 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
     try {
       const parsed: unknown = JSON.parse(newValue)
       if (!isRecord(parsed)) return
-      adopt(sanitizePrefs(isRecord(parsed.prefs) ? parsed.prefs : parsed))
+      adopt(sanitizePrefs(storedPrefs(parsed)))
     } catch {
       // A garbled write from another tab: keep ours.
     }
@@ -577,6 +778,8 @@ export function installPrefsPersistence(store: AppStore, opts: PrefsPersistenceO
   events?.addEventListener('storage', onStorage)
   return () => {
     stop()
+    stopTourStep()
+    stopTourWorld()
     win?.removeEventListener('pagehide', onHide)
     events?.removeEventListener('storage', onStorage)
     if (timer !== null) flush()

@@ -43,6 +43,7 @@ import {
 } from '../persistence/fileAccess'
 import type { FsFileHandle } from '../persistence/fileAccess'
 import { flushPendingInput } from '../pendingInput'
+import { isEditLocked, refuseIfEditLocked } from './docLock'
 
 export type HandleState = 'none' | 'granted' | 'prompt'
 export type AutosaveState = 'idle' | 'pending' | 'writing' | 'error'
@@ -158,6 +159,14 @@ export interface FilesState {
   readonly fsAccess: boolean
   /** A download happened this session (the rename hint is shown once). */
   readonly downloadedOnce: boolean
+  /**
+   * The stored world this tab left for Home while its latest changes could
+   * not be stored (autosave failed, e.g. browser storage full): they exist
+   * only in this tab's memory. Continue / Open resumes that document instead
+   * of reloading the older stored copy (ba-1). Null otherwise; cleared when
+   * another document is loaded.
+   */
+  readonly unstoredKey: string | null
 }
 
 export interface FilesActions {
@@ -296,6 +305,7 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     busy: null,
     fsAccess: false,
     downloadedOnce: false,
+    unstoredKey: null,
 
     newWorld(opts) {
       const s = get()
@@ -385,6 +395,18 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
 
     async openRecent(id) {
       const rt = getPersistence()
+      if (rt && get().files.unstoredKey === id && get().files.currentKey === null) {
+        // ba-1: this tab still holds the world with changes autosave couldn't store (storage full). The stored copy
+        // is older: going back to the editor re-attaches the document in memory (and retries storing it).
+        get().view.setScreen('editor')
+        if (get().files.recovery?.key === id) setFiles({ recovery: null })
+        const name = worldDisplayName(get().doc.world) || 'The world'
+        if (get().files.notices.some((n) => n.kind === 'storageFull')) {
+          get().view.toast({ kind: 'warning', message: `${name} is back with every change, but browser storage is still full. Save a .ZZT to keep them.` })
+        }
+        await get().files.refreshSnapshots()
+        return
+      }
       const repo = rt ? await rt.repo() : null
       if (!repo) return
       const [doc, summary] = await Promise.all([repo.loadDoc(id), repo.getSummary(id)])
@@ -522,7 +544,8 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       }
       const title = bstrToUnicode(parsed.board.title) || file.name
       const label = mode === 'add' ? `Import board ${file.name}` : `Replace board ${index} with ${file.name}`
-      get().doc.apply(label, () => result.world, { boardIndex: index })
+      // Refused (read-only tab: doc.apply already said why) or nothing changed: no board switch, no success toast.
+      if (!get().doc.apply(label, () => result.world, { boardIndex: index })) return
       get().editor.switchBoard(index, { via: 'api' })
       const far = result.report.passagesOutOfRange.length
       const exits = parsed.issues.some((i) => i.code === ISSUE.BRD_EXITS_RESET) || result.report.exitsCleared.some((e) => e !== 0)
@@ -537,6 +560,8 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
     },
 
     async pickBrd() {
+      // A read-only tab can't import (doc.apply would refuse): say why before asking for a file.
+      if (refuseIfEditLocked(get)) return
       let picked
       try {
         picked = await pickFileToOpen('brd')
@@ -589,7 +614,11 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       const when = snap ? fmtTime(snap.at) : 'that time'
       if (mode === 'here') {
         // The autosave takes a "Before restore" snapshot from the history entry.
-        get().doc.apply(`Restore version from ${when}`, () => world)
+        if (!get().doc.apply(`Restore version from ${when}`, () => world)) {
+          // A read-only tab: doc.apply refused with the read-only HUD. Never report a restore that didn't happen.
+          if (!isEditLocked(get())) get().view.toast({ kind: 'info', message: `The version from ${when} is the same as the world now.` })
+          return
+        }
         get().view.toast({ kind: 'success', message: `Restored the version from ${when}. Undo brings back what you had.` })
         return
       }
@@ -1029,6 +1058,12 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
   }
 
   const write = async (req: WriteRequest): Promise<SaveOutcome> => {
+    // Every path that writes (Save, the export gate's retry / "Export anyway", the picker) checks the lock here:
+    // the gate can stay open while another tab takes the world (r3-9).
+    if (refuseReadOnly()) return { status: 'blocked', message: 'readonly' }
+    // The world this write is for: a deferred "Download instead" records the save only if it is still open (r3-5).
+    const forKey = get().files.currentKey
+    const forWorldId = get().doc.worldId
     setFiles({ busy: { kind: 'save', since: Date.now() } })
     try {
       // Save as / export write the requested name into the bytes; the document is renamed only once the write succeeded.
@@ -1075,7 +1110,14 @@ function makeHelpers(get: StoreGet, setFiles: (p: Partial<FilesState> | ((f: Fil
               run: () => {
                 // st-1: really download the prepared bytes, then record the save (for the state the bytes came from).
                 downloadBytes(bytes, fileName)
-                done(fileName, bytes, 'download', null)
+                // Error toasts are sticky: by now another world may be open, or another tab may hold this one.
+                // Only the very world the bytes were made from (same key and document) records the save (r3-5, r3-9).
+                const now = get()
+                if (now.files.currentKey === forKey && now.doc.worldId === forWorldId && now.files.lock !== 'readonly') {
+                  done(fileName, bytes, 'download', null)
+                } else {
+                  now.view.toast({ kind: 'success', message: `Downloaded ${fileName} · ${formatSize(bytes.length)}` })
+                }
               },
             },
           ],

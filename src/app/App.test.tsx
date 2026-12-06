@@ -61,10 +61,10 @@ describe('App (jsdom)', () => {
     expect(document.querySelector('[data-placeholder]')).toBeNull()
     act(() => appStore.getState().view.setScreen('editor'))
 
-    // Every bottom-drawer tab renders its package's view.
+    // Every bottom-drawer tab renders its package's view (each is a lazy chunk, r4-2).
     for (const [tab, id] of [['problems', 'ProblemsView'], ['find', 'FindView'], ['references', 'ReferencesView']] as const) {
       act(() => appStore.getState().view.openDrawer(tab))
-      expect(screen.getByTestId(id)).toBeTruthy()
+      expect(await screen.findByTestId(id, undefined, { timeout: 15_000 })).toBeTruthy()
     }
     act(() => appStore.getState().view.closeDrawer())
     stop()

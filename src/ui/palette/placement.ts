@@ -111,16 +111,17 @@ export function isFavourite(s: RootState, element: number): boolean {
   return s.doc.meta.favourites.includes(element)
 }
 
-export function toggleFavourite(get: Get, element: number): void {
-  get().doc.setMeta((m) => ({
+export function toggleFavourite(get: Get, element: number): boolean {
+  // False in a read-only tab: doc.setMeta refuses the author's metadata with the lock HUD (r1-5).
+  return get().doc.setMeta((m) => ({
     ...m,
     favourites: m.favourites.includes(element) ? m.favourites.filter((e) => e !== element) : [...m.favourites, element],
   }))
 }
 
 /** Move favourite `element` to position `to` (drag to reorder, Alt+↑/↓). */
-export function moveFavourite(get: Get, element: number, to: number): void {
-  get().doc.setMeta((m) => {
+export function moveFavourite(get: Get, element: number, to: number): boolean {
+  return get().doc.setMeta((m) => {
     const from = m.favourites.indexOf(element)
     if (from < 0) return m
     const list = m.favourites.filter((e) => e !== element)

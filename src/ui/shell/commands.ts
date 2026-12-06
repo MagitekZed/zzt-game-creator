@@ -18,10 +18,9 @@ import { keys } from '../../state/keymaps'
 import { KEYMAP_PRESETS } from '../../state/keymaps'
 import { selectHoverCardOn } from '../../state/selectors'
 import type { DrawerTab, KeymapPreset } from '../../state/types'
-import { focusRegion } from '../input/focus'
 import { isDrawerTabAvailable } from './drawerTabs'
 import { shellStore } from './shellStore'
-import { revealLeftDock } from './dockAccess'
+import { focusLeftDockTab, revealLeftDock } from './dockAccess'
 import type { SettingsSection } from './shellStore'
 
 function inEditor(ctx: CommandContext): boolean {
@@ -30,12 +29,13 @@ function inEditor(ctx: CommandContext): boolean {
 
 /** Modern Shift+B: show the Boards tab and put focus in it (§13.3). */
 function focusBoardsTab(ctx: CommandContext): void {
-  const v = ctx.get().view
-  v.setLayout({ leftTab: 'boards', leftCollapsed: false, focusMode: false })
+  const l = ctx.get().view.layout
+  if (l.leftTab !== 'boards' || l.leftCollapsed || l.focusMode) ctx.get().view.setLayout({ leftTab: 'boards', leftCollapsed: false, focusMode: false })
   // Below 1280 px, or folded into the MiniToolbelt by the Code panel (§2.1 squeeze): the left flyout (ux-3).
   revealLeftDock(ctx.get)
+  // The Boards tab itself, docked or in the flyout (whose first control is its Close button, bb-12).
   setTimeout(() => {
-    focusRegion('leftDock')
+    focusLeftDockTab()
   }, 0)
 }
 

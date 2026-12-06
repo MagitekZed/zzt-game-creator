@@ -7,7 +7,8 @@
 
 import { OOP_RULE_LIST } from '../../../core/oop'
 
-export type RuleLevel = 'blocker' | 'tidy' | 'warning' | 'info' | 'error' | 'style'
+/** 'encoding': the editor cannot store the text in a .ZZT at all (ZZT itself never sees it). */
+export type RuleLevel = 'blocker' | 'tidy' | 'warning' | 'info' | 'error' | 'style' | 'encoding'
 
 export interface RuleEntry {
   readonly id: string
@@ -24,6 +25,7 @@ export const RULE_LEVEL_LABELS: Readonly<Record<RuleLevel, string>> = {
   tidy: 'Tidied automatically',
   info: 'Good to know',
   style: 'Style',
+  encoding: 'Can’t be stored',
 }
 
 type Row = readonly [id: string, level: RuleLevel, title: string, explanation: string]
@@ -38,7 +40,7 @@ const WORLD: readonly Row[] = [
   ['W-HDR-6', 'warning', 'Torch or energizer already running', 'The header keeps the time left on a lit torch and on an energizer. Non-zero values start the game with a torch burning or the player energized; ZZT writes them only into saved games.'],
   ['W-HDR-7', 'tidy', 'Time-limit timers', 'These timers belong to a game in progress (the seconds spent on the current board). A .ZZT has both at 0.'],
   ['W-HDR-8', 'info', 'SECRET flag', 'With the SECRET flag preset, ZZT’s built-in editor refuses to open the world (“Can not edit”). Playing is not affected.'],
-  ['W-HDR-9', 'tidy', 'Unused header bytes', 'ZZT never reads these bytes and writes them as zeros. A clean export zeroes them; preserve mode keeps them until fixed.'],
+  ['W-HDR-9', 'tidy', 'Unused header bytes', 'ZZT never reads these bytes. Its own save writes back the unused bytes inside the world settings as it loaded them, and zeroes the padding after them. A clean export zeroes them all; preserve mode keeps them until fixed.'],
   ['W-NAME-1', 'tidy', 'World name = file name', 'ZZT reloads the world by its stored name when play starts, so the name must match the file name.'],
   ['W-NAME-2', 'blocker', 'File name', 'The file name must be 1–8 characters that DOS accepts; letters, digits and - are safest.'],
   ['W-NAME-3', 'warning', 'Official world name', 'A world named like one that ships with ZZT (TOWN, DEMO, CAVES, DUNGEONS, CITY, BEST, TOUR) shows that world’s description in ZZT’s menu and shares its high-score file.'],
@@ -76,7 +78,7 @@ const STATS: readonly Row[] = [
   ['S-POS-1', 'blocker', 'Stat outside the board', 'Every stat must be inside the playfield.'],
   ['S-POS-2', 'tidy', 'Leftover message timer', 'A stat at (0,0) is the timer ZZT adds while a message flashes at the bottom of the screen. Saved by accident, it lingers or shows an old message again; the fix removes it.'],
   ['S-CYC-1', 'warning', 'Speed 0', 'A stat with speed 0 never acts (passages excepted).'],
-  ['S-CYC-2', 'blocker', 'Negative speed', 'ZZT never writes a negative speed; it acts like the same speed without the minus. It blocks saving in Basic mode and is a warning in Expert mode; the fix sets the element’s usual speed.'],
+  ['S-CYC-2', 'blocker', 'Negative speed', 'ZZT’s editor never writes a negative speed (a duplicator with rate 10 or more does while playing); it acts like the same speed without the minus. It blocks saving in Basic mode and is a warning in Expert mode; the fix sets the element’s usual speed.'],
   ['S-CYC-3', 'blocker', 'Transporter speed 0', 'Drawing a transporter divides by its speed, so speed 0 crashes ZZT.'],
   ['S-CYC-6', 'warning', 'Speed above 420', 'ZZT’s tick counter runs from 1 to 420 and starts again, so a speed above 420 acts at most once per round, or never.'],
   ['S-STEP-1', 'blocker', 'Step out of range', 'Directions are steps of −1, 0 or 1. Bigger steps let moving things jump over the board edge into memory; a transporter with a bigger step just never works (warning).'],
@@ -89,7 +91,7 @@ const STATS: readonly Row[] = [
   ['S-CODE-3', 'warning', 'Code on a non-object', 'Only objects and scrolls run programs.'],
   ['S-CODE-4', 'warning', 'Object starts mid-program', 'An object normally starts at position 0 (the top) or −1 (halted). Another position resumes in the middle of its program, as a saved game would; positions past the end act as #end.'],
   ['S-CODE-5', 'tidy', 'Leftover memory pointers', 'ZZT saves memory addresses in stat records. Nothing reads them while playing; a clean export writes zeros, and preserve mode keeps them until fixed.'],
-  ['S-PARAM', 'warning', 'Unusual setting', 'Some settings break an element: a duplicator rate of 9 or more stops it (blocker), a bear with sensitivity 9 never moves, an object with P2 set starts locked, a bomb with a fuse is already lit.'],
+  ['S-PARAM', 'warning', 'Unusual setting', 'Some settings break an element: a duplicator rate of 9 stops it for good, and 10 or more gives a negative speed that keeps it acting (blocker); a bear with sensitivity 9 never moves, an object with P2 set starts locked, a bomb with a fuse is already lit.'],
   ['S-STEP-2/3', 'warning', 'Odd direction', 'Diagonal steps, or no direction on a transporter, pusher, duplicator or blink wall.'],
 ]
 
@@ -117,7 +119,7 @@ const CODE: readonly Row[] = [
   ['O-CODE-2', 'tidy', 'Last line break', 'ZZT ends every program line, the last one too, with CR. The game runs an unterminated last line, but ZZT’s built-in editor garbles it.'],
   ['O-CODE-3', 'blocker', 'Program too long', 'A program holds at most 32,767 bytes, and the whole board must stay under 20,000 bytes anyway.'],
   ['O-CODE-4', 'blocker', 'Byte 0 in a program', 'A NUL byte ends the program there.'],
-  ['CP437', 'error', 'Character not in CP437', 'ZZT stores one byte per character from the IBM PC’s CP437 set. A character outside it (a tab typed in the code, an emoji, most accented letters) has no byte and cannot be stored in a ZZT world: it would be saved as ?. Insert CP437 symbols with Alt+A.'],
+  ['CP437', 'encoding', 'Character not in CP437', 'ZZT stores one byte per character from the IBM PC’s CP437 set. A character outside it (a tab typed in the code, an emoji, most accented letters) has no byte and cannot be stored in a ZZT world: it would be saved as ?. Insert CP437 symbols with Alt+A.'],
   ['O-NAME-1..4', 'warning', 'Object name', 'An @name only works on the very first line, and ALL, OTHERS and SELF cannot be used as names.'],
   ['O-FLAG-1', 'warning', 'More than 10 flags', 'Only 10 flags can be set at once.'],
   ['O-FLAG-2', 'warning', 'Preset flag programs can’t use', 'Programs name flags with ZZT-OOP words: A–Z, 0–9, : and _, upper case, not starting with a digit. A preset flag spelled otherwise can never be tested or cleared, a repeated one is cleared only once, and one longer than a flag slot is cut.'],

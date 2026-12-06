@@ -14,6 +14,11 @@
  *   change's key, made within the coalesce window (800 ms by default) of it
  *   and with nothing to redo, merges into that entry, which takes the newest
  *   change's label (it describes the final state: "Object colour $1C").
+ * - Meta: an entry with an undoable meta change restores its snapshot plus
+ *   the non-undoable meta edits made since (restoreMeta, historyMeta.ts).
+ * - Board renumbering (HistoryEntry.boardMap): editor references follow their
+ *   boards; the flash compares the same board on both sides; a stand-in board
+ *   shown for a removed one never becomes the last board.
  * - Undo / redo / jump act only in the editor (view.screen 'editor'): on
  *   Home the world kept in memory is detached from storage and must not
  *   change. A read-only tab (another tab holds the world's lock, §15.3)
@@ -30,7 +35,8 @@ import { BOARD_HEIGHT, BOARD_WIDTH } from '../../core/model'
 import type { RootState, SliceCreator, StoreGet } from '../store'
 import type { CellPos, EditorMeta, Rect, Selection } from '../types'
 import { remapStatMeta } from '../validation/statRemap'
-import { refuseIfEditLocked } from './docLock'
+import { isOffEditor, refuseIfEditLocked } from './docLock'
+import { mergeMeta } from './historyMeta'
 
 export const MAX_HISTORY = 500
 export const MAX_HISTORY_BYTES = 64 * 1024 * 1024
@@ -39,6 +45,8 @@ export const COALESCE_MS = 800
 /** What the user was looking at when a change was made (§16.1). */
 export interface ViewSnapshot {
   readonly boardIndex: number
+  /** The last board ("Go to last board") at that time. */
+  readonly lastBoardIndex?: number | null
   readonly cursor: CellPos
   readonly selection: Selection | null
   readonly zoomStep: number
@@ -50,15 +58,16 @@ export interface HistoryEntry {
   readonly label: string
   /** The world on the other side of this change (before it, in `past`; after it, in `future`). */
   readonly world: World
-  /** Present only when the change modified doc.meta (apply opts.meta). */
+  /** Present only when the change modified doc.meta (apply opts.meta): the meta on this side of the change. */
   readonly meta?: EditorMeta
   /**
-   * The change replaced doc.meta.cursorByBoard (a board operation renumbered
-   * the board-indexed records): undo/redo restores the entry's cursors with
-   * its atlas positions instead of keeping the live ones, whose board
-   * numbering no longer matches the restored world.
+   * With `meta`: the meta on the other side right after the change (as set
+   * live when the entry was made or crossed). Undo/redo restore `meta` plus
+   * what changed in the live meta since, renumbered through `boardMap`, so
+   * later non-undoable meta edits (ignored findings, line suppressions,
+   * world-map positions, …) survive (historyMeta.mergeMeta, ba-2).
    */
-  readonly metaCursors?: boolean
+  readonly metaOther?: EditorMeta
   /**
    * Present when the change renumbered boards (ApplyOptions.boardMap: board
    * insert/delete/move/duplicate, new title screen). `boardMap[i]` is the
@@ -70,6 +79,14 @@ export interface HistoryEntry {
   readonly boardMap?: BoardIndexTable
   /** Board the change affected (undo switches to it). */
   readonly boardIndex: number
+  /**
+   * Set when `boardIndex` is a stand-in because the affected board does not
+   * exist in `world` (e.g. redo of deleting the board the user was on shows
+   * the board before it): the affected board in the other side's numbering.
+   * The entry made when crossing this one navigates there, so every undo of
+   * "Delete board N" shows board N again (r1-1).
+   */
+  readonly counterBoardIndex?: number
   readonly view: ViewSnapshot
   /** When the change was first made. */
   readonly ts: number
@@ -160,6 +177,7 @@ export function remapEditorBoards(editor: RootState['editor'], table: BoardIndex
 export function snapshotView(s: RootState): ViewSnapshot {
   return {
     boardIndex: s.editor.boardIndex,
+    lastBoardIndex: s.editor.lastBoardIndex,
     cursor: s.editor.cursor,
     selection: s.editor.selection,
     zoomStep: s.view.zoomStep,
@@ -263,8 +281,9 @@ export function recordChange(h: HistoryState, entry: HistoryEntry, windowMs: num
       // The merged entry undoes both changes: name it after the final state.
       label: entry.label,
       updatedAt: entry.updatedAt,
+      // Before the first change; after the newest one that changed meta.
       meta: last.meta ?? entry.meta,
-      metaCursors: last.metaCursors === true || entry.metaCursors === true ? true : undefined,
+      metaOther: entry.metaOther ?? last.metaOther,
     }
     return { past: [...h.past.slice(0, -1), merged], future: [], bytes: h.bytes }
   }
@@ -321,14 +340,24 @@ export function worldChange(
 }
 
 /**
- * Meta to restore from a history entry: its snapshot, keeping volatile fields
- * from the live meta: the origin always, the per-board cursors unless the
- * change renumbered them (`metaCursors`), when the live cursors are keyed by
- * the other side's board numbering.
+ * Meta to restore when crossing a history entry (ba-2): the entry's snapshot
+ * plus whatever changed in the live meta since the change (non-undoable
+ * edits made later: ignored findings, line suppressions, map positions,
+ * cursor moves …), renumbered into the entry's board numbering through its
+ * boardMap; the origin always stays live (historyMeta.mergeMeta). Without a
+ * board map the live parts are first renumbered into the entry world's stat
+ * order (rg-5), so the result is entirely in the entry's numbering. Without a
+ * snapshot the live meta is kept (worldChange renumbers its stats).
  */
-export function restoreMeta(entryMeta: EditorMeta | undefined, live: EditorMeta, metaCursors = false): EditorMeta {
-  if (!entryMeta) return live
-  return { ...entryMeta, cursorByBoard: metaCursors ? entryMeta.cursorByBoard : live.cursorByBoard, origin: live.origin }
+export function restoreMeta(entry: Pick<HistoryEntry, 'meta' | 'metaOther' | 'boardMap' | 'world'>, live: EditorMeta, liveWorld: World): EditorMeta {
+  const snap = entry.meta
+  if (!snap) return live
+  const other = entry.metaOther
+  if (!other) return { ...snap, origin: live.origin }
+  if (entry.boardMap) return mergeMeta(snap, other, live, entry.boardMap)
+  const l = remapStatMeta(live, liveWorld, entry.world)
+  const o = other === live ? l : remapStatMeta(other, liveWorld, entry.world)
+  return mergeMeta(snap, o, l)
 }
 
 // ---------------------------------------------------------------------------
@@ -351,22 +380,40 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     return cancelled
   }
 
-  /** Move one entry across; returns the crossed entry and the world before the move. */
-  const step = (dir: Direction): { entry: HistoryEntry; prevWorld: World } | null => {
+  interface Stepped {
+    readonly entry: HistoryEntry
+    /** Renumbering entry: live board index after the step → index before it (null: the board was not there). */
+    readonly back?: BoardIndexTable
+    /** The board shown was removed by the step, so the editor now shows a stand-in (the board before it). */
+    readonly fellBack: boolean
+  }
+
+  /** Move one entry across. */
+  const step = (dir: Direction): Stepped | null => {
     const s = get()
     const from = dir === 'undo' ? s.history.past : s.history.future
     const entry = from[from.length - 1]
     if (!entry) return null
     // A renumbering entry: the counter-entry maps the other way, and its board is in the live numbering.
     const back = entry.boardMap ? invertBoardTable(entry.boardMap, entry.world.boards.length) : undefined
-    const counterBoard = back ? (back[entry.boardIndex] ?? Math.max(0, entry.boardIndex - 1)) : entry.boardIndex
+    const mapped = back ? (back[entry.boardIndex] ?? null) : entry.boardIndex
+    // The affected board does not exist on the live side (undo of "Delete board N" made on board N:
+    // the redo shows the board before it): the counter remembers N for the entry made when it is
+    // crossed, so the next undo shows board N again (r1-1).
+    const counterBoard = entry.counterBoardIndex ?? mapped ?? Math.max(0, entry.boardIndex - 1)
+    const counterCounter = entry.counterBoardIndex === undefined && mapped === null ? entry.boardIndex : undefined
+    const fellBack = entry.boardMap !== undefined && (entry.boardMap[s.editor.boardIndex] ?? null) === null
+    // A meta snapshot is restored in the entry world's numbering (stats included): no stat remap then.
+    const meta = restoreMeta(entry, s.doc.meta, s.doc.world)
+    const patch = worldChange(s, entry.world, meta, entry.boardMap, entry.boardMap === undefined && entry.meta === undefined)
     const counter: HistoryEntry = {
       label: entry.label,
       world: s.doc.world,
       meta: entry.meta ? s.doc.meta : undefined,
-      metaCursors: entry.metaCursors,
+      metaOther: entry.meta ? patch.doc.meta : undefined,
       boardMap: back,
       boardIndex: counterBoard,
+      counterBoardIndex: counterCounter,
       // Where the user was when stepping: undo then redo returns there.
       view: snapshotView(s),
       ts: entry.ts,
@@ -377,24 +424,46 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
       dir === 'undo'
         ? { past: s.history.past.slice(0, -1), future: [...s.history.future, counter], bytes: s.history.bytes }
         : { past: [...s.history.past, counter], future: s.history.future.slice(0, -1), bytes: s.history.bytes }
-    // A meta snapshot (entry.meta) is already in the entry world's stat numbering.
-    const patch = worldChange(s, entry.world, restoreMeta(entry.meta, s.doc.meta, entry.metaCursors === true), entry.boardMap, entry.boardMap === undefined && entry.meta === undefined)
     set({ ...patch, history: { ...s.history, ...history } })
-    return { entry, prevWorld: s.doc.world }
+    return { entry, back, fellBack }
   }
 
-  /** After undo/redo: switch to the affected board, restore cursor/selection, flash the changed area, say what happened. */
-  const navigate = (entry: HistoryEntry, prevWorld: World, dir: Direction, count: number): void => {
+  /**
+   * After undo/redo: switch to the affected board, restore cursor/selection,
+   * flash the changed area, say what happened. `toBefore` maps a live board
+   * index to its index in `prevWorld` (renumbering steps; null: identity).
+   * `fellBack`: the board shown before navigating is a stand-in for a board a
+   * step removed, so it never becomes the last board (r1-2).
+   */
+  const navigate = (
+    entry: HistoryEntry,
+    prevWorld: World,
+    dir: Direction,
+    count: number,
+    toBefore: ((i: number) => number | null) | null,
+    fellBack: boolean,
+  ): void => {
     const s = get()
     const last = s.doc.world.boards.length - 1
     const bi = Math.max(0, Math.min(entry.boardIndex, last))
+    const keptLast = s.editor.lastBoardIndex
     if (bi !== s.editor.boardIndex) s.editor.switchBoard(bi, { via: 'history' })
     const v = entry.view
-    if (v.boardIndex === bi) {
+    const atView = v.boardIndex === bi
+    if (atView) {
       get().editor.setCursor(v.cursor.x, v.cursor.y)
       get().editor.setSelection(v.selection)
     }
-    const rect = diffRect(prevWorld.boards[bi], get().doc.world.boards[bi])
+    if (fellBack) {
+      // The view's own last board when the whole view comes back, else the (renumbered) one from before the step.
+      const vl = v.lastBoardIndex
+      const fromView = atView && typeof vl === 'number' && vl !== bi && vl >= 0 && vl <= last ? vl : null
+      const lastBoardIndex = fromView ?? (keptLast !== null && keptLast !== bi && keptLast <= last ? keptLast : null)
+      if (get().editor.lastBoardIndex !== lastBoardIndex) set((st) => ({ editor: { ...st.editor, lastBoardIndex } }))
+    }
+    // Compare the same board on both sides (a renumbering step moves boards between indices, r1-8).
+    const pi = toBefore ? toBefore(bi) : bi
+    const rect = pi === null ? null : diffRect(prevWorld.boards[pi], get().doc.world.boards[bi])
     if (rect) get().view.flashRect(bi, rect, dir)
     const verb = dir === 'undo' ? 'Undid' : 'Redid'
     const text = count > 1 ? `${verb} ${count} changes · ${entry.label}` : `${verb}: ${entry.label}`
@@ -405,19 +474,30 @@ export const createHistorySlice: SliceCreator<HistorySlice> = (set, get) => {
     const before = get().doc.world
     let crossed: HistoryEntry | null = null
     let done = 0
+    let toBefore: ((i: number) => number | null) | null = null
+    let fellBack = false
     for (let i = 0; i < steps; i++) {
       const r = step(dir)
       if (!r) break
       crossed = r.entry
       done++
+      if (r.fellBack) fellBack = true
+      const back = r.back
+      if (back) {
+        const prev: ((i: number) => number | null) | null = toBefore
+        toBefore = (b: number): number | null => {
+          const j = b >= 0 && b < back.length ? (back[b] ?? null) : null
+          return j === null || prev === null ? j : prev(j)
+        }
+      }
     }
     if (!crossed) return false
-    navigate(crossed, before, dir, done)
+    navigate(crossed, before, dir, done, toBefore, fellBack)
     return true
   }
 
   /** Undo/redo need the editor: on Home the in-memory world is detached and must not change. */
-  const inEditor = (): boolean => get().view.screen === 'editor'
+  const inEditor = (): boolean => !isOffEditor(get())
 
   return {
     ...EMPTY_HISTORY,

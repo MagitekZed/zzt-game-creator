@@ -4,6 +4,8 @@
  * Settings apply. Editor commands are disabled however they are invoked
  * (command palette, keys, menus, the API), so the hidden world never changes.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CommandRegistry, commandAppliesOnScreen } from '../../state/commands'
 import { storeWith, worldWithBoards } from '../../state/testUtils'
@@ -61,5 +63,23 @@ describe('commands on Home (xp-4, rg-3)', () => {
     expect(commandAppliesOnScreen('home', 'file.openRecent')).toBe(true)
     expect(commandAppliesOnScreen('home', 'help.shortcuts')).toBe(true)
     expect(commandAppliesOnScreen('home', 'settings.keymap.zzt')).toBe(true)
+  })
+
+  it('BUILD-PLAN §4.7 lists exactly the Home whitelist (OFF_EDITOR_COMMANDS) the registry applies (r1-10)', () => {
+    const doc = readFileSync(resolve(process.cwd(), 'docs/BUILD-PLAN.md'), 'utf8')
+    const line = doc.split(/\r?\n/).find((l) => l.startsWith('- **Screen gate (rg-3):**'))
+    expect(line).toBeDefined()
+    const marker = 'OFF_EDITOR_COMMANDS` set ('
+    const start = (line ?? '').indexOf(marker)
+    expect(start).toBeGreaterThan(0)
+    const list = (line ?? '').slice(start + marker.length, (line ?? '').indexOf(')', start + marker.length))
+    const documented = [...list.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort()
+    const { registry } = setup()
+    const live = registry
+      .all()
+      .map((c) => c.id)
+      .filter((id) => commandAppliesOnScreen('home', id) && !id.startsWith('help.') && !id.startsWith('settings.'))
+      .sort()
+    expect(documented).toEqual(live)
   })
 })

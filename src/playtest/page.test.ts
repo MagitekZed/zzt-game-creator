@@ -72,6 +72,9 @@ interface PlaytestModule {
     readonly MAX_WALL_WAIT_MS: number
     readonly TITLE_MARKER: { x: number; y: number; text: string }
     readonly PAUSE_MARKER: { x: number; y: number; text: string }
+    readonly PLAYER_SIDEBAR_MARKER: { x: number; y: number; text: string }
+    readonly MODAL_FRAMES: readonly (readonly { x: number; y: number; text: string }[])[]
+    readonly PLAYING_SETTLE_MS: number
   }
 }
 
@@ -861,29 +864,283 @@ describe('auto play does not retry once ZZT took P', () => {
   })
 })
 
+// --- Screen drawing as the engine does it (GAME.PAS, TXTWIND.PAS) ---------
+
+/** GAME.PAS › SidebarClearLine(y): #179 at column 60, then 19 spaces. */
+function sidebarClearLine(emu: FakeEmulator, y: number): void {
+  emu.writeScreen(60, y, '\xB3' + ' '.repeat(19))
+}
+
+/** GamePlayLoop › GameDrawSidebar for the player (E_PLAYER): SidebarClear (rows 3-24), then the labels. */
+function drawPlayerSidebar(emu: FakeEmulator): void {
+  for (let y = 3; y <= 24; y++) sidebarClearLine(emu, y)
+  emu.writeScreen(64, 7, ' Health:')
+  emu.writeScreen(64, 8, '   Ammo:')
+  emu.writeScreen(62, 21, ' S ')
+  emu.writeScreen(65, 21, ' Save game')
+}
+
+/** GameDrawSidebar for the title screen (E_MONITOR), then "Pick a command:" (GamePlayLoop). */
+function drawTitleSidebar(emu: FakeEmulator, pickACommand = true): void {
+  for (let y = 3; y <= 24; y++) sidebarClearLine(emu, y)
+  emu.writeScreen(62, 7, ' W ')
+  emu.writeScreen(65, 7, ' World:')
+  emu.writeScreen(62, 11, ' P ')
+  emu.writeScreen(65, 11, ' Play')
+  if (pickACommand) emu.writeScreen(62, 5, 'Pick a command:')
+}
+
+/** GAME.PAS › SidebarPromptYesNo: clears rows 3-5, writes the question at (63, 5) and a '_' after it. */
+function drawYesNoPrompt(emu: FakeEmulator, message: string): void {
+  for (const y of [3, 4, 5]) sidebarClearLine(emu, y)
+  emu.writeScreen(63, 5, message + '_')
+}
+
+/** TXTWIND.PAS › TextWindowDrawOpen (open), or PopupPromptString when `popup`. */
+function drawModalFrame(emu: FakeEmulator, popup = false): void {
+  const frame = C.MODAL_FRAMES[popup ? 1 : 0]!
+  for (const line of frame) emu.writeScreen(line.x, line.y, line.text)
+}
+
+function clearPlayfieldRows(emu: FakeEmulator, from: number, to: number): void {
+  for (let y = from; y <= to; y++) emu.writeScreen(0, y, ' '.repeat(60))
+}
+
+/** Boots with auto play and confirms the start: ZZT shows the player's sidebar and "Pausing...". */
+function bootToPausedPlay(): { h: Harness; emu: FakeEmulator } {
+  const h = setup()
+  const emu = new FakeEmulator()
+  drawTitleSidebar(emu)
+  h.boot(emu, { pDelayMs: 0 })
+  vi.advanceTimersByTime(C.TITLE_SETTLE_MS + SLACK_MS)
+  expect(emu.keys()).toHaveLength(1)
+  drawPlayerSidebar(emu)
+  emu.writeScreen(64, 5, 'Pausing...')
+  vi.advanceTimersByTime(C.KEYUP_DELAY_MS + C.KEY_GAP_MS + SLACK_MS + C.PROBE_INTERVAL_MS + C.PAUSE_WATCH_MS)
+  expect(h.posted.filter((m) => m.type !== 'zgc:paused').at(-1)).toEqual({ type: 'zgc:started', confirmed: true })
+  expect(h.posted.at(-1)).toEqual(PAUSED)
+  return { h, emu }
+}
+
+/** Waits long enough for unpaused play to be reported (PLAYING_SETTLE_MS of emulated time, two watch ticks). */
+const PLAYING_REPORT_MS = 2 * C.PAUSE_WATCH_MS + C.PROBE_INTERVAL_MS
+
+const PAUSED = { type: 'zgc:paused', paused: true, state: 'paused' }
+const PLAYING = { type: 'zgc:paused', paused: false, state: 'playing' }
+const BUSY = { type: 'zgc:paused', paused: true, state: 'busy' }
+const TITLE = { type: 'zgc:paused', paused: true, state: 'title' }
+
+function gameStates(h: Harness): unknown[] {
+  return h.posted.filter((m) => m.type === 'zgc:paused').map((m) => m.state)
+}
+
 describe('paused state (zgc:paused, bb-4)', () => {
   it('reports "Pausing..." at (64, 5) whenever it appears or goes, after zgc:started', () => {
     const h = setup()
     const emu = new FakeEmulator()
-    emu.writeScreen(C.TITLE_MARKER.x, C.TITLE_MARKER.y, 'Pick a command:')
+    drawTitleSidebar(emu)
     h.boot(emu, { pDelayMs: 0 })
     vi.advanceTimersByTime(C.TITLE_SETTLE_MS + SLACK_MS)
     expect(h.types()).not.toContain('zgc:paused')
     // GameTitleLoop 'P' -> play starts paused.
-    emu.writeScreen(60, 5, '    Pausing...      ')
+    drawPlayerSidebar(emu)
+    emu.writeScreen(64, 5, 'Pausing...')
     vi.advanceTimersByTime(C.KEYUP_DELAY_MS + C.KEY_GAP_MS + SLACK_MS + C.PROBE_INTERVAL_MS + C.PAUSE_WATCH_MS)
     const started = h.types().indexOf('zgc:started')
     expect(started).toBeGreaterThanOrEqual(0)
-    expect(h.posted.slice(started + 1)).toEqual([{ type: 'zgc:paused', paused: true }])
+    expect(h.posted.slice(started + 1)).toEqual([PAUSED])
     // A direction unpauses: SidebarClearLine(5).
-    emu.writeScreen(60, 5, '                    ')
-    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
-    expect(h.posted.at(-1)).toEqual({ type: 'zgc:paused', paused: false })
+    sidebarClearLine(emu, 5)
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
     // No repeats while nothing changes; P during play (or a passage) pauses again.
     vi.advanceTimersByTime(5 * C.PAUSE_WATCH_MS)
     expect(h.posted.filter((m) => m.type === 'zgc:paused')).toHaveLength(2)
     emu.writeScreen(64, 5, 'Pausing...')
     vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
-    expect(h.posted.at(-1)).toEqual({ type: 'zgc:paused', paused: true })
+    expect(h.posted.at(-1)).toEqual(PAUSED)
+  })
+})
+
+describe('game state (zgc:paused state, r3-3)', () => {
+  it('"End this game?" raised from the paused game is busy, not unpaused play; N pauses again', () => {
+    const { h, emu } = bootToPausedPlay()
+    // GamePlayLoop paused branch: Esc -> GamePromptEndPlay -> SidebarPromptYesNo('End this game? ').
+    drawYesNoPrompt(emu, 'End this game? ')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    vi.advanceTimersByTime(10 * C.PAUSE_WATCH_MS)
+    expect(gameStates(h)).toEqual(['paused', 'busy'])
+    // N: SidebarClearLine(5), and the next pass writes "Pausing..." again.
+    sidebarClearLine(emu, 5)
+    emu.writeScreen(64, 5, 'Pausing...')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(PAUSED)
+  })
+
+  it('every sidebar prompt during play is busy: End this game?, the save-game name, Saving..., and the ? prompt', () => {
+    const { h, emu } = bootToPausedPlay()
+    const play = (): void => {
+      sidebarClearLine(emu, 3)
+      sidebarClearLine(emu, 4)
+      sidebarClearLine(emu, 5)
+      vi.advanceTimersByTime(PLAYING_REPORT_MS)
+      expect(h.posted.at(-1)).toEqual(PLAYING)
+    }
+    play()
+
+    // ElementPlayerTick Esc / Q.
+    drawYesNoPrompt(emu, 'End this game? ')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    play()
+
+    // S -> GameWorldSave -> SidebarPromptString('Save game:', '.SAV'): prompt on row 3,
+    // '        .SAV' at (63, 5), PromptString's arrow on row 4.
+    for (const y of [3, 4, 5]) sidebarClearLine(emu, y)
+    emu.writeScreen(65, 3, 'Save game:')
+    emu.writeScreen(63, 5, '        .SAV')
+    emu.writeScreen(63, 4, '\x1F')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    // Enter -> WorldSave writes 'Saving...' at (63, 5) (the prompt cleared rows 3-5 first).
+    for (const y of [3, 4, 5]) sidebarClearLine(emu, y)
+    emu.writeScreen(63, 5, 'Saving...')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(gameStates(h).at(-1)).toBe('busy')
+    play()
+
+    // ? -> GameDebugPrompt: rows 4-5 cleared, PromptString(63, 5, width 11) with an empty
+    // input leaves row 5 blank; only its arrow (#31) at (63, 4) shows the prompt.
+    sidebarClearLine(emu, 4)
+    sidebarClearLine(emu, 5)
+    emu.writeScreen(63, 4, '\x1F' + ' '.repeat(11))
+    emu.writeScreen(63, 5, ' '.repeat(11))
+    vi.advanceTimersByTime(3 * C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    // Typing moves the arrow and fills row 5.
+    emu.writeScreen(63, 4, ' \x1F')
+    emu.writeScreen(63, 5, 'K')
+    vi.advanceTimersByTime(3 * C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    // Enter: SidebarClearLine(4), SidebarClearLine(5).
+    play()
+    expect(gameStates(h)).toEqual(['paused', 'playing', 'busy', 'playing', 'busy', 'playing', 'busy', 'playing'])
+  })
+
+  it('text windows and the high-score name prompt are busy, whatever the sidebar shows', () => {
+    const { h, emu } = bootToPausedPlay()
+    // A scroll touched from the paused game: "Pausing..." stays on the sidebar under the window.
+    drawModalFrame(emu)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    clearPlayfieldRows(emu, 3, 21)
+    sidebarClearLine(emu, 5) // the player stepped onto the scroll's tile and play resumed
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
+    // An object's message during play.
+    drawModalFrame(emu)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    clearPlayfieldRows(emu, 3, 21)
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
+    // Game over -> HighScoresAdd -> PopupPromptString at (3, 18)..(3, 23); the sidebar still shows play.
+    drawModalFrame(emu, true)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+  })
+
+  it('a frame only partly on screen (board art, a window still opening) is not a window', () => {
+    const { h, emu } = bootToPausedPlay()
+    sidebarClearLine(emu, 5)
+    emu.writeScreen(C.MODAL_FRAMES[0]![0]!.x, C.MODAL_FRAMES[0]![0]!.y, C.MODAL_FRAMES[0]![0]!.text)
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
+  })
+
+  it('reports the title screen after a game ends, and nothing on it as play (About, speed slider, Quit ZZT?)', () => {
+    const { h, emu } = bootToPausedPlay()
+    sidebarClearLine(emu, 5)
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
+    // Esc, Y: back in GameTitleLoop, GamePlayLoop draws the title sidebar and "Pick a command:".
+    drawYesNoPrompt(emu, 'End this game? ')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    drawTitleSidebar(emu)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(TITLE)
+    // A: GamePlayLoop ends with SidebarClearLine(5), then the about screen opens.
+    sidebarClearLine(emu, 5)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    drawModalFrame(emu)
+    vi.advanceTimersByTime(3 * C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    drawTitleSidebar(emu)
+    clearPlayfieldRows(emu, 3, 21)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(TITLE)
+    // S: SidebarPromptSlider on the title sidebar; row 5 is blank but this is not play.
+    sidebarClearLine(emu, 5)
+    emu.writeScreen(66, 21, 'Game speed:')
+    vi.advanceTimersByTime(4 * C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(BUSY)
+    // Esc / Q: 'Quit ZZT? ' at (63, 5).
+    drawTitleSidebar(emu, false)
+    drawYesNoPrompt(emu, 'Quit ZZT? ')
+    vi.advanceTimersByTime(4 * C.PAUSE_WATCH_MS)
+    expect(gameStates(h)).toEqual(['paused', 'playing', 'busy', 'title', 'busy', 'title', 'busy'])
+  })
+
+  it('does not report the moment before a new game shows "Pausing..." as play', () => {
+    const { h, emu } = bootToPausedPlay()
+    drawTitleSidebar(emu)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(TITLE)
+    // P: 'Loading.....' at (62, 5), then WorldLoad's SidebarClearLine(5), then GamePlayLoop draws
+    // the player's sidebar and the board transition runs before the first "Pausing...".
+    sidebarClearLine(emu, 5)
+    emu.writeScreen(62, 5, 'Loading.....')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    drawPlayerSidebar(emu)
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    emu.writeScreen(64, 5, 'Pausing...')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(gameStates(h)).toEqual(['paused', 'title', 'busy', 'paused'])
+  })
+
+  it('does not report play while the emulator is frozen (no emulated time passes)', () => {
+    const { h, emu } = bootToPausedPlay()
+    emu.freeze()
+    sidebarClearLine(emu, 5)
+    vi.advanceTimersByTime(20 * C.PAUSE_WATCH_MS)
+    expect(gameStates(h)).toEqual(['paused'])
+    emu.thaw()
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(h.posted.at(-1)).toEqual(PLAYING)
+  })
+
+  it('without auto play reports nothing until play is first seen paused (boot, about screen, title)', () => {
+    const h = setup()
+    const emu = new FakeEmulator()
+    h.boot(emu, { autoPlay: false })
+    // Even a screen that reads as play is not reported before play was first seen paused.
+    drawPlayerSidebar(emu)
+    vi.advanceTimersByTime(4 * C.PAUSE_WATCH_MS)
+    // JustStarted: the about screen, then the title screen.
+    drawModalFrame(emu)
+    vi.advanceTimersByTime(4 * C.PAUSE_WATCH_MS)
+    clearPlayfieldRows(emu, 3, 21)
+    drawTitleSidebar(emu)
+    vi.advanceTimersByTime(4 * C.PAUSE_WATCH_MS)
+    expect(h.types()).not.toContain('zgc:paused')
+    // The player presses P.
+    drawPlayerSidebar(emu)
+    emu.writeScreen(64, 5, 'Pausing...')
+    vi.advanceTimersByTime(C.PAUSE_WATCH_MS)
+    expect(h.posted.at(-1)).toEqual(PAUSED)
+    sidebarClearLine(emu, 5)
+    vi.advanceTimersByTime(PLAYING_REPORT_MS)
+    expect(gameStates(h)).toEqual(['paused', 'playing'])
   })
 })
