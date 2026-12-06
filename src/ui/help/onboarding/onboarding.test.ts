@@ -21,7 +21,7 @@ import {
   stepAt,
   tourBaseline,
 } from './steps'
-import { detectTips, tipSnapshot } from './tips'
+import { codeErrorCount, detectTips, tipSnapshot } from './tips'
 import type { TipSnapshot } from './tips'
 import { advanceTourState, createTutorialStore, markTipSeenState, startTourState } from './tutorialStore'
 import type { TutorialStore } from './tutorialStore'
@@ -158,6 +158,13 @@ describe('tips (UI-SPEC §18.5)', () => {
     const s = tipSnapshot(store.getState())
     expect(s.stats).toBe(1)
     expect(s.preserve).toBe(false)
+  })
+
+  it('counts code errors without the ones the author ignored', () => {
+    const d = (id: string, level: string) => ({ id, level }) as unknown as UiDiagnostic
+    const oop = { '1:1': [d('e1', 'error'), d('e2', 'error'), d('w1', 'warning')], '2:3': [d('e3', 'error')] }
+    expect(codeErrorCount(oop)).toBe(3)
+    expect(codeErrorCount(oop, ['e1', 'w1'])).toBe(2)
   })
 })
 

@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { World } from '../../core/model'
 import { EXIT_EAST, EXIT_NORTH, EXIT_SOUTH, EXIT_WEST, resolveCode, tileIndex } from '../../core/model'
 import { E } from '../../core/elements'
-import { eraseTile, placeElement, setStatCode, setTileRaw } from '../../core/ops'
+import { bindStats, eraseTile, placeElement, setStatCode, setTileRaw } from '../../core/ops'
 import { appStore } from '../../state/store'
+import type { UiDiagnostic } from '../../state/types'
 import { ParamSlider } from './widgets/ParamSlider'
 import { DirectionPad } from './widgets/DirectionPad'
 import { BoardList } from './widgets/BoardPicker'
@@ -649,6 +650,62 @@ describe('Program templates (§10.1 [Templates ▾])', () => {
     const row = screen.getByTestId('ProgramActions')
     expect(row.contains(screen.getByRole('button', { name: /^Templates/ }))).toBe(true)
     expect(row.classList.contains(shared.wrap)).toBe(true)
+  })
+
+  it("the program's warning count leaves out ignored findings, and a bound member shows its group's count", () => {
+    const first = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f)
+    const a = first.stat
+    const second = place(first.world, 1, 8, 6, E.OBJECT, 0x0f)
+    const world = mapBoard(second.world, 1, (b) => bindStats(setStatCode(b, a, '@a\r#send nowhere\r#send elsewhere\r'), second.stat, a))
+    resetStore(world)
+    const warn = (id: string) =>
+      ({ id, rule: 'L65', severity: 'warn', level: 'warning', title: 'No such label', message: '', explanation: '', location: { board: 1 }, fixes: [] }) as unknown as UiDiagnostic
+    // Lint keeps a program's findings under its code owner.
+    act(() => appStore.setState((st) => ({ validation: { ...st.validation, oop: { [`1:${a}`]: [warn('w1'), warn('w2')] } } })))
+    inspect(1, 6, 6)
+    const view = render(<TileInspector />)
+    expect(screen.getByText(/· 2 warnings$/)).toBeTruthy()
+    act(() => get().validation.ignore('w1'))
+    expect(screen.getByText(/· 1 warning$/)).toBeTruthy()
+    view.unmount()
+    // The bound member shows the program it runs, with the same count.
+    inspect(1, 8, 6)
+    render(<TileInspector />)
+    expect(screen.getByText(/· 1 warning$/)).toBeTruthy()
+    // Every finding ignored: no count at all.
+    act(() => get().validation.ignore('w2'))
+    expect(screen.getByText(/^3 lines · /).textContent).not.toContain('warning')
+  })
+
+  it("the count adds the validator's findings about the program's code (on the owner's stat), without tidy-ups", () => {
+    const first = place(makeWorld(2), 1, 6, 6, E.OBJECT, 0x0f)
+    const a = first.stat
+    const second = place(first.world, 1, 8, 6, E.OBJECT, 0x0f)
+    const world = mapBoard(second.world, 1, (b) => bindStats(setStatCode(b, a, 'Hi\r#end'), second.stat, a))
+    resetStore(world)
+    const diag = (id: string, rule: string, level: string) =>
+      ({ id, rule, severity: 'warn', level, title: rule, message: '', explanation: '', location: { board: 1, stat: a, x: 6, y: 6 }, fixes: [] }) as unknown as UiDiagnostic
+    act(() =>
+      appStore.setState((st) => ({
+        validation: {
+          ...st.validation,
+          byBoard: { 1: [diag('v1', 'O-CODE-4', 'blocker'), diag('v2', 'O-CODE-2', 'tidy')] },
+          oop: { [`1:${a}`]: [diag('l1', 'L65', 'warning'), diag('l2', 'L91', 'style')] },
+        },
+      })),
+    )
+    const caption = () => screen.getByText(/^2 lines · /).textContent
+    // The owner: one lint warning and the validator's blocker; the tidy-up and the style note are not warnings.
+    inspect(1, 6, 6)
+    const view = render(<TileInspector />)
+    expect(caption()).toMatch(/· 2 warnings$/)
+    view.unmount()
+    // The bound member: the same program, the same count.
+    inspect(1, 8, 6)
+    render(<TileInspector />)
+    expect(caption()).toMatch(/· 2 warnings$/)
+    act(() => get().validation.ignore('v1'))
+    expect(caption()).toMatch(/· 1 warning$/)
   })
 
   it("a read-only tab names the lock, not a parse error, on the disabled Templates button (r4-14)", () => {

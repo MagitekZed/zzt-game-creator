@@ -109,9 +109,10 @@ export function meterRatio(m: Meters): number {
   return Math.max(r(m.bytes), r(m.stats), r(m.boards), r(m.flags))
 }
 
-export function codeErrorCount(oop: Readonly<Record<string, readonly UiDiagnostic[]>>): number {
+/** Lint errors in the world's programs, without the ones the author ignored in Problems. */
+export function codeErrorCount(oop: Readonly<Record<string, readonly UiDiagnostic[]>>, ignored: readonly string[] = []): number {
   let n = 0
-  for (const list of Object.values(oop)) for (const d of list) if (d.level === 'error') n++
+  for (const list of Object.values(oop)) for (const d of list) if (d.level === 'error' && !ignored.includes(d.id)) n++
   return n
 }
 
@@ -120,7 +121,7 @@ export function tipSnapshot(s: RootState): TipSnapshot {
     worldId: s.doc.worldId,
     ...worldCounts(s.doc.world),
     meterRatio: meterRatio(s.validation.meters),
-    codeErrors: codeErrorCount(s.validation.oop),
+    codeErrors: codeErrorCount(s.validation.oop, s.doc.meta.ignoredDiagnostics),
     fileName: s.doc.meta.origin.fileName,
     preserve: s.doc.meta.origin.mode === 'preserve',
   }

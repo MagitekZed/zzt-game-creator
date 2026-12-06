@@ -32,11 +32,11 @@ import { PromptFieldFrame } from '../prompt/PromptFieldFrame'
 import { CYCLE_PRESETS, cycleHelp, elementGlyph, elementName, fmtBytes, fmtInt, hex2 } from '../logic/format'
 import { elementDescription } from '../logic/descriptions'
 import type { ShownProblem } from '../logic/diagnostics'
-import { fieldOfProblem } from '../logic/diagnostics'
+import { fieldOfProblem, problemsForStat } from '../logic/diagnostics'
 import { bindTargets, selectionStatCounts } from '../logic/statsQuery'
 import { bindPartners, statHandle } from '../widgets/BindBanner'
 import { applyBoard, editStat, locateStat, openCode } from '../actions'
-import { useHasCommand, useIsExpert } from '../hooks'
+import { useBoardProblems, useHasCommand, useIsExpert } from '../hooks'
 import { useInspectorUi, inspectorUi } from '../uiStore'
 import { ObjectWalkField } from './StatEditors'
 import type { StatEditorProps } from './StatEditors'
@@ -227,16 +227,32 @@ function TemplatesMenu({ boardIndex, statIndex, empty, disabled }: { boardIndex:
   )
 }
 
-/** Program summary (§10.1): @name, first 6 lines (DOS font), size, warnings, Edit program, Templates. */
+/** Levels the program summary counts as warnings (tidy-ups, style and info are not). */
+const COUNTED_LEVELS: ReadonlySet<string> = new Set(['blocker', 'error', 'warning'])
+
+/**
+ * Program summary (§10.1): @name, first 6 lines (DOS font), size, warnings, Edit program, Templates.
+ * The warnings are the program's: its lint findings (kept under the code owner) plus the validator's
+ * findings about its code (on the owner's stat), so a bound member shows its group's program. Ignored
+ * findings are left out like in every other count (line ignores are already left out by lint), and
+ * tidy-ups, style and info notes are not warnings.
+ */
 export function ProgramSummary({ boardIndex, statIndex, element, cell, disabled, problems }: ProgramProps) {
   const board = useStore((s) => s.doc.world.boards[boardIndex])
-  const oopKey = `${boardIndex}:${statIndex}`
-  const lint = useStore((s) => s.validation.oop[oopKey])
+  const owner = board && statIndex >= 1 && statIndex < board.stats.length ? codeOwnerOf(board, statIndex) : -1
+  const programStat = owner >= 1 ? owner : statIndex
+  const lint = useStore((s) => s.validation.oop[`${boardIndex}:${programStat}`])
+  const ignored = useStore((s) => s.doc.meta.ignoredDiagnostics)
+  const boardProblems = useBoardProblems(boardIndex)
   const code = board ? resolveCode(board, statIndex) : ''
   const lines = code === '' ? [] : code.split('\r')
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
   const name = effectiveName(code)
-  const warnings = lint ? lint.filter((d) => d.level === 'error' || d.level === 'warning').length : problems.filter((p) => fieldOfProblem(p) === 'code').length
+  const ownerStat = programStat !== statIndex ? board?.stats[programStat] : undefined
+  const codeProblems = ownerStat ? problemsForStat(boardProblems, programStat, ownerStat.x, ownerStat.y) : problems
+  const warnings =
+    (lint ?? []).filter((d) => COUNTED_LEVELS.has(d.level) && !ignored.includes(d.id)).length +
+    codeProblems.filter((p) => COUNTED_LEVELS.has(p.level) && fieldOfProblem(p) === 'code').length
   const isScroll = element === E.SCROLL
   return (
     <Section title={isScroll ? 'Text' : 'Program'}>
