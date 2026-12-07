@@ -10,7 +10,7 @@ import { stopPersistence } from '../../state/persistence/runtime'
 import { demoBytes, settle, startTestPersistence } from '../../state/persistence/testUtils'
 import type { DialogState } from '../../state/types'
 import { registerCommands } from './commands'
-import { HomeScreen, ORIGINAL_WORLDS_URL, gridMove, startTutorialFromHome } from './HomeScreen'
+import { EXAMPLE_GAME_TITLE, HomeScreen, ORIGINAL_WORLDS_URL, gridMove, playExampleFromHome, startTutorialFromHome } from './HomeScreen'
 import { asTitleScreen } from './HeroAttract'
 import { E } from '../../core/elements'
 import { tileIndex } from '../../core/model'
@@ -69,6 +69,33 @@ describe('Home tutorial and hero (ba-2, eng-4)', () => {
     expect(ran).toEqual(['help.restartTutorial'])
   })
 
+  it('"Play Inkwell" opens the bundled example game, then plays it from the start', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    await runtime.ready
+    const ran: string[] = []
+    await act(() => playExampleFromHome((id) => ran.push(id)))
+    const s = appStore.getState()
+    expect(bstrToUnicode(s.doc.world.info.name)).toBe('INKWELL')
+    expect(s.doc.world.boards).toHaveLength(14)
+    expect(s.view.screen).toBe('editor')
+    expect(ran).toEqual(['playtest.world'])
+  })
+
+  it('"Play Inkwell" does not start a playtest when the example game cannot be loaded', async () => {
+    const { runtime } = startTestPersistence(appStore, {
+      fetchSample: async () => {
+        throw new Error('The sample world could not be loaded (HTTP 404).')
+      },
+    })
+    await runtime.ready
+    const ran: string[] = []
+    await act(() => playExampleFromHome((id) => ran.push(id)))
+    const s = appStore.getState()
+    expect(ran).toEqual([])
+    expect(s.view.screen).toBe('home')
+    expect(s.files.prompt).toMatchObject({ kind: 'error', title: "Couldn't load the example game" })
+  })
+
   it("the hero draws the title screen as ZZT does: the Monitor ($07 blank) on the player's cell", () => {
     const board = parseWorld(demoBytes()).world.boards[0]
     const p = board.stats[0]
@@ -90,6 +117,21 @@ describe('HomeScreen (§15.1)', () => {
     expect(screen.getByText(/No worlds yet\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /New world/ }))
     expect(appStore.getState().view.dialogs.at(-1)?.kind).toBe('newWorld')
+  })
+
+  it('offers the example game: a card that names it and can play it or open it in the editor', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    await act(() => runtime.ready)
+    const card = screen.getByRole('region', { name: 'Example game' })
+    expect(card.textContent).toContain(EXAMPLE_GAME_TITLE)
+    expect(screen.getByRole('button', { name: 'Play Inkwell' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Inkwell in the editor' }))
+    await waitFor(() => expect(appStore.getState().view.screen).toBe('editor'))
+    const s = appStore.getState()
+    expect(bstrToUnicode(s.doc.world.info.name)).toBe('INKWELL')
+    expect(s.playtest.status).toBe('idle')
   })
 
   it('links to the original ZZT worlds on the Museum of ZZT in a new tab, named as an external site (not bundled)', async () => {

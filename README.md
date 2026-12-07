@@ -6,6 +6,10 @@ Worlds you make here are saved as standard `.ZZT` files and played by the real Z
 
 > Status: early development.
 
+## Example game
+
+*Inkwell: The Unfinished Map* is a complete 14-board adventure made with this editor, with a story that has a beginning, a middle and an end. It ships with the app: choose **Play Inkwell** on the Home screen, or **Open Inkwell in the editor** to see how each board and ZZT-OOP program is built. The world is generated from source in [`src/examples/inkwell`](src/examples/inkwell) with the editor's own core, and a test keeps the shipped `public/samples/INKWELL.ZZT` byte-identical to it.
+
 ## Credits
 
 ZZT was created by Tim Sweeney (Epic MegaGames, 1991). Engine behaviour is checked against

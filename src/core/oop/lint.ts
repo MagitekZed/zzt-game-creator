@@ -157,6 +157,8 @@ class Linter {
   readonly ownZaps: OopMessage[] = []
   /** Labels other programs on the board can #zap here (their target reaches this object and the #zap is not in code that never runs; L91). */
   readonly otherZapLabels: ByteString[] = []
+  private flowCache: { readonly steps: readonly FlowStep[]; readonly final: ReadonlySet<OopOp> } | undefined
+  private barLines: ReadonlySet<OopOp> | undefined
 
   constructor(
     code: ByteString,
@@ -269,6 +271,11 @@ class Linter {
   }
 
   // -- driver -----------------------------------------------------------------
+
+  /** The 0-based line numbers of messageBarLines (the editor's line-length marks). */
+  messageBarLineNumbers(): ReadonlySet<number> {
+    return new Set([...this.messageBarLines()].map((op) => op.line))
+  }
 
   run(): OopDiagnostic[] {
     this.lineRules()
@@ -456,9 +463,7 @@ class Linter {
       this.add('L21', op.from, op.to, `After a move the rest of the line runs on the next turn: this shows ${visible}. Put it on its own line, or start it with ' to make it a comment.`)
     }
     if (op.style === 'plain') {
-      const len = op.text.length
-      if (len > 50) this.add('L80', op.from + 42, op.to, `This text line is ${len} characters: characters after 42 overwrite the window frame, and everything after 50 is cut off.`)
-      else if (len > 42) this.add('L80', op.from + 42, op.to, `This text line is ${len} characters: characters after 42 overwrite the window frame.`)
+      this.lineWidthRule(op)
       return
     }
     if (op.style === 'centered') {
@@ -506,6 +511,23 @@ class Linter {
       return
     }
     this.sendResolutionRules(h.label, h.linkFrom, h.linkTo, 'hyperlink')
+  }
+
+  /**
+   * L80. A window line overwrites the frame after 42 characters (03 §13.3).
+   * A line that is certainly the only line of its turn goes to the message
+   * bar instead (OOP.PAS:850-851, messageBarLines). It was stored as a
+   * string[50] window line first (TextWindowAppend, TXTWIND.PAS:212), so only
+   * the characters after 50 are lost, and the bar has room for all 50 (03 §13.6).
+   */
+  private lineWidthRule(op: OopTextOp): void {
+    const len = op.text.length
+    if (this.messageBarLines().has(op)) {
+      if (len > 50) this.add('L80', op.from + 50, op.to, `This text line is ${len} characters. It is the only line shown this turn, so it appears in the message bar, and everything after 50 is cut off.`)
+      return
+    }
+    if (len > 50) this.add('L80', op.from + 42, op.to, `This text line is ${len} characters: characters after 42 overwrite the window frame, and everything after 50 is cut off.`)
+    else if (len > 42) this.add('L80', op.from + 42, op.to, `This text line is ${len} characters: characters after 42 overwrite the window frame.`)
   }
 
   private targetedLinkRules(op: OopTextOp, target: string, label: ByteString): void {
@@ -1174,14 +1196,23 @@ class Linter {
   // -- flow rules (L69, L70, L88, L89, L91, L92, L103) -------------------------------
 
   private flowRules(): void {
-    const steps = this.flowSteps()
-    this.unreachableRule(this.finalOps(steps))
+    const { steps, final } = this.flow()
+    this.unreachableRule(final)
     this.segmentRules(steps)
     steps.forEach((st, k) => {
       if (st.kind !== 'op' || st.op.type !== 'command') return
       if (st.op.command === 'LOCK') this.lockRule(steps, k, st.op)
       if (st.op.command === 'ENDGAME') this.endgameRule(steps, k, st.op)
     })
+  }
+
+  /** The flow steps and the instructions that never fall through (finalOps), computed once. */
+  private flow(): { readonly steps: readonly FlowStep[]; readonly final: ReadonlySet<OopOp> } {
+    if (!this.flowCache) {
+      const steps = this.flowSteps()
+      this.flowCache = { steps, final: this.finalOps(steps) }
+    }
+    return this.flowCache
   }
 
   private isRestorable(c: OopLabel): boolean {
@@ -1468,6 +1499,180 @@ class Linter {
   }
 
   /**
+   * L80: the text ops ZZT certainly shows in the message bar. Text lines pile
+   * up during a turn; a turn that ends with exactly one line shows it with
+   * DisplayMessage instead of a window (OOP.PAS:850-851, 03 §13.1).
+   *
+   * Turns start at the top (with text pending too when another object can
+   * #bind here, boundIntoWithText), at every label (a send from elsewhere or
+   * a chosen hyperlink starts with an empty window, OOP.PAS:545-546) and
+   * after anything that may end a turn. Unlike segmentRules this takes both
+   * ways at each fork (turnMoves): a conditional op runs or is skipped, #try
+   * moves or not, and a send that can reach this object lands on any label
+   * copy it matches or, unless finalOps proves it always lands, falls through.
+   *
+   * A text op counts when some turn shows it, no turn reaches it with a line
+   * already pending, and nothing that can follow it in its turn adds a line:
+   * another text line, a blank line (counted only after the first text line,
+   * OOP.PAS:814-816), the blank line a self-jump adds by re-reading the CR
+   * before its label (03 §10.1), or other code after a #bind. #restart and
+   * RESTART go back to the top and keep the text (OOP.PAS:289-290, 699-701).
+   * The 33-command limit (OOP.PAS:823) is left out on purpose: a turn it cuts
+   * short shows part of a turn followed here, and the next turn goes on along
+   * that same path with less text pending, so any two lines shown together
+   * then are also seen together here.
+   */
+  private messageBarLines(): ReadonlySet<OopOp> {
+    if (this.barLines) return this.barLines
+    const { steps } = this.flow()
+    const n = steps.length
+    const { next, adds } = this.turnMoves()
+    // Forward: the steps a turn reaches with no line pending (0) and with some (1).
+    const seen = [new Uint8Array(n + 1), new Uint8Array(n + 1)] as const
+    const todo: number[] = []
+    const go = (k: number, pending: 0 | 1): void => {
+      if (seen[pending][k]) return
+      seen[pending][k] = 1
+      todo.push(k * 2 + pending)
+    }
+    go(0, 0)
+    if (this.boundIntoWithText()) go(0, 1)
+    steps.forEach((st, k) => {
+      if (st.kind === 'label') go(k, 0)
+      else if (this.endsTurn(st.op) !== 'never') go(k + 1, 0)
+    })
+    while (todo.length > 0) {
+      const x = todo.pop() as number
+      const k = x >> 1
+      const pending = (x & 1) as 0 | 1
+      const st = steps[k]
+      if (st?.kind === 'op' && st.op.type === 'text') {
+        if (st.op.conditional) go(k + 1, pending)
+        go(k + 1, 1)
+        continue
+      }
+      for (const t of next[k] ?? []) go(t, pending)
+    }
+    // Backward: the steps from which, with text pending, the same turn can still add a line.
+    const more = new Uint8Array(n + 1)
+    const from: number[][] = Array.from({ length: n + 1 }, () => [])
+    next.forEach((to, k) => {
+      for (const t of to) from[t]?.push(k)
+    })
+    const back: number[] = []
+    adds.forEach((a, k) => {
+      if (a) {
+        more[k] = 1
+        back.push(k)
+      }
+    })
+    while (back.length > 0) {
+      for (const p of from[back.pop() as number] ?? []) {
+        if (more[p]) continue
+        more[p] = 1
+        back.push(p)
+      }
+    }
+    const out = new Set<OopOp>()
+    steps.forEach((st, k) => {
+      if (st.kind === 'op' && st.op.type === 'text' && seen[0][k] && !seen[1][k] && !more[k + 1]) out.add(st.op)
+    })
+    this.barLines = out
+    return out
+  }
+
+  /**
+   * Per flow step, where a turn can go next (`next`; nothing when the turn
+   * ends there) and whether the step can add a window line while text is
+   * pending (`adds`): a text or blank line, a self-jump that can land (its
+   * blank line) or a #bind (other code may go on, and a #bind to this very
+   * code starts over at the top).
+   */
+  private turnMoves(): { readonly next: ReadonlyArray<readonly number[]>; readonly adds: readonly boolean[] } {
+    const { steps, final } = this.flow()
+    const landings = this.labelLandings(steps)
+    const next: number[][] = []
+    const adds: boolean[] = []
+    steps.forEach((st, k) => {
+      if (st.kind === 'label') {
+        next.push([k + 1])
+        adds.push(false)
+        return
+      }
+      const op = st.op
+      let to: number[] = []
+      let add = false
+      if (op.type === 'text' || op.type === 'blank') {
+        to = [k + 1]
+        add = true
+      } else if (op.type === 'command' && this.endsTurn(op) !== 'always') {
+        const label = this.selfSendLabel(op)
+        if (op.command === 'RESTART' || label === 'RESTART') to = [0]
+        else if (op.command === 'BIND') {
+          to = [0, k + 1] // k + 1: no object has that name
+          add = true
+        } else if (label !== null) {
+          to = [...landings(label)]
+          add = to.length > 0
+          if (!final.has(op)) to.push(k + 1)
+        } else to = [k + 1] // also a #try that is blocked: the rest of its line runs
+      }
+      if (op.conditional && !to.includes(k + 1)) to.push(k + 1) // the guard failed: the rest of the line is skipped
+      next.push(to)
+      adds.push(add)
+    })
+    return { next, adds }
+  }
+
+  /** The label a send that can reach this object jumps to (any label copy it matches), or null for any other op. */
+  private selfSendLabel(op: OopCommandOp): ByteString | null {
+    if (!op.send || (op.command !== 'SEND' && op.command !== null)) return null
+    const t = op.send.target
+    return t === null || t === 'SELF' || t === 'ALL' || (this.selfName !== null && t === this.selfName) ? op.send.label : null
+  }
+
+  /** Per send label: the label steps (labels and restorable "'" lines that a send can reach, not on line 1) it can land on. */
+  private labelLandings(steps: readonly FlowStep[]): (label: ByteString) => readonly number[] {
+    const byLine = new Map<number, OopLabel>()
+    for (const l of [...this.program.comments, ...this.program.labels]) byLine.set(l.line, l)
+    const sites: Array<{ readonly k: number; readonly text: ByteString }> = []
+    steps.forEach((st, k) => {
+      if (st.kind !== 'label') return
+      const l = byLine.get(st.line.index)
+      if (l && l.crPos >= 0) sites.push({ k, text: l.text })
+    })
+    const cache = new Map<ByteString, readonly number[]>()
+    return (label) => {
+      let to = cache.get(label)
+      if (!to) {
+        to = sites.filter((s) => labelTextMatches(s.text, label)).map((s) => s.k)
+        cache.set(label, to)
+      }
+      return to
+    }
+  }
+
+  /**
+   * (B) Whether another object can #bind to this code with text of its own
+   * pending: it then runs this code from the top, and that text shares the
+   * window (#bind sets position 0 and the turn goes on, OOP.PAS:791-799).
+   * Counted for any #bind to this code in an object that has text at all.
+   */
+  private boundIntoWithText(): boolean {
+    const programs = this.programs
+    const executor = this.executor
+    if (!programs || executor === undefined) return false
+    const owner = programs[executor]?.owner
+    return programs.some(
+      (p) =>
+        p.statIndex !== 0 &&
+        p.owner !== owner &&
+        p.program.ops.some((op) => op.type === 'text') &&
+        p.program.ops.some((op) => op.type === 'command' && op.command === 'BIND' && op.arg !== undefined && programs[bindTarget(programs, p.statIndex, op.arg.word)]?.owner === owner),
+    )
+  }
+
+  /**
    * L69: #lock followed by a halt with no #unlock on the way. #die, #become and
    * #endgame (Health := 0, the game ends: OOP.PAS:695-696) on the path make the
    * lock moot, unless a #give health later in the same turn revives the player
@@ -1726,6 +1931,15 @@ export function lintCode(code: ByteString, context: OopLintOptions = {}): OopDia
   const diags = new Linter(code, context).run()
   diags.sort((a, b) => a.from - b.from || a.to - b.to || a.rule.localeCompare(b.rule))
   return applySuppressions(diags, context.suppressions)
+}
+
+/**
+ * The 0-based line numbers of text lines that are certainly the only line of
+ * their turn, so they show in the message bar with room for 50 characters
+ * instead of in a window (L80; OOP.PAS:850-851, 03 §13.6).
+ */
+export function messageBarLineNumbers(code: ByteString, context: OopLintOptions = {}): ReadonlySet<number> {
+  return new Linter(code, context).messageBarLineNumbers()
 }
 
 /**

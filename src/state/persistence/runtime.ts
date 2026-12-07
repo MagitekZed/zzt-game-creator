@@ -30,8 +30,8 @@ export interface PersistenceDeps {
   /** Event target for pagehide / visibilitychange / beforeunload (default window); null = none. */
   readonly events?: EventTarget | null
   readonly autosave?: AutosaveOptions
-  /** Loads the bundled sample world (default: fetch BASE_URL + samples/DEMO.ZZT). */
-  readonly fetchSample?: () => Promise<Uint8Array>
+  /** Loads a bundled sample world (default: fetch BASE_URL + samples/<file>, see SAMPLE_FILES). */
+  readonly fetchSample?: (id?: SampleId) => Promise<Uint8Array>
   /** Show Home on start when nothing has been edited yet (default true). */
   readonly showHomeOnStart?: boolean
   /** How long crash recovery waits for a live tab to say it still has a world open (default PROBE_TIMEOUT_MS). */
@@ -50,7 +50,7 @@ export interface PersistenceRuntime {
   /** Liveness probe timeout for `lock.probe` (crash recovery, Discard). */
   readonly probeMs: number
   repo(): Promise<WorldRepository | null>
-  fetchSample(): Promise<Uint8Array>
+  fetchSample(id?: SampleId): Promise<Uint8Array>
   /** The next doc.loadWorld comes from the files slice (not a foreign load). */
   expectLoad(): void
   /** The document in the store is stored under `key`: start autosaving it, claim the tab lock. */
@@ -85,10 +85,17 @@ async function defaultKv(): Promise<KvStore> {
   }
 }
 
-/** Loads the bundled sample world (public/samples/DEMO.ZZT under the site's base path). */
-export async function defaultFetchSample(): Promise<Uint8Array> {
+/**
+ * The worlds bundled in public/samples: ZZT's own demo world, and the example
+ * game built with this editor (src/examples/inkwell writes INKWELL.ZZT).
+ */
+export const SAMPLE_FILES = Object.freeze({ demo: 'DEMO.ZZT', example: 'INKWELL.ZZT' })
+export type SampleId = keyof typeof SAMPLE_FILES
+
+/** Loads a bundled sample world (public/samples/<file> under the site's base path). */
+export async function defaultFetchSample(id: SampleId = 'demo'): Promise<Uint8Array> {
   const base = (import.meta.env?.BASE_URL as string | undefined) ?? '/'
-  const res = await fetch(`${base}samples/DEMO.ZZT`)
+  const res = await fetch(`${base}samples/${SAMPLE_FILES[id]}`)
   if (!res.ok) throw new Error(`The sample world could not be loaded (HTTP ${res.status}).`)
   return new Uint8Array(await res.arrayBuffer())
 }

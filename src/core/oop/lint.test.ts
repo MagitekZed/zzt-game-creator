@@ -718,6 +718,60 @@ describe('text windows (L80-L87)', () => {
     expect(find(prog('#end', ':t', 'a'.repeat(51), 'b'), 'L80')[0]?.message).toMatch(/cut off/)
     expectNo(prog('#end', ':t', 'a'.repeat(42), 'b'), 'L80')
   })
+  describe('L80: the only line of a turn goes to the message bar (OOP.PAS:850-851, 03 §13.6)', () => {
+    const MID = 'Grey moths gather on the lamp glass at nightfall.' // 49: past a window's 42, within the bar's 50
+    const OVER = 'Grey moths gather on the lamp glass at nightfall, humming low.' // 62
+    const atBar = (code: string, ctx: OopLintOptions = {}): void => expectNo(code, 'L80', ctx)
+    const inWindow = (code: string, ctx: OopLintOptions = {}): void => {
+      const d = expectRule(code, 'L80', ctx)
+      expect(d.from).toBe(code.indexOf(MID) + 42)
+      expect(d.message).toMatch(/window frame/)
+    }
+    it('a line that is certainly alone in its turn is flagged only past 50 characters', () => {
+      atBar(prog('#end', ':touch', MID, '#end'))
+      atBar(prog(MID)) // a scroll's only line
+      atBar(prog('#end', ':touch', '', MID, '#end')) // leading blank lines are dropped
+      atBar(prog('#end', ':touch', MID, '/i', 'Hush.', '#end')) // the move ends the turn first
+      atBar(prog('#end', ':touch', MID, '#send all:quill', '#end')) // no :quill here, so no jump
+      atBar(prog('#end', ':touch', '#send quill', '#end', ':quill', MID, '#end')) // a jump with nothing pending
+      const code = prog('#end', ':touch', OVER, '#end')
+      const d = expectRule(code, 'L80')
+      expect(d.from).toBe(code.indexOf(OVER) + 50)
+      expect(d.message).toMatch(/message bar/)
+    })
+    it('a send that falls through once its labels are zapped reaches the line alone', () => {
+      atBar(prog('#end', ':chime', ':chime', '#zap chime', '#send chime', MID, '#end'))
+      // The landing re-reads the CR before :chime, a blank line after the pending text.
+      inWindow(prog('#end', ':chime', 'Hush.', ':chime', '#zap chime', '#send chime', MID, '#end'))
+      // A send that always lands never falls through: no turn shows the line, so the window rule stays.
+      inWindow(prog('#end', ':touch', '#send quill', MID, '#end', ':quill', '#end'))
+    })
+    it('a line that may share a window keeps the 42-character rule', () => {
+      inWindow(prog('#end', ':touch', MID, 'Hush.', '#end'))
+      inWindow(prog('#end', ':touch', MID, '', '#end')) // a blank line after it opens a window (L89)
+      inWindow(prog('#end', ':touch', MID, '#quill', ':quill', '#end')) // the self-jump adds a blank line
+      inWindow(prog('#end', ':touch', MID, '#try n', 'Hush.', '#end')) // blocked, the turn goes on
+      inWindow(prog('#end', ':touch', MID, '#if lit', '#end')) // the empty word re-reads the CR (Q41)
+      inWindow(prog('#end', ':touch', MID, '#if lit "Hush."', '#end'))
+      inWindow(prog('#end', ':touch', MID, '#bind gullwing', '#end')) // the turn may go on in other code
+      expect(find(prog('#end', ':touch', OVER, 'Hush.'), 'L80')[0]?.message).toMatch(/after 50 is cut off/)
+    })
+    it('every turn that reaches the line must show it alone (mixed entries)', () => {
+      // From :tidewrack the line follows another one; from :glim (a send from elsewhere) it is alone.
+      inWindow(prog('#end', ':tidewrack', 'Hush.', ':glim', MID, '#end'))
+      // A jump made with text pending carries that text into the label's turn.
+      inWindow(prog('#end', ':tidewrack', 'Hush.', '#send glim', '#end', ':glim', MID, '#end'))
+      inWindow(prog('#end', ':tidewrack', 'Hush.', '#if lit glim', '#end', ':glim', MID, '#end'))
+      // #restart goes back to the top with the text still pending.
+      inWindow(prog(MID, '#end', ':tidewrack', 'Hush.', '#restart'))
+    })
+    it('(B) an object that #binds to this code with text pending shares its window', () => {
+      const code = prog('@lanternfish', MID, '#end')
+      inWindow(code, onBoard([{ code }, { code: prog('@reedling', '#end', ':touch', 'Hush.', '#bind lanternfish') }]))
+      atBar(code, onBoard([{ code }, { code: prog('@reedling', '#bind lanternfish') }]))
+      atBar(code, onBoard([{ code }]))
+    })
+  })
   it('L81: hyperlink text over 37, centred text over 43', () => {
     expectRule(prog('#end', ':t', `!x;${'a'.repeat(38)}`, 'b', ':x'), 'L81')
     expectNo(prog('#end', ':t', `!x;${'a'.repeat(37)}`, 'b', ':x'), 'L81')

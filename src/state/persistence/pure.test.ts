@@ -21,7 +21,8 @@ import {
 import { buildNewWorld } from './templates'
 import { analyzeOpen, boardsRewritten, hasLegacyHeader, isProtectedWorld, seriousIssues } from './openWorld'
 import { formatSize, prepareSave, saveBlockers } from './saveFlow'
-import { demoBytes } from './testUtils'
+import { demoBytes, exampleBytes } from './testUtils'
+import { SAMPLE_FILES } from './runtime'
 
 describe('MemoryKv', () => {
   it('stores, lists by prefix in key order, deletes and batches', async () => {
@@ -164,6 +165,19 @@ describe('analyzeOpen (§15.3, §19)', () => {
     expect(seriousIssues(a.issues)).toEqual([])
     expect(hasLegacyHeader(a.issues)).toBe(false)
     expect(boardsRewritten(a.world)).toBe(0)
+  })
+
+  it('opens the bundled example game as it is: no issues, nothing rewritten, nothing to fix', () => {
+    expect(SAMPLE_FILES.example).toBe('INKWELL.ZZT')
+    const a = analyzeOpen(SAMPLE_FILES.example, exampleBytes())
+    expect(a.kind).toBe('world')
+    if (a.kind !== 'world') return
+    expect(a.truncated).toEqual([])
+    expect(a.issues).toEqual([])
+    expect(boardsRewritten(a.world)).toBe(0)
+    expect(bstrToUnicode(a.world.info.name)).toBe('INKWELL')
+    expect(isProtectedWorld(a.world)).toBe(false)
+    expect(validateWorld(a.world, { fileStem: 'INKWELL' }).filter((d) => d.severity !== 'info')).toEqual([])
   })
 
   it('classifies .SAV and .BRD by extension', () => {

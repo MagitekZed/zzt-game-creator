@@ -24,7 +24,8 @@ import type { EditorMeta, WorldOrigin } from '../types'
 import type { SnapshotSummary, WorldSummary } from '../persistence/types'
 import { buildNewWorld as buildTemplateWorld } from '../persistence/templates'
 import type { StartingPoint } from '../persistence/templates'
-import { defaultFetchSample, getPersistence, newWorldKey } from '../persistence/runtime'
+import { SAMPLE_FILES, defaultFetchSample, getPersistence, newWorldKey } from '../persistence/runtime'
+import type { SampleId } from '../persistence/runtime'
 import { summarize, worldDisplayName } from '../persistence/repository'
 import { analyzeOpen, hasLegacyHeader, isProtectedWorld, seriousIssues } from '../persistence/openWorld'
 import type { TruncatedBoard } from '../persistence/openWorld'
@@ -174,8 +175,11 @@ export interface FilesActions {
   open(source: OpenSource): Promise<void>
   /** File › Open…: the picker (FS Access or <input type=file>), then open. */
   openPicker(): Promise<void>
-  /** Home "Open the demo world". */
-  openSample(): Promise<void>
+  /**
+   * Home "Open the demo world" (default) and the example game card: opens a
+   * bundled world (SAMPLE_FILES). Resolves true when it is the open world.
+   */
+  openSample(id?: SampleId): Promise<boolean>
   openRecent(id: string): Promise<void>
   /** SavDialog: open a .SAV's world as a new world named `name` (IsSave cleared). */
   openSavAsWorld(world: World, name: string, opts?: { readonly tidyUps?: boolean }): void
@@ -380,17 +384,21 @@ export const createFilesSlice: SliceCreator<FilesSlice> = (set, get) => {
       await get().files.open(picked.handle ?? picked.file)
     },
 
-    async openSample() {
+    async openSample(id = 'demo') {
       const rt = getPersistence()
+      const what = id === 'example' ? 'the example game' : 'the demo world'
       setFiles({ busy: { kind: 'open', since: Date.now() } })
       try {
-        const bytes = rt ? await rt.fetchSample() : await defaultFetchSample()
-        await get().files.open({ name: 'DEMO.ZZT', data: bytes })
+        const bytes = rt ? await rt.fetchSample(id) : await defaultFetchSample(id)
+        await get().files.open({ name: SAMPLE_FILES[id], data: bytes })
       } catch (e) {
-        setFiles({ prompt: { kind: 'error', title: "Couldn't load the demo world", message: e instanceof Error ? e.message : 'The demo world could not be downloaded. Check your connection and try again.' } })
+        setFiles({ prompt: { kind: 'error', title: `Couldn't load ${what}`, message: e instanceof Error ? e.message : `${what[0].toUpperCase()}${what.slice(1)} could not be downloaded. Check your connection and try again.` } })
+        return false
       } finally {
         setFiles({ busy: null })
       }
+      // open() reports its own problems (a prompt) and leaves the editor closed when it refuses.
+      return get().view.screen === 'editor' && get().files.prompt === null
     },
 
     async openRecent(id) {

@@ -27,6 +27,11 @@ export function memoryStorage(): StorageLike & { readonly data: Map<string, stri
   }
 }
 
+/** The bundled example game (public/samples/INKWELL.ZZT, written by src/examples/inkwell). */
+export function exampleBytes(): Uint8Array {
+  return new Uint8Array(readFileSync(resolve(process.cwd(), 'public/samples/INKWELL.ZZT')))
+}
+
 /** The DEMO.ZZT fixture bytes. */
 export function demoBytes(): Uint8Array {
   // Relative to the project root (vitest's cwd), so it works in node and jsdom environments alike.
@@ -48,7 +53,7 @@ export function startTestPersistence(store: AppStore, deps: Partial<PersistenceD
   const runtime = startPersistence(store, {
     showHomeOnStart: false,
     events: null,
-    fetchSample: async () => demoBytes(),
+    fetchSample: async (id) => (id === 'example' ? exampleBytes() : demoBytes()),
     ...deps,
     kv,
     storage,

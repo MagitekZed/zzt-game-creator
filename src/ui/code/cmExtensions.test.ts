@@ -16,17 +16,34 @@ describe('line-length marks (§11.2 guides)', () => {
     expect(overflowRanges(`:${'x'.repeat(60)}`, false)).toBeNull()
   })
 
-  it('builds decorations for long text lines only', () => {
-    const state = EditorState.create({ doc: `@a\n#end\n${'t'.repeat(55)}`, extensions: [lineLengthMarks] })
+  const marks = (doc: string): [number, number][] => {
+    const state = EditorState.create({ doc, extensions: [lineLengthMarks] })
     const out: [number, number][] = []
     state.field(lineLengthMarks).between(0, state.doc.length, (f, t) => {
       out.push([f, t])
     })
-    const start = state.doc.line(3).from
-    expect(out).toEqual([
+    return out
+  }
+
+  it('builds decorations for long text lines only', () => {
+    const doc = `@a\n#end\n:touch\nA window line.\n${'t'.repeat(55)}`
+    const start = EditorState.create({ doc }).doc.line(5).from
+    expect(marks(doc)).toEqual([
       [start + 42, start + 50],
       [start + 50, start + 55],
     ])
+  })
+
+  it('gives a line that is the only line of its turn (message bar, 50 characters) no amber part', () => {
+    expect(overflowRanges('m'.repeat(48), false, true)).toBeNull()
+    expect(marks(`@a\n#end\n:touch\n${'m'.repeat(48)}\n#end`)).toEqual([])
+    const long = `@a\n#end\n:touch\n${'m'.repeat(55)}\n#end`
+    const start = EditorState.create({ doc: long }).doc.line(4).from
+    expect(marks(long)).toEqual([[start + 50, start + 55]])
+    // A second line in the same turn makes it a window line again.
+    const two = `@a\n#end\n:touch\n${'m'.repeat(48)}\nand more.\n#end`
+    const at = EditorState.create({ doc: two }).doc.line(4).from
+    expect(marks(two)).toEqual([[at + 42, at + 48]])
   })
 })
 

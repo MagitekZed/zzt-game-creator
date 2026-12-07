@@ -2,7 +2,8 @@
  * Home (UI-SPEC §15.1; no world open, app mark click): recovery banner,
  * hero (tutorial / New world / Open a .ZZT file / demo world / the original
  * worlds on the Museum of ZZT, "What is ZZT?", attract board), Continue card,
- * Recent worlds grid (arrow keys + Enter; ⋯ menu: Open, Download .ZZT, Remove
+ * the example game card (Play Inkwell / Open Inkwell in the editor), Recent
+ * worlds grid (arrow keys + Enter; ⋯ menu: Open, Download .ZZT, Remove
  * from list, Delete from this browser), credits.
  */
 
@@ -10,7 +11,7 @@ import { useEffect, useRef } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, Kbd, MenuButton } from '../primitives'
 import type { MenuEntry } from '../primitives'
-import { BlockerIcon, ExternalLinkIcon, FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, WarningIcon } from '../icons'
+import { BlockerIcon, ExternalLinkIcon, FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, PlayIcon, WarningIcon } from '../icons'
 import { useCommandKeyLabel, useRegistryVersion, useRunCommand } from '../input'
 import { useCommandRegistry } from '../../state/commands'
 import { appStore, getState, useStore, useStoreShallow } from '../../state/store'
@@ -134,6 +135,41 @@ function ContinueCard({ entry }: { readonly entry: RecentEntry }) {
       <Button variant="primary" onClick={() => void getState().files.openRecent(entry.id)}>
         Continue
       </Button>
+    </section>
+  )
+}
+
+/** The bundled example game (public/samples/INKWELL.ZZT, built from src/examples/inkwell). */
+export const EXAMPLE_GAME_TITLE = 'Inkwell: The Unfinished Map'
+const PLAY_WORLD_COMMAND = 'playtest.world'
+
+/**
+ * Home "Play Inkwell": opens the example game, then plays it from the start in
+ * the real engine, exactly like Play world from start in the editor.
+ */
+export async function playExampleFromHome(run: (id: string) => unknown): Promise<void> {
+  if (await getState().files.openSample('example')) run(PLAY_WORLD_COMMAND)
+}
+
+function ExampleCard({ run }: { readonly run: (id: string) => unknown }) {
+  return (
+    <section className={styles.example} aria-labelledby="zgc-example-heading" data-testid="ExampleCard">
+      <div className={styles.exampleText}>
+        <h2 id="zgc-example-heading" className={styles.sectionTitle}>
+          Example game
+        </h2>
+        <p className={styles.exampleTitle}>{EXAMPLE_GAME_TITLE}</p>
+        <p className={styles.exampleLead}>
+          A cartographer's apprentice steps inside a living map to win back its four Cardinal Points from the Blot. Fourteen boards and about 25
+          minutes of play, made in this editor with every ZZT element and ZZT-OOP command. Play it, then open it in the editor to see how it works.
+        </p>
+      </div>
+      <div className={styles.exampleActions}>
+        <Button variant="primary" icon={<PlayIcon />} onClick={() => void playExampleFromHome(run)}>
+          Play Inkwell
+        </Button>
+        <Button onClick={() => void getState().files.openSample('example')}>Open Inkwell in the editor</Button>
+      </div>
     </section>
   )
 }
@@ -305,6 +341,8 @@ export function HomeScreen() {
         </section>
 
         {continueEntry && <ContinueCard entry={continueEntry} />}
+
+        <ExampleCard run={run} />
 
         <section className={styles.recent} aria-labelledby="zgc-recent-heading">
           <h2 id="zgc-recent-heading" className={styles.sectionTitle}>

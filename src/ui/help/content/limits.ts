@@ -87,7 +87,7 @@ export const LIMITS: readonly LimitEntry[] = Object.freeze([
     title: 'Text window lines',
     value: '42 characters',
     explanation:
-      'A text window shows 42 characters per line cleanly; longer lines run over the window frame and are cut at 50. One turn can show at most 1,024 lines.',
+      'A text window shows 42 characters per line cleanly; longer lines run over the window frame and are cut at 50. When a turn shows only one line, it goes to the message bar at the bottom instead, which has room for all 50. One turn can show at most 1,024 lines.',
     rules: ['O-TEXT-1', 'O-TEXT-3', 'L80', 'L92'],
   },
   {

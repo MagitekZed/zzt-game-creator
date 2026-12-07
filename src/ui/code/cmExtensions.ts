@@ -6,7 +6,7 @@
  *   ▸ on labels (• for built-in events), ≡ on $ lines, ⊘ on ignored lines;
  * - LF / NUL / tab bytes as atomic chips that keep the exact bytes (§11.2);
  * - conversion of typed or pasted LF, NUL, tab and control characters;
- * - text-window line-length marks (amber past 42 / 37 / 43, red past 50);
+ * - text-window line-length marks (amber past 42 / 37 / 43, none for a message-bar line, red past 50);
  * - an EGA swatch before colour words, a "zapped" tag on zapped labels;
  * - live lint with quick fixes and plain-language cards (§11.5);
  * - hover docs (§11.4), the #play note highlight (§11.8), the 1200 ms
@@ -23,6 +23,7 @@ import type { DecorationSet, Tooltip, ViewUpdate } from '@codemirror/view'
 import { linter, forEachDiagnostic, setDiagnosticsEffect } from '@codemirror/lint'
 import type { Diagnostic } from '@codemirror/lint'
 import type { OopLintOptions } from '../../core/oop/lint'
+import { messageBarLineNumbers } from '../../core/oop/lint'
 import { analyzeCode } from '../../core/oop/analyze'
 import type { Program } from '../../core/oop/analyze'
 import { BUILTIN_LABELS, COLOUR_WORDS, COMMANDS } from '../../core/oop/vocab'
@@ -219,14 +220,22 @@ const OVER_CENTRED = overWarn('Centred text fits 43 characters; these overwrite 
 const OVER_CUT = Decoration.mark({ class: 'cm-zgc-over-block', attributes: { title: 'Lines are cut at 50 characters: ZZT never shows these.' } })
 const NOT_TEXT = new Set(['@', '#', ':', "'", '/', '?'])
 
-/** [from, to) of the amber and red parts of a line (offsets within the line), or null for non-text lines. */
-export function overflowRanges(text: string, firstLine: boolean): { warn: [number, number] | null; cut: [number, number] | null; kind: 'plain' | 'link' | 'centred' } | null {
+/**
+ * [from, to) of the amber and red parts of a line (offsets within the line), or null for non-text lines.
+ * `messageBar`: a plain line that is the only line of its turn shows in the message bar, which has
+ * room for all 50 characters (L80, messageBarLineNumbers), so it gets no amber part.
+ */
+export function overflowRanges(
+  text: string,
+  firstLine: boolean,
+  messageBar = false,
+): { warn: [number, number] | null; cut: [number, number] | null; kind: 'plain' | 'link' | 'centred' } | null {
   if (text === '') return null
   const c = text[0] ?? ''
   if (NOT_TEXT.has(c) && !(c === '@' && !firstLine)) return null
   if (c === '@') return null
   let start = 0
-  let limit = 42
+  let limit = messageBar ? 50 : 42
   let kind: 'plain' | 'link' | 'centred' = 'plain'
   if (c === '!') {
     const semi = text.indexOf(';')
@@ -246,10 +255,16 @@ export function overflowRanges(text: string, firstLine: boolean): { warn: [numbe
 
 function overflowDecorations(doc: Text): DecorationSet {
   const b = new RangeSetBuilder<Decoration>()
+  let bar: ReadonlySet<number> | null = null
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n)
     if (line.length <= 37) continue
-    const r = overflowRanges(line.text, n === 1)
+    let r = overflowRanges(line.text, n === 1)
+    if (r?.kind === 'plain' && r.warn) {
+      // Only now is the turn analysis worth running (doc line n is program line n - 1).
+      bar ??= messageBarLineNumbers(analysisCode(doc.toString()))
+      if (bar.has(n - 1)) r = overflowRanges(line.text, n === 1, true)
+    }
     if (!r) continue
     if (r.warn) b.add(line.from + r.warn[0], line.from + r.warn[1], r.kind === 'link' ? OVER_LINK : r.kind === 'centred' ? OVER_CENTRED : OVER_PLAIN)
     if (r.cut) b.add(line.from + r.cut[0], line.from + r.cut[1], OVER_CUT)

@@ -72,6 +72,19 @@ export const GETTING_STARTED: readonly GuideSection[] = Object.freeze([
     links: [['Playing ZZT', 'game']],
   },
   {
+    id: 'example',
+    title: 'Learn from the example game',
+    paragraphs: [
+      'Inkwell: The Unfinished Map is a complete adventure made with this editor. You will find it on the Home screen. Play it first, then open it in the editor and select any object to read its program.',
+      'Each board shows off a different part of ZZT: a dark mine, a timed library, transporter ferries, a duplicator, a slider puzzle with a reset lever, and a boss written in ZZT-OOP.',
+      'Problems lists five warnings on the Drowned Library (board 9), and they are on purpose. ZZT’s TIME counter counts the seconds that have passed, so the air bubbles use #take time to give you more air, and the ink eel and Sorrel’s wrong answers use #give time to take some away. The warnings are there because this is easy to get backwards.',
+    ],
+    links: [
+      ['ZZT-OOP tutorial', 'oop:tutorial'],
+      ['Board information', 'info'],
+    ],
+  },
+  {
     id: 'save',
     title: 'Save it',
     paragraphs: [
