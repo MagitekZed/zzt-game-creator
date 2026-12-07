@@ -10,7 +10,7 @@ import { createBoard } from '../create'
 import { E } from '../elements'
 import { parseBoardBlock, parseWorld, serializeBoard, serializeWorld } from '../format'
 import { validateBoard, validateWorld } from './index'
-import { baseWorld, expectFixed, expectNoRule, expectRule, mapBoard, patchInfo, withStat, withTile } from './testUtils'
+import { baseWorld, expectFixed, expectNoRule, expectRule, mapBoard, patchInfo, patchStat, stat, withStat, withTile } from './testUtils'
 
 const on1 = (f: (b: Board) => Board): World => mapBoard(baseWorld(), 1, f)
 
@@ -83,6 +83,12 @@ describe('B-INFO board settings (04 §4.4)', () => {
     expectRule(on1((b) => ({ ...b, title: '' })), 'B-INFO-1', 'warn')
     expectNoRule(on1((b) => ({ ...b, title: 'T'.repeat(42) })), 'B-INFO-1')
   })
+  it('B-INFO-1 on an empty title does not claim ZZT\'s editor never makes one (Clear board calls BoardCreate, Name := \'\')', () => {
+    const d = expectRule(on1((b) => ({ ...b, title: '' })), 'B-INFO-1', 'warn')
+    expect(d.explanation).not.toMatch(/never creates/)
+    expect(d.explanation).toMatch(/Clear board/)
+    expect(d.explanation).toMatch(/never shown in play/)
+  })
   it('B-INFO-1 blocks a raw title length byte above 50 that preserve mode would keep', () => {
     const bytes = serializeWorld(baseWorld(), { mode: 'clean' })
     const parsed = parseWorld(bytes).world
@@ -106,6 +112,19 @@ describe('B-INFO board settings (04 §4.4)', () => {
     expectFixed(long, expectRule(long, 'B-INFO-6', 'block'))
     const w = on1((b) => patchInfo(b, { message: 'Hello' }))
     expect(expectFixed(w, expectRule(w, 'B-INFO-6', 'autofix')).boards[1]?.info.message).toBe('')
+  })
+  it('B-INFO-6 says when the stored message can show: never without a timer at (0,0); with one, only if tile (0,0) still holds a timer', () => {
+    const none = expectRule(on1((b) => patchInfo(b, { message: 'Hello' })), 'B-INFO-6', 'autofix')
+    expect(none.explanation).toMatch(/this board has none, so ZZT never shows it/)
+    const timer = stat(0, 0, E.MESSAGE_TIMER, { cycle: 1, p2: 9, underElement: E.BOARD_EDGE })
+    const withTimer = (b: Board): Board => ({ ...patchInfo(b, { message: 'Hello' }), stats: [...b.stats, timer] })
+    const d = expectRule(on1(withTimer), 'B-INFO-6', 'autofix')
+    expect(d.explanation).toMatch(/only if tile \(0,0\), which loading a board never resets, still holds a message timer/)
+    expect(d.explanation).toMatch(/leaving a board while its message was flashing/)
+    expect(d.explanation).not.toMatch(/title screen/)
+    // Board 0: GamePlayLoop's DisplayMessage(0, '') removes the timer before the title screen ticks it.
+    const t = expectRule(mapBoard(baseWorld(), 0, withTimer), 'B-INFO-6', 'autofix')
+    expect(t.explanation).toMatch(/On the title screen ZZT removes the timer before it ever ticks/)
   })
   it('B-INFO-7 auto-fixes StartPlayerX/Y to the player position (BoardEnter L1309–1310)', () => {
     const w = on1((b) => patchInfo(b, { startPlayerX: 0, startPlayerY: 0 }))
@@ -196,6 +215,76 @@ describe('P-PASS passages (GAME.PAS BoardPassageTeleport L1321–1352)', () => {
     const w2 = mapBoard(w, 2, (b) => withTile(b, 7, 7, E.PASSAGE, 0x2f))
     expect(w2.boards[1]).toBe(w.boards[1])
     expectRule(w2, 'P-PASS-4', 'warn')
+  })
+})
+
+describe('P-PASS-4/5 on the title screen (board 0; GameTitleLoop: stat 0 is the Monitor, which never touches a passage)', () => {
+  const passage = (b: Board, x: number, y: number, color: number, dest: number): Board => withStat(b, x, y, E.PASSAGE, color, { p3: dest })
+  /** Board 0 holds a passage ($1F) to board 1, which has no passage of that colour. */
+  const title = (): World => mapBoard(baseWorld(), 0, (b) => passage(b, 5, 5, 0x1f, 1))
+  const onBoard0 = (w: World, rule: string): string[] =>
+    validateWorld(w)
+      .filter((d) => d.rule === rule && d.location.board === 0)
+      .map((d) => d.severity)
+  const program = (code: string) => (b: Board): Board => withStat(b, 9, 9, E.OBJECT, 0x0e, { code })
+
+  it('skips them while play can never enter board 0', () => {
+    expect(onBoard0(title(), 'P-PASS-4')).toEqual([])
+    const two = mapBoard(title(), 1, (b) => passage(passage(b, 10, 20, 0x1f, 2), 50, 5, 0x1f, 2))
+    expect(onBoard0(two, 'P-PASS-5')).toEqual([])
+    // Other boards are unaffected.
+    expect(validateWorld(mapBoard(baseWorld(), 1, (b) => passage(b, 5, 5, 0x1f, 2))).some((d) => d.rule === 'P-PASS-4')).toBe(true)
+  })
+  it('reports them when a passage on another board leads to board 0', () => {
+    const w = mapBoard(title(), 2, (b) => passage(b, 7, 7, 0x2f, 0))
+    expect(onBoard0(w, 'P-PASS-4')).toEqual(['warn'])
+    const two = mapBoard(w, 1, (b) => passage(passage(b, 10, 20, 0x1f, 2), 50, 5, 0x1f, 2))
+    expect(onBoard0(two, 'P-PASS-5')).toEqual(['info'])
+  })
+  it('reports them when play starts on board 0 (CurrentBoard = 0)', () => {
+    const w = title()
+    expect(onBoard0({ ...w, info: { ...w.info, currentBoard: 0 } }, 'P-PASS-4')).toEqual(['warn'])
+  })
+  it('reports them when a program elsewhere can create a passage (#put, #become, #change make passages to board 0)', () => {
+    for (const code of ['#put n passage\r', '@door\r#become passage\r#end\r', '#if blocked n #change empty red passage\r', '/n#put s passage\r']) {
+      expect(onBoard0(mapBoard(title(), 2, program(code)), 'P-PASS-4'), code).toEqual(['warn'])
+    }
+    // Not a passage-creating command: the source kind of #change, a #change from passage to passage (only recolours,
+    // OOP.PAS L426–427; lint L54 agrees), a text line, a comment, a send.
+    for (const code of ['#change passage empty\r', '#change passage cyan passage\r', '#change blue passage passage\r', 'Put the passage back!\r', "'#put n passage\r", '#send passage\r']) {
+      expect(onBoard0(mapBoard(title(), 2, program(code)), 'P-PASS-4'), code).toEqual([])
+    }
+    // Board 0's own programs do not count. They do run on the title screen (GameTitleLoop ticks board 0's stats with the
+    // Monitor as stat 0, GAME.PAS L1620–1622, L1565–1575), but a passage they create stays on board 0, where no player
+    // touches it, and leads back to board 0: it is no way in from another board.
+    expect(onBoard0(mapBoard(title(), 0, program('#put n passage\r')), 'P-PASS-4')).toEqual([])
+  })
+  it('reads the command as ZZT does: words after it do not matter (OOP.PAS L812–813), a scroll\'s #become does not last', () => {
+    for (const code of ['#put n passage then more\r', "#become passage 'a note\r", '#put n red passage now\r', '#if any gem put n red passage\r', '#if x change gem passage\r', '#change gem passage at once\r']) {
+      expect(onBoard0(mapBoard(title(), 2, program(code)), 'P-PASS-4'), code).toEqual(['warn'])
+    }
+    // #put i is Bad #PUT (OOP.PAS L742–744); #change passage … passage only recolours, whatever follows.
+    for (const code of ['#put i passage\r', '#change passage cyan passage then more\r', '#put n passageway\r']) {
+      expect(onBoard0(mapBoard(title(), 2, program(code)), 'P-PASS-4'), code).toEqual([])
+    }
+    // A scroll's #become passage is created and removed straight away (ElementScrollTouch L1036–1039); its #put lasts.
+    const scroll = (code: string) => (b: Board): Board => withStat(b, 9, 9, E.SCROLL, 0x0f, { code })
+    expect(onBoard0(mapBoard(title(), 2, scroll('#become passage\r')), 'P-PASS-4')).toEqual([])
+    expect(onBoard0(mapBoard(title(), 2, scroll('#put n passage\r')), 'P-PASS-4')).toEqual(['warn'])
+    // An object bound to that scroll's code runs the same #become and keeps the passage.
+    const bound = (b: Board): Board => withStat(b, 12, 9, E.OBJECT, 0x0e, { bindIndex: b.stats.length - 1 })
+    expect(onBoard0(mapBoard(title(), 2, (b) => bound(scroll('#become passage\r')(b))), 'P-PASS-4')).toEqual(['warn'])
+  })
+  it('re-validates board 0 when another board gains or loses a way to it (incremental cache)', () => {
+    const w = title()
+    expect(onBoard0(w, 'P-PASS-4')).toEqual([])
+    const w2 = mapBoard(w, 2, (b) => passage(b, 7, 7, 0x2f, 0))
+    expect(w2.boards[0]).toBe(w.boards[0])
+    expect(onBoard0(w2, 'P-PASS-4')).toEqual(['warn'])
+    const w3 = mapBoard(w2, 2, (b) => patchStat(b, 1, { p3: 1 }))
+    expect(onBoard0(w3, 'P-PASS-4')).toEqual([])
+    expect(onBoard0({ ...w3, info: { ...w3.info, currentBoard: 0 } }, 'P-PASS-4')).toEqual(['warn'])
+    expect(onBoard0(w3, 'P-PASS-4')).toEqual([])
   })
 })
 

@@ -130,6 +130,20 @@
   border-radius: var(--radius-xs);
 }
 
+/* An off-site link (Museum of ZZT): the link style plus a trailing external-link icon. */
+.extLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* 1em: the icon follows the text size, so it scales with the UI scale too. */
+.extLink svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+
 .what {
   color: var(--text-2);
   font: var(--t-body);

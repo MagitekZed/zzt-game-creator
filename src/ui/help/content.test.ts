@@ -12,6 +12,11 @@ import { hlpDoc, hlpHeadingSection, hlpLabelSection } from './hlp'
 import { parseInline, parseMarkdown } from './markdown'
 import { searchHelp, staticSearchIndex } from './search'
 import { PAGES, hlpLinkTopic, navTopicFor, parseTopic, routeTitle, routeTopic } from './topics'
+import { CommandRegistry } from '../../state/commands'
+import { formatKeySpec } from '../../state/keymaps'
+import { createAppStore } from '../../state/store'
+import { registerCommands as registerFileCommands } from '../files/commands'
+import { MENUS } from '../shell/menus'
 
 describe('element facts', () => {
   it('has a plain-language note for every defined element, and every HLP pointer resolves', () => {
@@ -249,5 +254,37 @@ describe('markdown (THIRD_PARTY_NOTICES.md)', () => {
     expect(NOTICES_MD).toContain('The Reconstruction of ZZT')
     const blocks = parseMarkdown(NOTICES_MD)
     expect(blocks.filter((b) => b.kind === 'code').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('says the original ZZT worlds are not included and links to the Museum of ZZT instead (Epic 1997 licence)', () => {
+    const blocks = parseMarkdown(NOTICES_MD)
+    const at = blocks.findIndex((b) => b.kind === 'heading' && b.content.some((c) => /original ZZT worlds/.test(c.text)))
+    expect(at).toBeGreaterThan(0)
+    const body = blocks[at + 1]
+    expect(body?.kind).toBe('paragraph')
+    if (body?.kind !== 'paragraph') return
+    const text = body.content.map((c) => c.text).join('')
+    expect(text).toMatch(/Town, Caves, Dungeons and Underground City, plus the Tour, are not included/)
+    expect(text).toMatch(/1997 licence/)
+    expect(text).toMatch(/complete, unaltered archive/)
+    expect(text).not.toMatch(/\bfree\b|freeware|public domain/i)
+    // About & licences is reachable from the editor too, so it names the File menu command and the Home button.
+    expect(body.content).toContainEqual({ kind: 'strong', text: 'File › Open…' })
+    expect(text).toMatch(/File › Open… \(Ctrl\+O, or ⌘O on a Mac\)/)
+    expect(body.content).toContainEqual({ kind: 'strong', text: 'Open a .ZZT file…' })
+    expect(text).toMatch(/Open a \.ZZT file… on the Home screen/)
+    expect(body.content).toContainEqual({ kind: 'link', text: 'Museum of ZZT', href: 'https://museumofzzt.com/file/view/zzt/' })
+  })
+
+  it('names the real File menu command and its shortcut in the notices', () => {
+    const file = MENUS.find((m) => m.id === 'file')
+    expect(file?.label).toBe('File')
+    expect(file?.items).toContainEqual({ cmd: 'file.open', label: 'Open…' })
+    const registry = new CommandRegistry({ getState: createAppStore().getState, platform: 'other' })
+    registerFileCommands(registry)
+    const [first] = registry.keysFor('file.open', 'modern')
+    expect(formatKeySpec(first, 'other')).toBe('Ctrl+O')
+    expect(formatKeySpec(first, 'mac')).toBe('⌘O')
+    expect(NOTICES_MD).toContain(`**File › Open…** (${formatKeySpec(first, 'other')}, or ${formatKeySpec(first, 'mac')} on a Mac)`)
   })
 })

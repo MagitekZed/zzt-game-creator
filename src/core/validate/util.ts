@@ -3,10 +3,12 @@
  * immutable (model.ts), so derived facts can be cached by object identity.
  */
 
-import { BOARD_TILES, BOARD_WIDTH, inBoard, tileIndex } from '../model'
+import { BOARD_TILES, BOARD_WIDTH, inBoard, resolveCode, tileIndex } from '../model'
 import type { Board, Stat } from '../model'
 import { E, getElement } from '../elements'
 import { boardByteSize } from '../format'
+import { analyzeCode } from '../oop/analyze'
+import type { OopOp } from '../oop/analyze'
 import type { Diagnostic, DiagnosticLocation, FixId, Severity } from './types'
 
 /** Largest int16 (Turbo Pascal `integer`). */
@@ -248,6 +250,63 @@ export function boardHasTorchSource(board: Board): boolean {
   if (v !== undefined) return v
   v = board.elements.includes(E.TORCH) || board.stats.some((s) => /torch/i.test(s.code))
   torchCache.set(board, v)
+  return v
+}
+
+/**
+ * Whether one ZZT-OOP instruction (as the engine tokenises it, core/oop/analyze) creates a lasting passage: #put,
+ * #become or the second kind of #change placing PASSAGE. OopPlaceTile gives the new stat StatTemplateDefault, so
+ * P3 = 0 and the passage leads to the title screen (OOP.PAS L407–436; GAME.PAS L102–106). Words after the command
+ * do not matter: ZZT skips the rest of the line (OOP.PAS L812–813). Not counted: a #change whose first kind is a
+ * passage too, which only recolours the passages it matches (OopPlaceTile sets just the colour when the element is
+ * unchanged and adds no stat, OOP.PAS L426–431; lint L54 agrees); a #put whose direction is always (0,0) (Bad #PUT,
+ * OOP.PAS L742–744); and #become in a scroll, whose new stat is removed straight away (ELEMENTS.PAS
+ * ElementScrollTouch L1036–1039; 03 §13.5, lint L95).
+ */
+function createsPassage(op: OopOp, inScroll: boolean): boolean {
+  if (op.type !== 'command' || op.failed) return false
+  const [k1, k2] = op.kinds ?? []
+  switch (op.command) {
+    case 'PUT':
+      return k1?.elementId === E.PASSAGE && op.direction?.valid === true && op.direction.zero !== 'always'
+    case 'BECOME':
+      return k1?.elementId === E.PASSAGE && !inScroll
+    case 'CHANGE':
+      return k2?.elementId === E.PASSAGE && k1 !== undefined && k1.elementId !== null && k1.elementId !== E.PASSAGE
+    default:
+      return false
+  }
+}
+
+const titleEntryCache = new WeakMap<Board, boolean>()
+
+/**
+ * True when this board can send the player to board 0: a passage stat with destination 0 (GAME.PAS
+ * BoardPassageTeleport L1321–1352 → BoardChange(P3)), or a program that can create a passage (which leads to 0, see
+ * createsPassage). Every stat counts with the code it runs (its own or the bound code), so a #become shared by a
+ * scroll and an object counts for the object. Exits cannot: a NeighborBoards value of 0 means "no exit"
+ * (ELEMENTS.PAS ElementBoardEdgeTouch).
+ */
+export function boardEntersTitle(board: Board): boolean {
+  let v = titleEntryCache.get(board)
+  if (v !== undefined) return v
+  const player = board.stats[0]
+  const ops = new Map<string, readonly OopOp[]>()
+  v = board.stats.some((s, i) => {
+    if (i === 0) return false
+    const t = inBoard(s.x, s.y) ? tileIndex(s.x, s.y) : -1
+    const tile = t < 0 ? undefined : board.elements[t]
+    if (s.p3 === 0 && t >= 0) {
+      const underPlayer = tile === E.PLAYER && player !== undefined && player.x === s.x && player.y === s.y && player.underElement === E.PASSAGE
+      if (tile === E.PASSAGE || underPlayer) return true
+    }
+    const code = resolveCode(board, i)
+    if (!/passage/i.test(code)) return false
+    let list = ops.get(code)
+    if (!list) ops.set(code, (list = analyzeCode(code).ops))
+    return list.some((op) => createsPassage(op, tile === E.SCROLL))
+  })
+  titleEntryCache.set(board, v)
   return v
 }
 

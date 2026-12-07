@@ -135,6 +135,29 @@ describe('S-STACK-1 stacked stats (GetStatIdAt returns the lowest index)', () =>
     const d = expectRule(w, 'S-STACK-1', 'warn')
     expect(d.location.stat).toBe(2)
   })
+  /** Board 1: a Ruffian tile at (5,5) with stat 1 (Under Empty) and stat 2 stacked on it with the given Under. */
+  const stacked = (upperUnder: number): World =>
+    on1((b) => {
+      const one = withStat(b, 5, 5, E.RUFFIAN, 0x0d)
+      return { ...one, stats: [...one.stats, stat(5, 5, E.RUFFIAN, { underElement: upperUnder, underColor: 0x0b })] }
+    })
+  it('says the lower stat starts behaving as the upper stat\'s creature Under once the upper one leaves (MoveStat restores Under)', () => {
+    const d = expectRule(stacked(E.TIGER), 'S-STACK-1', 'warn')
+    expect(d.explanation).toMatch(/if stat 2 leaves first, its Under is a Tiger, so stat 1 starts behaving as a Tiger/)
+    // The other way round: stat 1's Under is empty floor, so stat 2 is left as an orphan.
+    expect(d.explanation).toMatch(/if stat 1 leaves first, stat 2 is left on an? \w+ tile as an orphan/)
+    expect(d.explanation).not.toMatch(/restored floor/)
+  })
+  it('says the lower stat carries on as the same creature when the upper Under is the tile\'s own element', () => {
+    const d = expectRule(stacked(E.RUFFIAN), 'S-STACK-1', 'warn')
+    expect(d.explanation).toMatch(/so stat 1 carries on as a Ruffian/)
+  })
+  it('says the lower stat is left as an orphan when the upper Under is not a statted element', () => {
+    const d = expectRule(stacked(E.EMPTY), 'S-STACK-1', 'warn')
+    expect(d.explanation).toMatch(/if stat 2 leaves first, stat 1 is left on an? \w+ tile as an orphan/)
+    // A statted Under on a stacked tile is not a stat-less creature waiting to appear (S-UNDER-2 stays quiet).
+    expectNoRule(stacked(E.TIGER), 'S-UNDER-2')
+  })
   it('only explains the passage a player stands on (BoardPassageTeleport)', () => {
     const w = on1((b) => {
       const withPassage: Board = { ...b, stats: [...b.stats, stat(30, 12, E.PASSAGE, { p3: 2 })] }

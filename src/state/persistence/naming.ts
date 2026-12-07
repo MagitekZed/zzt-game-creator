@@ -11,7 +11,8 @@ import { createWorld } from '../../core/create'
 
 export { WORLD_NAME_MAX }
 
-export type FileKind = 'zzt' | 'sav' | 'brd'
+/** 'zip' is an archive to unzip first: it is never opened, only explained (UI-SPEC §15.3, §19). */
+export type FileKind = 'zzt' | 'sav' | 'brd' | 'zip'
 
 /** Upper-cases ASCII letters (ZZT's UpCase). */
 export function upcase(s: string): string {
@@ -79,7 +80,7 @@ export function fileKind(fileName: string): FileKind | null {
   const m = /\.([a-z0-9]+)$/i.exec(fileName)
   if (!m) return null
   const ext = m[1].toLowerCase()
-  return ext === 'zzt' ? 'zzt' : ext === 'sav' ? 'sav' : ext === 'brd' ? 'brd' : null
+  return ext === 'zzt' ? 'zzt' : ext === 'sav' ? 'sav' : ext === 'brd' ? 'brd' : ext === 'zip' ? 'zip' : null
 }
 
 /** True when a file stem is a name ZZT can load (1–8 of A–Z 0–9 '-'). */
@@ -115,5 +116,7 @@ export function dropMessage(names: readonly string[] | null, worldOpen: boolean)
   if (kind === 'brd') {
     return worldOpen ? { text: 'Drop to add as a new board', name, ok: true } : { text: 'Open a world first to add the board', name, ok: false }
   }
+  // Only the name is known during a drag; a misnamed zip is caught by its bytes once dropped (analyzeOpen).
+  if (kind === 'zip') return { text: 'A zip archive: unzip it first, then open a .ZZT file from it', name, ok: false }
   return { text: 'Not a ZZT file (.zzt, .brd, .sav)', name, ok: false }
 }

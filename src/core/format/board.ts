@@ -487,12 +487,17 @@ export function parseBoardBlock(block: Uint8Array, opts: ParseBoardOptions = {})
 type AddIssue = (severity: IssueSeverity, code: string, message: string, stat?: number) => void
 
 function checkStat(s: Stat, i: number, add: AddIssue): void {
-  if (s.x === 0 && s.y === 0) {
+  if (s.x === 0 && s.y === 0 && i > 0) {
+    // 'info', not 'warning': ZZT writes this stat itself and never trips on it. DisplayMessage removes any stat at
+    // (0,0) before adding its own (GAME.PAS L1149–1161); BoardOpen never writes tile (0,0) (L216–268), so the stat
+    // ticks only when that tile still holds a message timer (ELEMENTS.PAS ElementMessageTimerTick L62–78).
+    // Stat 0 is never the timer: DisplayMessage only ever adds it as a new stat (AddStat, L1157), so a player at
+    // (0,0) falls through to the out-of-board error below.
     add(
-      'warning',
+      'info',
       ISSUE.STAT_MESSAGE_TIMER,
-      `Stat ${i} is at (0,0): a message-timer stat that ZZT saves while a message is flashing. ` +
-        `It does nothing useful in a world file.`,
+      `Stat ${i} is at (0,0): the message-timer stat ZZT adds while a message flashes, saved with the board. ` +
+        `It is harmless and does nothing useful in a world file; clean export removes it.`,
       i,
     )
   } else if (s.x < 1 || s.x > BOARD_WIDTH || s.y < 1 || s.y > BOARD_HEIGHT) {

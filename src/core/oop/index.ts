@@ -64,6 +64,8 @@ export type { BoardReferences, ObjectRef, MessageSite, FlagRefs } from './refere
 export {
   boardPrograms,
   resolveSend,
+  resolveSendAfterBinds,
+  openingBindTarget,
   namedZapRecipients,
   bindTarget,
   statsNamed,

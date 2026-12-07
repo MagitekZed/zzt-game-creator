@@ -315,8 +315,10 @@ function checkName(world: World, opts: ResolvedOptions, add: (d: Diagnostic) => 
         ),
       )
     }
+    // The file already has this name (opened from or saved as STEM.ZZT, e.g. the official world itself): only explain it.
+    // Choosing an official name is warned about where it is picked (Save As / world-name fields, state/persistence/naming.ts).
     if (OFFICIAL_WORLD_NAMES.includes(stem)) {
-      add(officialName(stem))
+      add(officialName(stem, 'info'))
     }
     // Only for a usable file name: rewriting Name to an invalid stem would make an unwritable header (W-NAME-2 blocks it first).
     if (name !== stem && stem.length > 0 && stem.length <= 8 && DOS_NAME_CHARS.test(stem)) {
@@ -358,15 +360,28 @@ function checkName(world: World, opts: ResolvedOptions, add: (d: Diagnostic) => 
       ),
     )
   }
-  if (OFFICIAL_WORLD_NAMES.includes(upper)) add(officialName(upper))
+  // A world not saved yet whose Name is official: saving it uses that name as the file name (W-NAME-1).
+  if (OFFICIAL_WORLD_NAMES.includes(upper)) add(officialName(upper, 'warn'))
 }
 
-function officialName(stem: string): Diagnostic {
+/**
+ * W-NAME-3. ZZT's "W" list replaces these file names with built-in descriptions (ZZT.PAS L130–144; GAME.PAS
+ * GameWorldLoad L846–851), and high scores live in Name + '.HI' (EDITOR.PAS HighScoresLoad L943, HighScoresSave
+ * L961). The playtest runs a copy named DEFAULT_PLAYTEST_STEM (ZGCTEST), so only a real ZZT install is affected.
+ * 'info' once the file has the name (opened from or saved as STEM.ZZT); 'warn' for a world about to be saved under it.
+ */
+function officialName(stem: string, severity: 'info' | 'warn'): Diagnostic {
+  const effect =
+    `ZZT's world list ("W") shows the built-in description of the official ${stem} world instead of the file name ${stem}, ` +
+    `and in a ZZT install this world keeps its high scores in ${stem}.HI, the official world's high-score file. ` +
+    'The in-browser playtest runs a copy named ZGCTEST, so it is not affected.'
   return diag(
     'W-NAME-3',
-    'warn',
+    severity,
     `${stem} is the name of an official ZZT world.`,
-    `ZZT's world list ("W") shows the official description for ${stem} instead of your title, and your world shares the official world's ${stem}.HI high-score file (ZZT.PAS L130–144).`,
+    severity === 'info'
+      ? `${effect} That is expected for the official world itself; rename yours if it is a different world.`
+      : `Saving uses the world name as the file name (${stem}.ZZT). ${effect} Pick another name unless this is the official world.`,
     {},
   )
 }

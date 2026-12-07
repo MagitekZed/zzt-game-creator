@@ -96,11 +96,18 @@ describe('lines and labels (L04, L05, L10-L18)', () => {
     expectNo(prog('#end', ':go away', '#end', ':go there'), 'L17')
     const ctx = onBoard([{ code: prog('@me', '#end', ':a', '#end', ':a') }, { code: prog('#zap all:a') }])
     expectNo(prog('@me', '#end', ':a', '#end', ':a'), 'L17', ctx)
+    // Its own #zap others:a reaches this code only through a stat that shares it (OOP.PAS:228-236, 706-711).
+    const others = prog('@me', '#zap others:a', '#end', ':a', '#end', ':a')
+    expectRule(others, 'L17', onBoard([{ code: others }]))
+    expectNo(others, 'L17', onBoard([{ code: others }, { bindIndex: 1 }]))
   })
   it('L18: a prose comment that #restore turns into a label', () => {
     expectRule(prog('#restore x', '#end', "'x marks the spot"), 'L18')
     expectNo(prog('#restore x', '#end', "'x"), 'L18')
     expectNo(prog('#end', "'x marks the spot"), 'L18')
+    const others = prog('@me', '#restore others:x', '#end', "'x marks the spot")
+    expectNo(others, 'L18', onBoard([{ code: others }]))
+    expectRule(others, 'L18', onBoard([{ code: others }, { bindIndex: 1 }]))
   })
 })
 
@@ -264,6 +271,13 @@ describe('commands (L30-L56)', () => {
     }
     for (const ok of ['#put n lion', '#put n bomb', '#put n gem', '#become object']) expectNo(prog(ok), 'L54')
   })
+  it('L54: #change to the element it matches only recolours (OopPlaceTile, OOP.PAS:426-431)', () => {
+    for (const ok of ['#change passage cyan passage', '#change blue passage passage', '#change object red object', '#change red star blue star', '#change scroll scroll']) {
+      expectNo(prog(ok), 'L54')
+    }
+    for (const bad of ['#change gem red passage', '#change red passage object', '#change scroll player']) expectRule(prog(bad), 'L54')
+    for (const bad of ['#put n red passage', '#become red passage']) expectRule(prog(bad), 'L54')
+  })
   it('L55: #become object', () => {
     expectRule(prog('#become object'), 'L55')
     expectRule(prog('#become red object'), 'L55')
@@ -286,11 +300,82 @@ describe('messages, zap, restore, bind (L57-L68)', () => {
     expectRule(prog('#restore all:restart'), 'L57')
     expectNo(prog('#zap touch'), 'L57')
   })
-  it('L58: named target', () => {
-    expectRule(prog('#zap bob:hit'), 'L58')
-    expectRule(prog('#restore bob:hit'), 'L58')
-    expectNo(prog('#zap all:hit'), 'L58')
-    expectNo(prog('#zap hit'), 'L58')
+  describe('L58: the named #zap/#restore engine bug, only where it shows (B; OOP.PAS:217-301, 702-724)', () => {
+    const blue = prog('@blue', '#end', ':hit', "'hit")
+    it('(a) several objects share the name: only the first one with the label is affected', () => {
+      for (const cmd of ['#zap blue:hit', '#restore blue:hit']) {
+        const code = prog('@me', cmd, '#end')
+        const d = expectRule(code, 'L58', onBoard([{ code }, { code: blue }, { code: blue }]))
+        expect(d.message).toMatch(/first object named BLUE that has the label/)
+        expect(d.message).toMatch(/2 objects have this name: stats 2, 3/)
+      }
+    })
+    it('(b) a same-named object comes first and this object has a label named after the target', () => {
+      const zap = prog('@me', '#zap bob:hit', '#end', ':bob', '#end')
+      const d = expectRule(zap, 'L58', { ...onBoard([{ code: prog('@bob', '#end', ':hit') }, { code: zap }]), statIndex: 2 })
+      expect(d.message).toMatch(/stat 1, which comes before this object, it then also zaps this object's own :bob label/)
+      const restore = prog('@me', '#restore bob:hit', '#end', "'bob", '#end')
+      expect(find(restore, 'L58', { ...onBoard([{ code: prog('@bob', '#end', "'hit") }, { code: restore }]), statIndex: 2 })[0]?.message).toMatch(
+        /also restores this object's own 'bob label/,
+      )
+    })
+    it('(c) #restore also restores an exact \'name line in the object found (OOP.PAS:723)', () => {
+      const code = prog('@me', '#restore door:hit', '#end')
+      const d = expectRule(code, 'L58', onBoard([{ code }, { code: prog('@door', '#end', "'hit", "'door", '#end') }]))
+      expect(d.message).toMatch(/exact 'door line/)
+    })
+    it('not when the quirk cannot change anything', () => {
+      // One object with the name, after this one: the second OopFindLabel never searches this object (iStat < statId fails).
+      const zap = prog('@me', '#zap bob:hit', '#end', ':bob', '#end')
+      expectNo(zap, 'L58', onBoard([{ code: zap }, { code: prog('@bob', '#end', ':hit') }]))
+      // One earlier object with the name, but this object has no :bob label for the stray search to hit.
+      const plain = prog('@me', '#zap bob:hit', '#restore bob:hit', '#end')
+      expectNo(plain, 'L58', { ...onBoard([{ code: prog('@bob', '#end', ':hit') }, { code: plain }]), statIndex: 2 })
+      // #zap only hits an active ':bob', #restore only a zapped "'bob".
+      const wrongForm = prog('@me', '#zap bob:hit', '#restore bob:hit', '#end', "'bob", '#end')
+      const ctx = { ...onBoard([{ code: prog('@bob', '#end', ':hit') }, { code: wrongForm }]), statIndex: 2 }
+      expect(find(wrongForm, 'L58', ctx).map((d) => d.line)).toEqual([2])
+      // An exact 'door line is not surprising when that is the label being restored.
+      const same = prog('@me', '#restore door:door', '#end')
+      expectNo(same, 'L58', onBoard([{ code: same }, { code: prog('@door', '#end', "'door", '#end') }]))
+    })
+    it('(a) counts objects with their own code that hold the label, not stats named alike', () => {
+      for (const cmd of ['#zap blue:hit', '#restore blue:hit']) {
+        const code = prog('@me', cmd, '#end')
+        // Stat 3 is bound to stat 2: zapping the first zaps their shared code, so both are affected as written.
+        expectNo(code, 'L58', onBoard([{ code }, { code: blue }, { bindIndex: 2 }]))
+        // Only stat 2 holds :hit in any form; OopFindLabel skips stat 3 (goto FindNextStat, OOP.PAS:284-295).
+        expectNo(code, 'L58', onBoard([{ code }, { code: blue }, { code: prog('@blue', '#end', ':other') }]))
+        // Either form counts, since #zap and #restore toggle it at run time.
+        expectRule(code, 'L58', onBoard([{ code }, { code: prog('@blue', '#end', "'hit") }, { code: prog('@blue', '#end', ':hit') }]))
+      }
+    })
+    it('(b) needs a holder before this object: an earlier same-named object without the label does not count', () => {
+      const zap = prog('@me', '#zap bob:hit', '#end', ':bob', '#end')
+      const ctx = { ...onBoard([{ code: prog('@bob', '#end', ':other') }, { code: zap }, { code: prog('@bob', '#end', ':hit') }]), statIndex: 2 }
+      expectNo(zap, 'L58', ctx)
+    })
+    it('counts a stat that opens with #bind as the object it binds to (its name, labels and code; OOP.PAS:791-799, 243-251)', () => {
+      const zap = prog('@me', '#end', ':touch', '#zap knob:hit', '#end', ':knob', '#end')
+      const holder = prog('@knob', '#end', ':hit')
+      // (b): the lower-index stub is the first KNOB that holds :hit, so the zap then also hits this object's :knob.
+      expectRule(zap, 'L58', { ...onBoard([{ code: prog('#bind knob') }, { code: zap }, { code: holder }]), statIndex: 2 })
+      // The holder alone, after this object: the outcome is as written.
+      expectNo(zap, 'L58', onBoard([{ code: zap }, { code: holder }]))
+      // (a): a stub shares the holder's code, so it adds no second owner.
+      const plain = prog('@me', '#zap knob:hit', '#end')
+      expectNo(plain, 'L58', onBoard([{ code: plain }, { code: holder }, { code: prog('#bind knob') }]))
+    })
+    it('never together with L64, never without board context, never for special targets', () => {
+      const code = prog('@me', '#zap hatch:touch', '#end', ':hatch')
+      const ctx = onBoard([{ code }, { code: prog('@hatchlid', '#end', ':touch') }])
+      expectRule(code, 'L64', ctx)
+      expectNo(code, 'L58', ctx)
+      expectNo(prog('#zap bob:hit'), 'L58')
+      expectNo(prog('#restore bob:hit'), 'L58')
+      expectNo(prog('#zap all:hit'), 'L58')
+      expectNo(prog('#zap hit'), 'L58')
+    })
   })
   it('L59: targeted #restore restores one copy per object', () => {
     expectRule(prog('#restore all:hit'), 'L59')
@@ -339,6 +424,54 @@ describe('messages, zap, restore, bind (L57-L68)', () => {
     const code = prog('@me', '#send all:nothere', '#all:restart')
     expect(find(code, 'L65', onBoard([{ code }, { code: prog('@bob', '#end') }])).length).toBe(1)
   })
+  describe('L65 (B): a label the recipient holds zapped counts when a program on the board restores it (OOP.PAS:712-724)', () => {
+    const coffer = prog('@coffer', '#end', ':rest', "'spin", '#end')
+    it('restored by the sender (by name), by a third object (ALL or OTHERS), or by the holder itself', () => {
+      const toggler = prog('@keeper', '#end', ':a', '#send coffer:spin', '#end', ':b', '#restore coffer:spin', '#end')
+      expectNo(toggler, 'L65', onBoard([{ code: toggler }, { code: coffer }]))
+      const sender = prog('@keeper', '#send coffer:spin', '#end')
+      for (const restorer of ['#restore all:spin', '#restore others:spin', '#restore coffer:spin']) {
+        expectNo(sender, 'L65', onBoard([{ code: sender }, { code: coffer }, { code: prog('@ctl', '#end', ':go', restorer) }]))
+      }
+      for (const own of ['#restore spin', '#restore self:spin', '#restore all:spin', '#restore coffer:spin']) {
+        expectNo(sender, 'L65', onBoard([{ code: sender }, { code: prog('@coffer', '#end', ':rest', own, "'spin", '#end') }]))
+      }
+    })
+    it('still fires when nothing restores it for that holder', () => {
+      const sender = prog('@keeper', '#send coffer:spin', '#end')
+      const d = expectRule(sender, 'L65', onBoard([{ code: sender }, { code: coffer }]))
+      expect(d.message).toMatch(/No object reached by 'coffer:' has a label :spin/)
+      // OTHERS from the holder skips the holder; a restore of another label or another name does not help.
+      expectRule(sender, 'L65', onBoard([{ code: sender }, { code: prog('@coffer', '#end', ':rest', '#restore others:spin', "'spin", '#end') }]))
+      for (const restorer of ['#restore coffer:rest', '#restore keeper:spin', '#restore ctl:spin']) {
+        expectRule(sender, 'L65', onBoard([{ code: sender }, { code: coffer }, { code: prog('@ctl', '#end', ':go', restorer) }]))
+      }
+    })
+  })
+  describe('L65 (B): a stat whose program opens with #bind holds the bound code\'s labels (OOP.PAS:791-799)', () => {
+    const relay = prog('@relay', '#send others:pulse', '#end', ':pulse', '#end')
+    // ALL and a send to the bound code's name always visit the bind target itself, so OTHERS sent by the
+    // bind target is where this matters.
+    it('OTHERS from the bound code reaches the stats that bind to it', () => {
+      for (const binder of [prog('#bind relay'), prog("'shares the code", '', 'Hello', '#bind relay'), prog('@stub', '#bind relay')]) {
+        expectNo(relay, 'L65', onBoard([{ code: relay }, { code: binder }]))
+      }
+      const link = prog('@relay', 'Go?', '!OTHERS:pulse;Go', '#end', ':pulse', '#end')
+      expectNo(link, 'L84', onBoard([{ code: link }, { code: prog('#bind relay') }]))
+      expectRule(link, 'L84', onBoard([{ code: link }, { code: prog('#end', '#bind relay') }]))
+    })
+    it('still fires when the bind does not run first, or when the target name is the binder\'s old name', () => {
+      for (const binder of [prog('@stub', ':touch', '#bind relay'), prog('@stub', '#end', '#bind relay'), prog('@stub', '#if x bind relay'), prog('@stub', '#bind nobody')]) {
+        expectRule(relay, 'L65', onBoard([{ code: relay }, { code: binder }]))
+      }
+      expectRule(relay, 'L65', onBoard([{ code: relay }, { code: prog('#bind relay'), cycle: 0 }]))
+      // A negative Cycle still ticks, like its absolute value (GAME.PAS:1572).
+      expectNo(relay, 'L65', onBoard([{ code: relay }, { code: prog('#bind relay'), cycle: -2 }]))
+      // After the bind the stat answers to RELAY, so STUB: reaches only its own (label-less) code.
+      const named = prog('@me', '#send stub:pulse', '#end')
+      expectRule(named, 'L65', onBoard([{ code: named }, { code: prog('@relay', '#end', ':pulse') }, { code: prog('@stub', '#bind relay') }]))
+    })
+  })
   it('L66: send word over 20 characters', () => {
     expectRule(prog('#send abcdefghijklmnopqrstuvwxyz'), 'L66')
     // 03 §10.8: LONGOBJECTNAME:LONGL keeps its target but loses the label.
@@ -366,6 +499,63 @@ describe('flow (L69, L70, L88-L92)', () => {
     for (const ok of [prog('#lock', '#unlock', '#end'), prog('#lock', '#send x', ':x'), prog('#lock', '#die'), prog('#lock', '#if x end', '#unlock')]) {
       expectNo(ok, 'L69')
     }
+  })
+  it('L69: #endgame on the path ends the game like #die (OOP.PAS:695-696); a guarded one does not', () => {
+    expectNo(prog('#end', ':touch', '#lock', 'You win!', '#endgame', '#end'), 'L69')
+    expectNo(prog('#end', ':touch', '#lock', '#endgame'), 'L69')
+    expectRule(prog('#end', ':touch', '#lock', '#if x endgame', '#end'), 'L69')
+  })
+  it('L69 (B): STYLE when no other object on the board sends to it (the one-shot idiom), WARNING when one does', () => {
+    const door = prog('@door', '#end', ':touch', '#lock', 'Opened.', '#end')
+    for (const quiet of [[{ code: door }], [{ code: door }, { code: prog('@ctl', '#send ctl:x', '#self:x', '#send bob:x', '#end', ':x') }]]) {
+      const d = find(door, 'L69', onBoard(quiet))
+      expect(d.map((x) => x.severity)).toEqual(['style'])
+      expect(d[0]?.message).toMatch(/one-shot/)
+    }
+    for (const sender of ['#send door:touch', '#door:touch', '#send all:x', '#others:x', '!DOOR:touch;Knock']) {
+      const ctx = onBoard([{ code: door }, { code: prog('@ctl', 'Hi', sender, '#end') }])
+      expect(find(door, 'L69', ctx).map((x) => x.severity), sender).toEqual(['warning'])
+    }
+    // Without board context nothing is known about other objects: the warning stays.
+    expectRule(door, 'L69')
+  })
+  it('L69 (B): a stat that opens with #bind sends what the bound code sends (OOP.PAS:791-799)', () => {
+    const guard = prog('@sentry', '#end', ':touch', '#lock', '#send others:alarm', '#end', ':alarm', 'Alarm!', '#end')
+    expect(find(guard, 'L69', onBoard([{ code: guard }, { code: prog('#bind sentry') }])).map((x) => x.severity)).toEqual(['warning'])
+    expect(find(guard, 'L69', onBoard([{ code: guard }])).map((x) => x.severity)).toEqual(['style'])
+    // The stub's own lines after the #bind never run: a send there reaches nobody.
+    const door = prog('@door', '#end', ':touch', '#lock', 'Opened.', '#end')
+    const ctx = onBoard([{ code: door }, { code: prog('@q', '#end') }, { code: prog('#bind q', '#send door:touch') }])
+    expect(find(door, 'L69', ctx).map((x) => x.severity)).toEqual(['style'])
+    // Its lines after a label still count: a send can reach that label before the stub's first tick (OOP.PAS:507-513).
+    const raced = onBoard([{ code: door }, { code: prog('@q', '#end') }, { code: prog('#bind q', ':go', '#send door:touch') }])
+    expect(find(door, 'L69', raced).map((x) => x.severity)).toEqual(['warning'])
+    const later = onBoard([{ code: door }, { code: prog('@q', '#end') }, { code: prog('#bind q', ':go', '#if blocked n bind q', '#send door:touch') }])
+    expect(find(door, 'L69', later).map((x) => x.severity)).toEqual(['warning'])
+  })
+  it('L69 (B): WARNING when the lock also silences another engine message it handles (ENERGIZE, BOMBED, THUD while walking)', () => {
+    // ENERGIZE is sent with statId 0 (ELEMENTS.PAS:723), BOMBED and THUD with a negative one (ELEMENTS.PAS:1282, 944):
+    // the P2 test in OopSend (OOP.PAS:508) blocks all three for a locked object.
+    for (const handler of [[':energize', '#become empty'], [':bombed', '#die'], [':thud', '#walk cw seek']]) {
+      const code = prog('@door', '#walk n', '#end', ':touch', '#lock', 'Boo!', '#end', ...handler)
+      const d = find(code, 'L69', onBoard([{ code }]))
+      expect(d.map((x) => x.severity), handler[0]).toEqual(['warning'])
+      expect(d[0]?.message).toContain(`Its ${handler[0]} handler can never run again`)
+    }
+    const both = prog('@door', '#end', ':touch', '#lock', '#end', ':energize', ':bombed', '#die')
+    expect(find(both, 'L69', onBoard([{ code: both }]))[0]?.message).toMatch(/Its :energize and :bombed handlers/)
+    // THUD only reaches an object that walks; #walk i never does.
+    for (const walk of ['#end', '#walk i']) {
+      const code = prog('@door', walk, '#end', ':touch', '#lock', 'Boo!', '#end', ':thud', '#die')
+      expect(find(code, 'L69', onBoard([{ code }])).map((x) => x.severity), walk).toEqual(['style'])
+    }
+  })
+  it('L69: #endgame is no way out when a #give health later in the same turn revives the player (ELEMENTS.PAS:1340)', () => {
+    expectRule(prog('#end', ':touch', '#lock', '#endgame', '#give health 5', '#end'), 'L69')
+    expectRule(prog('#end', ':touch', '#lock', '#endgame', '#if x give health 5', '#end'), 'L69')
+    // In a later turn it is too late: the player's tick has already ended the game.
+    expectNo(prog('#end', ':touch', '#lock', '#endgame', '/i', '#give health 5', '#end'), 'L69')
+    expectNo(prog('#end', ':touch', '#lock', '#endgame', '#end', ':x', '#give health 5'), 'L69')
   })
   it('L70: commands after #endgame', () => {
     expectRule(prog('#endgame', '#give score 10'), 'L70')
@@ -400,6 +590,122 @@ describe('flow (L69, L70, L88-L92)', () => {
     expectNo(prog('#if x end', 'Hello'), 'L91')
     expectNo(prog('#end', '', "'comment"), 'L91')
   })
+  describe('L91: a self-send to a label that can be zapped falls through (counted loop; OOP.PAS:702-710, 729-732)', () => {
+    it('not after a send whose label this program zaps (bare, self:, all: or its own name)', () => {
+      for (const zap of ['#zap loop', '#zap self:loop', '#zap all:loop', '#zap c:loop']) {
+        expectNo(prog('@c', '#end', ':touch', ':loop', ':loop', ':loop', zap, '#send loop', 'All done.', '#end'), 'L91')
+        expectNo(prog('@c', '#end', ':touch', ':loop', zap, 'Again!', '#self:loop', 'Done.'), 'L91')
+      }
+    })
+    it('still after a bare #loop: with every copy zapped it is a "Bad command" that stops the object (OOP.PAS:40-47, 800-807)', () => {
+      for (const zap of ['#zap loop', '#zap self:loop', '#zap all:loop', '#zap c:loop']) {
+        expect(find(prog('@c', '#end', ':touch', ':loop', zap, 'Again!', '#loop', 'Done.'), 'L91').map((d) => d.line), zap).toEqual([7])
+      }
+    })
+    it('not after a send whose label another object zaps with a target that reaches this one', () => {
+      const code = prog('@c', '#end', ':go', ':loop', '#send loop', 'Done.')
+      for (const zap of ['#zap c:loop', '#zap all:loop', '#zap others:loop']) {
+        expectNo(code, 'L91', onBoard([{ code }, { code: prog('@z', '#end', ':tick', zap) }]))
+      }
+      expectRule(code, 'L91', onBoard([{ code }, { code: prog('@z', '#end', ':tick', '#zap self:loop', '#zap y:loop', '#zap other') }]))
+    })
+    it('still when the other object\'s zap sits where its own program never runs', () => {
+      const code = prog('@c', '#end', ':go', ':loop', '#send loop', 'Done.')
+      for (const other of [prog('@z', '#end', '#zap c:loop'), prog('@z', ':tick', '#die', 'Bye.', '#zap all:loop'), prog('@z', '#end', ':t', '#restart', '#zap others:loop')]) {
+        expectRule(code, 'L91', onBoard([{ code }, { code: other }]))
+      }
+      // Any "'" line there may be restored into a label, so it is an entry point.
+      expectNo(code, 'L91', onBoard([{ code }, { code: prog('@z', '#end', "'tick", '#zap c:loop') }]))
+      // Its own self-sends are not followed (whether they land depends on the whole board): the zap counts.
+      expectNo(code, 'L91', onBoard([{ code }, { code: prog('@z', '#end', ':t', '#send t', '#zap c:loop') }]))
+    })
+    it('not when this code\'s own #zap others: reaches a stat that shares the code (GAME.PAS:261-263, OOP.PAS:228-236, 795-797)', () => {
+      const code = prog('@nm', '#end', ':stop', '#zap others:lp', '#end', ':lp', '/n', '#send lp', 'Freed.')
+      expectRule(code, 'L91', onBoard([{ code }]))
+      expectRule(code, 'L91', onBoard([{ code }, { code: prog('@other', '#end') }]))
+      // A copy bound in the file: either stat's #zap others:lp writes into the one shared buffer.
+      expectNo(code, 'L91', onBoard([{ code }, { bindIndex: 1 }]))
+      expectNo(code, 'L91', { ...onBoard([{ code }, { bindIndex: 1 }]), statIndex: 2 })
+      // A stat whose program opens with #bind nm runs this code from its first tick on.
+      expectNo(code, 'L91', onBoard([{ code }, { code: prog('#bind nm') }]))
+      expectRule(code, 'L91', onBoard([{ code }, { code: prog('#bind nm'), cycle: 0 }]))
+      // #restore others: likewise turns a comment of the shared code into an entry point.
+      const restored = prog('@nm', '#end', ':go', '#restore others:back', '#end', ':lp', '/n', '#send lp', "'back", 'Back.')
+      expectRule(restored, 'L91', onBoard([{ code: restored }]))
+      expectNo(restored, 'L91', onBoard([{ code: restored }, { bindIndex: 1 }]))
+    })
+    it('still after a send nothing zaps, after #end, #die, #become, and after a zap that cannot reach the label', () => {
+      expectRule(prog('#end', ':loop', '#send loop', 'Done.'), 'L91')
+      expectRule(prog('#end', ':loop', '#zap other', '#send loop', 'Done.'), 'L91')
+      expectRule(prog('@c', '#end', ':loop', '#zap others:loop', '#send loop', 'Done.'), 'L91')
+      expectRule(prog('#end', ':loop', ':loop', '#zap loop', '#send loop', '#end', 'Dead.'), 'L91')
+      expectRule(prog('#end', ':loop', '#zap loop', '#die', 'Dead.'), 'L91')
+      expectRule(prog('#end', ':loop', '#zap loop', '#become gem', 'Dead.'), 'L91')
+      // The zap reaches :loop2 only; the send of LOOP still always lands on :loop.
+      expectRule(prog('#end', ':loop', ':loop2', '#zap loop2', '#send loop', 'Dead.'), 'L91')
+    })
+    it('still when the only zap cannot run before the send: after it, in dead code, or undone at once by #restore', () => {
+      // The exit check written after the jump: the send always lands, so the #zap and what follows never run.
+      const after = prog('@c', '#end', ':touch', ':loop', '/n', '#send loop', '#zap loop', 'Done.')
+      expect(find(after, 'L91').map((d) => [d.line, d.message])).toEqual([[6, 'These 2 lines can never run.']])
+      expectRule(prog('#end', ':loop', '/n', '#send loop', '#zap all:loop', 'Done.'), 'L91')
+      // A zap after #end (no entry point first) never runs.
+      expect(find(prog('#end', ':x', '#end', '#zap loop', ':loop', '/n', '#send loop', 'Dead.'), 'L91').map((d) => d.line)).toEqual([3, 7])
+      // A zap in the tail of another send that always lands never runs either (both tails are dead).
+      expect(find(prog('#end', ':a', '/n', '#send a', '#zap b', ':b', '/n', '#send b', 'Dead.'), 'L91').map((d) => d.line)).toEqual([4, 8])
+      // Two loops whose only zaps sit in each other's tails: the labels are the only ways in and each send always
+      // lands, so neither #zap ever runs (the largest consistent set of dead ends; OOP.PAS:487-515, 729-732).
+      const lamp = prog('@lamp', '#end', ':on', '#char 15', '/i', '#send on', '#zap off', ':off', '#char 7', '/i', '#send off', '#zap on')
+      expect(find(lamp, 'L91').map((d) => d.line)).toEqual([6, 11])
+      expect(find(prog('#end', ':a', '/n', '#send a', '#zap b', 'Dead.', ':b', '/s', '#send b', '#zap a'), 'L91').map((d) => [d.line, d.message])).toEqual([
+        [4, 'These 2 lines can never run.'],
+        [9, 'This line can never run.'],
+      ])
+      // Three in a ring, and a loop whose only zap sits behind a dead end that is itself such a loop.
+      expect(find(prog('#end', ':a', '/n', '#send a', '#zap b', ':b', '/n', '#send b', '#zap c', ':c', '/n', '#send c', '#zap a'), 'L91').map((d) => d.line)).toEqual([4, 8, 12])
+      expect(find(prog('#end', ':a', '/n', '#send a', '#zap a', '#zap b', ':b', '/n', '#send b', 'Dead.'), 'L91').map((d) => d.line)).toEqual([4, 9])
+      // #zap then #restore of the same word in this object, nothing in between: the count never drops (OOP.PAS:702-724).
+      for (const restore of ['#restore lp', '#restore self:lp', '#restore all:lp']) {
+        expectRule(prog('#end', ':lp', '#zap lp', restore, '/n', '#send lp', 'Dead.'), 'L91')
+        expectRule(prog('#end', ':lp', '#zap lp', 'Zapped!', '', restore, '#send lp', 'Dead.'), 'L91')
+      }
+    })
+    it('not when the zap can run first: under another entry point, or not undone at once', () => {
+      expectNo(prog('#end', ':loop', '/n', '#send loop', 'Escaped.', ':stop', '#zap loop', '#end'), 'L91')
+      expectNo(prog('#end', ':lp', ':lp', '#zap lp', '#if x restore lp', '#send lp', 'Done.'), 'L91')
+      expectNo(prog('#end', ':lp', ':lp', '#zap lp', '/n', '#restore lp', '#send lp', 'Done.'), 'L91')
+      expectNo(prog('@c', '#end', ':lp', ':lp', '#zap lp', '#restore c:lp', '#send lp', 'Done.'), 'L91')
+    })
+    it('a #zap/#restore pair counts when the #restore may turn back another line (the first zapped line the word matches, OOP.PAS:712-724)', () => {
+      // An earlier zapped line the word matches is restored instead, so :lp2 stays zapped and the send falls through.
+      expectNo(prog('@nm', "'lp", ':lp2', '/n', '#zap lp', '#restore lp', '#send lp2', 'Reached'), 'L91')
+      // The restore turns back 'qa2; #zap qa2 then removes the last copy of :qa.
+      expectNo(prog('@nm', "'qa2", ':qa', 'Tick', '#zap qa', '#restore qa', '#zap qa2', '/n', '#send qa', 'Reached'), 'L91')
+      // Nothing else matches the word: the pair changes nothing and the send always lands.
+      expectRule(prog('@nm', ':lp2', '/n', '#zap lp', '#restore lp', '#send lp2', 'Reached'), 'L91')
+    })
+    it('(B) a #zap all:/others: pair counts on shared code: the ZAP loop zaps a line for each stat that runs it (OOP.PAS:702-710)', () => {
+      const code = prog('@n', '#end', ':touch', '#zap all:lp', '#restore lp', '#end', ':lp', '#end', ':go', ':lp2', '/n', '#send lp2', 'Freed.')
+      // A bound copy, or a stub that opens with #bind n: :lp and :lp2 are both zapped, one #restore lp brings back only :lp.
+      expectNo(code, 'L91', onBoard([{ code }, { bindIndex: 1 }]))
+      expectNo(code, 'L91', onBoard([{ code }, { code: prog('#bind n') }]))
+      // Not shared: the zap reaches one line, the restore turns it back, and #send lp2 always lands.
+      expectRule(code, 'L91', onBoard([{ code }]))
+      const others = prog('@n', '#end', ':touch', '#zap others:lp', '#restore lp', '#end', ':lp', '#end', ':go', ':lp2', '/n', '#send lp2', 'Freed.')
+      expectNo(others, 'L91', onBoard([{ code: others }, { bindIndex: 1 }, { bindIndex: 1 }]))
+    })
+    it("(B) not counting another program's #zap after its own opening #bind, which never runs (OOP.PAS:791-799)", () => {
+      const loop = prog('@nm', '#end', ':lp', '/n', '#send lp', 'Dead.')
+      expectRule(loop, 'L91', onBoard([{ code: loop }, { code: prog('@q', '#end') }, { code: prog('#bind q', '#zap nm:lp') }]))
+      // After a label it counts: a send can reach that label before the stub's first tick, and the #bind never runs.
+      expectNo(loop, 'L91', onBoard([{ code: loop }, { code: prog('@q', '#end') }, { code: prog('#bind q', ':go', '#zap nm:lp') }]))
+      // Only the opening #bind ends the flow: a later conditional one, or one to a missing name, falls through.
+      for (const later of ['#if blocked n bind q', '#bind nobodyzz']) {
+        expectNo(loop, 'L91', onBoard([{ code: loop }, { code: prog('@q', '#end') }, { code: prog('#bind q', ':go', later, '#zap nm:lp') }]))
+      }
+      expectNo(loop, 'L91', onBoard([{ code: loop }, { code: prog('@q', '#end') }, { code: prog('@z', '#end', ':go', '#zap nm:lp') }]))
+    })
+  })
   it('L92: more than 1024 text lines in one turn', () => {
     expectRule(prog('#end', ':touch', ...Array.from({ length: 1025 }, () => 'x')), 'L92')
     expectNo(prog('#end', ':touch', ...Array.from({ length: 1024 }, () => 'x')), 'L92')
@@ -433,6 +739,15 @@ describe('text windows (L80-L87)', () => {
     for (const ok of ['!yes;x', '!;Cancel', '!-help;x', '!RESTART;x']) expectNo(prog('#end', ':t', ok, 'y', ':yes'), 'L84')
     const code = prog('@me', '#end', ':t', '!ALL:nope;x', 'y')
     expectRule(code, 'L84', onBoard([{ code }, { code: prog('@bob', '#end', ':hi') }]))
+  })
+  it('L84 (B): OTHERS from the only stat on the board besides the player reaches nobody (OopIterateStat, OOP.PAS:222, 228-236)', () => {
+    const code = prog('@me', 'Pick:', '!OTHERS:go;Go', '#end', ':go')
+    const d = expectRule(code, 'L84', onBoard([{ code }]))
+    expect(d.message).toMatch(/only stat on the board besides the player/)
+    expectNo(code, 'L84', onBoard([{ code }, { code: prog('@bob', '#end', ':go') }]))
+    // L65 keeps its old scope: a #send others:x that reaches nobody is not reported.
+    const send = prog('@me', '#send others:go', '#end', ':go')
+    expectNo(send, 'L65', onBoard([{ code: send }]))
   })
   it('L85: hyperlink labels match literally', () => {
     expectRule(prog('#end', ':t', '! yes;x', 'y', ':yes'), 'L85')

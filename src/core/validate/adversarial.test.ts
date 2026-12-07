@@ -270,6 +270,10 @@ describe('DEMO.ZZT', () => {
   it('DEMO is free of block, warn-level engine problems except the official name', () => {
     expect(rules(loadDemo()).filter((r) => !r.endsWith('/autofix'))).toEqual(['W-NAME-3/warn'])
   })
+  it('DEMO opened from DEMO.ZZT (the sample) has no warnings: the official name is only explained', () => {
+    const found = validateWorld(loadDemo(), { fileStem: 'DEMO' }).map((d) => `${d.rule}/${d.severity}`)
+    expect(found.filter((r) => !r.endsWith('/autofix'))).toEqual(['W-NAME-3/info'])
+  })
 })
 
 describe('W-NAME with an unusable file name', () => {

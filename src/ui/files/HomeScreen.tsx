@@ -1,16 +1,16 @@
 /**
  * Home (UI-SPEC §15.1; no world open, app mark click): recovery banner,
- * hero (tutorial / New world / Open a .ZZT file / demo world, "What is
- * ZZT?", attract board), Continue card, Recent worlds grid (arrow keys +
- * Enter; ⋯ menu: Open, Download .ZZT, Remove from list, Delete from this
- * browser), credits.
+ * hero (tutorial / New world / Open a .ZZT file / demo world / the original
+ * worlds on the Museum of ZZT, "What is ZZT?", attract board), Continue card,
+ * Recent worlds grid (arrow keys + Enter; ⋯ menu: Open, Download .ZZT, Remove
+ * from list, Delete from this browser), credits.
  */
 
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, Kbd, MenuButton } from '../primitives'
 import type { MenuEntry } from '../primitives'
-import { BlockerIcon, FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, WarningIcon } from '../icons'
+import { BlockerIcon, ExternalLinkIcon, FilePlusIcon, FolderOpenIcon, HomeIcon, LinkIcon, MoreIcon, WarningIcon } from '../icons'
 import { useCommandKeyLabel, useRegistryVersion, useRunCommand } from '../input'
 import { useCommandRegistry } from '../../state/commands'
 import { appStore, getState, useStore, useStoreShallow } from '../../state/store'
@@ -26,6 +26,13 @@ const TUTORIAL_COMMAND = 'help.restartTutorial'
 const LICENCES_COMMAND = 'help.licences'
 /** The world the tutorial runs in (UI-SPEC §18.3; same name as the Welcome sheet's TUTORIAL_WORLD_NAME). */
 export const HOME_TUTORIAL_WORLD = 'MYFIRST'
+/**
+ * The Museum of ZZT page for ZZT 3.2 (Registered): Epic's archive with Town,
+ * Caves, Dungeons, Underground City and the Tour (UI-SPEC §15.1). Linked, not
+ * bundled: Epic's 1997 licence allows passing it on only as the complete,
+ * unaltered archive (THIRD_PARTY_NOTICES.md).
+ */
+export const ORIGINAL_WORLDS_URL = 'https://museumofzzt.com/file/view/zzt/'
 
 /**
  * Home "Start the 5-minute tutorial" (§18.3/§18.4): a fresh MYFIRST world, then
@@ -267,6 +274,17 @@ export function HomeScreen() {
               <button type="button" className={styles.link} onClick={() => void getState().files.openSample()}>
                 Open the demo world
               </button>
+              {/* The name starts with the visible text (label in name) and says it leaves the app in a new tab. */}
+              <a
+                className={[styles.link, styles.extLink].join(' ')}
+                href={ORIGINAL_WORLDS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Get the original ZZT worlds from the Museum of ZZT (external site, opens in a new tab)"
+              >
+                Get the original ZZT worlds
+                <ExternalLinkIcon aria-hidden="true" />
+              </a>
             </div>
             <details className={styles.what}>
               <summary>What is ZZT?</summary>
@@ -274,6 +292,10 @@ export function HomeScreen() {
                 ZZT is a 1991 MS-DOS adventure game by Tim Sweeney of Epic MegaGames, drawn entirely with text-mode characters. It came with its own world
                 editor, and players built and shared thousands of their own worlds. This editor writes .ZZT files that the original ZZT 3.2 runs unchanged, and
                 lets you test them in the real engine inside the browser.
+              </p>
+              <p>
+                ZZT's original worlds (Town, Caves, Dungeons and Underground City, plus a Tour) are distributed by Epic at no cost, and the Museum of ZZT
+                hosts Epic's complete archive. Download the archive and unzip it, then choose Open a .ZZT file here and pick TOWN.ZZT or any of the others.
               </p>
             </details>
           </div>

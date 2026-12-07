@@ -2,7 +2,7 @@
  * Help pages (UI-SPEC §18.1). Each page gets `onNavigate(topic)` for links.
  */
 
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ELEMENTS, getElement } from '../../core/elements'
 import { COMMAND_ENTRIES } from '../../core/oop'
 import type { KeySpec } from '../../state/commands'
@@ -11,7 +11,7 @@ import { KEYMAP_PRESETS, formatKeySpec, keymapPresetInfo } from '../../state/key
 import { useStore } from '../../state/store'
 import type { KeymapPreset } from '../../state/types'
 import { useRegistryVersion, useRunCommand } from '../input'
-import { SearchIcon } from '../icons'
+import { ExternalLinkIcon, SearchIcon } from '../icons'
 import { Badge, Glyph, Input, Segmented, cx } from '../primitives'
 import { CommandKeys, SpecKbd } from './CommandKeys'
 import type { BadgeTone } from '../primitives'
@@ -495,6 +495,14 @@ export function GlossaryPage({ onNavigate, anchor }: PageProps): ReactElement {
 // About & licences
 // ---------------------------------------------------------------------------
 
+/** 1em so it follows the text size; nudged onto the baseline and spaced from the last word. */
+const EXT_LINK_ICON_STYLE: CSSProperties = { marginInlineStart: '0.25em', verticalAlign: '-0.125em' }
+
+/** "Museum of ZZT (external site, opens in a new tab)": the visible text first. */
+export function externalLinkName(text: string, href: string): string {
+  return `${text} (${/^https?:\/\//i.test(href) ? 'external site, opens in a new tab' : 'opens in a new tab'})`
+}
+
 function renderInline(parts: readonly Inline[]): ReactNode[] {
   return parts.map((p, i) => {
     switch (p.kind) {
@@ -507,9 +515,12 @@ function renderInline(parts: readonly Inline[]): ReactNode[] {
       case 'strong':
         return <strong key={i}>{p.text}</strong>
       case 'link':
+        // As the Home link (UI-SPEC §15.1, §18.1): the name starts with the visible text (label in name) and says it
+        // leaves the app in a new tab; the trailing icon is decoration.
         return (
-          <a key={i} href={p.href} target="_blank" rel="noreferrer noopener" className={styles.extLink}>
+          <a key={i} href={p.href} target="_blank" rel="noreferrer noopener" className={styles.extLink} aria-label={externalLinkName(p.text, p.href)}>
             {p.text}
+            <ExternalLinkIcon aria-hidden="true" size="1em" style={EXT_LINK_ICON_STYLE} />
           </a>
         )
       default:

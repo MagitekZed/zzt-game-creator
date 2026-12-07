@@ -9,8 +9,8 @@ import type { World } from '../../core/model'
 import { readU16 } from '../../core/bytes'
 import { FormatError, ISSUE, parseWorld, serializeBoard } from '../../core/format'
 import type { FormatIssue } from '../../core/format'
-import { bstrToUnicode } from '../../core/cp437'
-import { fileKind, firstBytesHex } from './naming'
+import { bstrToUnicode, CP437_TO_UNICODE } from '../../core/cp437'
+import { fileKind, firstBytesHex, upcase } from './naming'
 import type { FileKind } from './naming'
 
 export type OpenAnalysis =
@@ -67,13 +67,85 @@ function truncatedBoards(world: World, issues: readonly FormatIssue[], bytes: Ui
     })
 }
 
+/** Signature of a zip archive's local file header, "PK\x03\x04": the first bytes of any .zip that holds a file (APPNOTE 4.3.7). */
+const ZIP_LOCAL_HEADER = 0x04034b50
+/** End-of-central-directory record "PK\x05\x06" (APPNOTE 4.3.16): 22 bytes plus a comment of up to 65,535. */
+const ZIP_END = 0x06054b50
+const ZIP_END_SIZE = 22
+/** Central directory file header "PK\x01\x02" (APPNOTE 4.3.12): 46 bytes, then name, extra field, comment. */
+const ZIP_CENTRAL = 0x02014b50
+const ZIP_CENTRAL_SIZE = 46
+
+function u32le(bytes: Uint8Array, at: number): number {
+  return (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0
+}
+
+/** True when the bytes start like a zip archive ("PK\x03\x04"), whatever the file is called. */
+export function isZipBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && u32le(bytes, 0) === ZIP_LOCAL_HEADER
+}
+
 /**
- * Classifies a file by extension and content. `.brd` is left to the board
- * import flow; `.sav` parses like a world but is opened as a copy (SavDialog);
- * anything else is parsed as a world (an unknown extension still gets a try).
+ * The file names a zip archive lists, read from its central directory without
+ * unpacking anything: paths are cut to the file name and folders are left out.
+ * Null when there is no readable directory (a cut-short download, ZIP64, or
+ * not a zip at all).
+ */
+export function zipEntryNames(bytes: Uint8Array): string[] | null {
+  let end = -1
+  for (let p = bytes.length - ZIP_END_SIZE, stop = Math.max(0, p - 0xffff); p >= stop; p--) {
+    if (u32le(bytes, p) === ZIP_END) {
+      end = p
+      break
+    }
+  }
+  if (end < 0) return null
+  const count = readU16(bytes, end + 10)
+  let p = u32le(bytes, end + 16)
+  const names: string[] = []
+  for (let i = 0; i < count; i++) {
+    if (p + ZIP_CENTRAL_SIZE > bytes.length || u32le(bytes, p) !== ZIP_CENTRAL) return null
+    const utf8 = (readU16(bytes, p + 8) & 0x0800) !== 0 // general purpose bit 11: the name is UTF-8, else CP437
+    const nameLen = readU16(bytes, p + 28)
+    const next = p + ZIP_CENTRAL_SIZE + nameLen + readU16(bytes, p + 30) + readU16(bytes, p + 32)
+    if (p + ZIP_CENTRAL_SIZE + nameLen > bytes.length) return null
+    const raw = bytes.subarray(p + ZIP_CENTRAL_SIZE, p + ZIP_CENTRAL_SIZE + nameLen)
+    const path = utf8 ? new TextDecoder().decode(raw) : Array.from(raw, (b) => (b < 0x80 ? String.fromCharCode(b) : CP437_TO_UNICODE[b])).join('')
+    const base = path.replace(/^.*[\\/]/, '')
+    if (base.length > 0) names.push(base)
+    p = next
+  }
+  return names
+}
+
+/**
+ * "zzt.zip is a zip archive. Unzip it first, then open TOWN.ZZT or another
+ * .ZZT file from it." Names a world the archive lists (TOWN.ZZT first, as in
+ * Epic's own archive), else a board or saved game, else any .ZZT file.
+ */
+export function zipOpenMessage(fileName: string, bytes: Uint8Array): string {
+  const names = zipEntryNames(bytes)
+  const lead = `${fileName} is a zip archive. Unzip it first, then open`
+  if (names === null) return `${lead} a .ZZT file from it.`
+  const worlds = names.filter((n) => fileKind(n) === 'zzt')
+  if (worlds.length > 0) {
+    const pick = worlds.find((n) => upcase(n) === 'TOWN.ZZT') ?? worlds[0]
+    return `${lead} ${pick}${worlds.length > 1 ? ' or another .ZZT file' : ''} from it.`
+  }
+  const other = names.find((n) => fileKind(n) === 'brd' || fileKind(n) === 'sav')
+  if (other !== undefined) return `${lead} ${other} from it.`
+  return `${fileName} is a zip archive with no ZZT files in it (.ZZT, .BRD or .SAV).`
+}
+
+/**
+ * Classifies a file by extension and content. A zip archive (by extension, or
+ * by its "PK\x03\x04" bytes when misnamed) gets an unzip hint; `.brd` is left
+ * to the board import flow; `.sav` parses like a world but is opened as a copy
+ * (SavDialog); `.zzt` is parsed as a world; any other extension is refused.
  */
 export function analyzeOpen(fileName: string, bytes: Uint8Array): OpenAnalysis {
   const kind: FileKind | null = fileKind(fileName)
+  if (kind === 'zip' || isZipBytes(bytes)) return { kind: 'error', title: 'This is a zip archive', message: zipOpenMessage(fileName, bytes) }
   if (kind === 'brd') return { kind: 'brd' }
   if (kind === null) {
     return {

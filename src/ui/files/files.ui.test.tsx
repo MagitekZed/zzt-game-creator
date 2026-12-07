@@ -10,7 +10,7 @@ import { stopPersistence } from '../../state/persistence/runtime'
 import { demoBytes, settle, startTestPersistence } from '../../state/persistence/testUtils'
 import type { DialogState } from '../../state/types'
 import { registerCommands } from './commands'
-import { HomeScreen, gridMove, startTutorialFromHome } from './HomeScreen'
+import { HomeScreen, ORIGINAL_WORLDS_URL, gridMove, startTutorialFromHome } from './HomeScreen'
 import { asTitleScreen } from './HeroAttract'
 import { E } from '../../core/elements'
 import { tileIndex } from '../../core/model'
@@ -21,7 +21,8 @@ import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { OpenController } from './OpenController'
 import { noticesBox } from './FileNotices'
 import { DropOverlay } from './DropOverlay'
-import { installDropListeners } from './dropState'
+import { installDropListeners, resetDropState } from './dropState'
+import { NOTICES_MD } from '../help/content/notices'
 
 function resetStore(): void {
   appStore.setState((s) => ({
@@ -89,6 +90,42 @@ describe('HomeScreen (§15.1)', () => {
     expect(screen.getByText(/No worlds yet\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /New world/ }))
     expect(appStore.getState().view.dialogs.at(-1)?.kind).toBe('newWorld')
+  })
+
+  it('links to the original ZZT worlds on the Museum of ZZT in a new tab, named as an external site (not bundled)', async () => {
+    const { runtime } = startTestPersistence(appStore)
+    const { node } = withRegistry(<HomeScreen />)
+    render(node)
+    await act(() => runtime.ready)
+    expect(ORIGINAL_WORLDS_URL).toBe('https://museumofzzt.com/file/view/zzt/')
+    const link = screen.getByRole('link', { name: 'Get the original ZZT worlds from the Museum of ZZT (external site, opens in a new tab)' })
+    expect(link.getAttribute('href')).toBe('https://museumofzzt.com/file/view/zzt/')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')?.split(/\s+/).sort()).toEqual(['noopener', 'noreferrer'])
+    // A plain link, never a click handler that fetches or opens anything itself.
+    expect(link.tagName).toBe('A')
+    // Label in name (WCAG 2.5.3): the accessible name starts with the visible text; the icon is decoration.
+    expect(link.textContent).toBe('Get the original ZZT worlds')
+    expect(link.getAttribute('aria-label')?.startsWith(`${link.textContent} `)).toBe(true)
+    const icon = link.querySelector('svg')
+    expect(icon).not.toBeNull()
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    // Next to "Open the demo world", in the hero's link stack.
+    const demo = screen.getByRole('button', { name: 'Open the demo world' })
+    expect(link.parentElement).toBe(demo.parentElement)
+    expect(demo.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // "What is ZZT?" says what the archive holds and how to open it here.
+    const what = screen.getByText('What is ZZT?').closest('details')
+    const worlds = Array.from(what?.querySelectorAll('p') ?? []).find((p) => /original worlds/.test(p.textContent ?? ''))?.textContent ?? ''
+    expect(worlds).toMatch(/Town, Caves, Dungeons and Underground City, plus a Tour/)
+    expect(worlds).toMatch(/Museum of ZZT/)
+    expect(worlds).toMatch(/Open a \.ZZT file/)
+    // Epic's licence: neither public domain nor free software nor freeware, only distributed at no cost, and never to be described as freeware or the like.
+    expect(worlds).toMatch(/at no cost/)
+    expect(worlds).not.toMatch(/\bfree\b|freeware|public domain/i)
+    // About & licences (THIRD_PARTY_NOTICES.md) names this button by its label.
+    expect(screen.getByRole('button', { name: /^Open a \.ZZT file…/ })).toBeTruthy()
+    expect(NOTICES_MD).toContain('**Open a .ZZT file…** on the Home screen')
   })
 
   it('lists stored worlds as cards that open, with a Continue card for the last world', async () => {
@@ -255,6 +292,32 @@ describe('OpenController, banners, prompts and drop (§15.3, §19)', () => {
     expect(appStore.getState().view.layout.drawer).toMatchObject({ open: true, tab: 'problems' })
     await act(() => appStore.getState().files.open({ name: 'X.ZZT', data: new Uint8Array([1, 2, 3]) }))
     expect(screen.getByRole('alertdialog', { name: "This doesn't look like a ZZT world" })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose another file' })).toBeTruthy()
+  })
+
+  it('says to unzip a zip archive first (the original worlds download as zzt.zip), on the veil and on open', async () => {
+    startTestPersistence(appStore)
+    const { node } = withRegistry(
+      <>
+        <OpenController />
+        <DropOverlay />
+      </>,
+    )
+    render(node)
+    const off = installDropListeners(window, { onDrop: () => {} })
+    const ev = new Event('dragenter', { bubbles: true, cancelable: true })
+    Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files: [new File([new Uint8Array(4)], 'zzt.zip')], dropEffect: 'none' } })
+    act(() => {
+      window.dispatchEvent(ev)
+    })
+    expect(screen.getByTestId('DropOverlay').textContent).toBe('A zip archive: unzip it first, then open a .ZZT file from itzzt.zip')
+    off()
+    act(() => resetDropState())
+    // A synthetic archive with no readable directory: just the "PK\x03\x04" signature.
+    await act(() => appStore.getState().files.open({ name: 'zzt.zip', data: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0]) }))
+    const prompt = screen.getByRole('alertdialog', { name: 'This is a zip archive' })
+    expect(prompt.textContent).toMatch(/zzt\.zip is a zip archive\. Unzip it first, then open a \.ZZT file from it\./)
+    expect(prompt.textContent).not.toMatch(/isn't a ZZT file/)
     expect(screen.getByRole('button', { name: 'Choose another file' })).toBeTruthy()
   })
 

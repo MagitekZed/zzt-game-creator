@@ -7,6 +7,7 @@ import type { Board, World } from '../model'
 import { createBoard } from '../create'
 import { E } from '../elements'
 import { parseWorld, serializeWorld } from '../format'
+import { DEFAULT_PLAYTEST_STEM } from '../playtest'
 import { applyFix, validateWorld } from './index'
 import { baseWorld, expectFixed, expectNoRule, expectRule, mapBoard, withStat } from './testUtils'
 
@@ -121,9 +122,26 @@ describe('W-NAME world name versus file name (GameTitleLoop reloads by Name, L16
     const fixed = expectFixed(parsed, d)
     expect(serializeWorld(fixed, { mode: 'preserve' })[4 + 25]).toBeLessThanOrEqual(20)
   })
-  it('W-NAME-3 warns on official world names', () => {
-    expectRule(baseWorld(), 'W-NAME-3', 'warn', { fileStem: 'town' })
-    expectRule(withInfo(baseWorld(), { name: 'DEMO' }), 'W-NAME-3', 'warn')
+  it('W-NAME-3 only explains (info) an official name the file already has, e.g. the official world opened from TOWN.ZZT', () => {
+    const town = withInfo(baseWorld(), { name: 'TOWN' })
+    const d = expectRule(town, 'W-NAME-3', 'info', { fileStem: 'town' })
+    expectNoRule(town, 'W-NAME-3', { fileStem: 'QUEST' })
+    // Same when Name does not match the stem yet (W-NAME-1 rewrites it on save).
+    expectRule(baseWorld(), 'W-NAME-3', 'info', { fileStem: 'DEMO' })
+    expect(validateWorld(town, { fileStem: 'TOWN' }).some((x) => x.rule === 'W-NAME-3' && x.severity === 'warn')).toBe(false)
+    // ZZT's "W" list shows the description instead of the FILE NAME; the .HI file is shared; the playtest copy is ZGCTEST.
+    expect(d.explanation).toMatch(/instead of the file name TOWN/)
+    expect(d.explanation).not.toMatch(/your title/)
+    expect(d.explanation).toMatch(/TOWN\.HI/)
+    // The in-browser playtest copy has its own name, so it never shares TOWN.HI (kept in step with core/playtest).
+    expect(d.explanation).toContain(`named ${DEFAULT_PLAYTEST_STEM}`)
+  })
+  it('W-NAME-3 warns when a world without a file name yet has an official Name (saving would use it as the file name)', () => {
+    const d = expectRule(withInfo(baseWorld(), { name: 'DEMO' }), 'W-NAME-3', 'warn')
+    expect(d.explanation).toMatch(/DEMO\.ZZT/)
+    expect(d.explanation).toMatch(/instead of the file name DEMO/)
+    expectRule(withInfo(baseWorld(), { name: 'best' }), 'W-NAME-3', 'warn')
+    expectNoRule(withInfo(baseWorld(), { name: 'TOWNS' }), 'W-NAME-3')
   })
 })
 

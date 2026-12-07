@@ -135,7 +135,7 @@ Specified in `docs/UI-SPEC.md`. The store holds `world`, history (`past`, `futur
 - Tests live next to the code (`foo.test.ts`). Every core module has tests that cite the Pascal routine or research section they check.
 - Do not import from `src/ui` or `src/state` inside `src/core`. Do not touch the DOM in `src/core`.
 - Do not edit files owned by another work package. If you need a change in a shared file (`model.ts`, `package.json`), state it in your report.
-- Licensing: do not copy KevEdit (GPL) code or assets. Credit the Reconstruction (MIT), Zeta (MIT) and the EGA font (CC BY-SA 4.0, VileR/int10h via pcface) in `THIRD_PARTY_NOTICES.md`.
+- Licensing: do not copy KevEdit (GPL) code or assets. Credit the Reconstruction (MIT), Zeta (MIT) and the EGA font (CC BY-SA 4.0, VileR/int10h via pcface) in `THIRD_PARTY_NOTICES.md`. Epic's original worlds (TOWN, CAVES, DUNGEONS, CITY, TOUR) are linked (Museum of ZZT, UI-SPEC §15.1), never bundled: Epic's 1997 licence allows passing them on only as the complete, unaltered archive and forbids derivative works, so no bytes, text, programs or snapshots of them go in `src/`, `public/`, `docs/` or tests. Tests may read a local reference copy (`reference/zzt-32-registered/files`, gitignored) and must skip when it is absent.
 
 ## 5. Build stages
 

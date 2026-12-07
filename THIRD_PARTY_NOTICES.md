@@ -73,3 +73,7 @@ SOFTWARE.
 ## ZZT
 
 ZZT was created by Tim Sweeney and published by Epic MegaGames in 1991. "ZZT" is used here only to describe compatibility.
+
+## The original ZZT worlds — not included
+
+Town, Caves, Dungeons and Underground City, plus the Tour, are not included. Epic's 1997 licence for ZZT 3.2 allows passing them on only as the complete, unaltered archive, so the editor links to that archive on the [Museum of ZZT](https://museumofzzt.com/file/view/zzt/) instead. Download and unzip it, then open TOWN.ZZT or any of the other worlds here with **File › Open…** (Ctrl+O, or ⌘O on a Mac), or with **Open a .ZZT file…** on the Home screen. (The bundled demo world comes from the Reconstruction of ZZT, above.)

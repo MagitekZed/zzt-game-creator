@@ -136,6 +136,12 @@ export function contextPrograms(ctx: OopContext | undefined, code: ByteString): 
 export interface SendRecipient {
   readonly statIndex: number
   readonly position: number
+  /**
+   * Set only by resolveSendAfterBinds, when the label is in the code this stat
+   * binds to at run time (openingBindTarget): `position` is then an offset into
+   * stat `boundTo`'s code, not the recipient's own.
+   */
+  readonly boundTo?: number
 }
 
 export interface SendResolution {
@@ -186,12 +192,86 @@ export function resolveSend(
 }
 
 /**
+ * The stat whose code `statIndex` runs once the `#bind <name>` its program
+ * opens with has run, or -1. "Opens with": the first instruction, before any
+ * label, is an unconditional #bind (only the name line, comments, blank and
+ * text lines may come before it).
+ *
+ * #bind frees the stat's own code, points Data/DataLen at the found stat's
+ * code and restarts at position 0 (OOP.PAS:791-799): from then on the stat is
+ * exactly like one bound in the file (bindIndex, DataLen < 0; codeOwner), and
+ * it carries the bound code's labels and `@` name. The bind runs on the
+ * object's first tick, so it needs an object (ElementObjectTick runs the
+ * program from DataPos when DataPos >= 0, ELEMENTS.PAS:932-938) with
+ * Cycle <> 0 (GAME.PAS:1572; Turbo Pascal's `mod` takes the sign of the
+ * dividend, and both dividends there are non-negative, so a negative Cycle
+ * ticks like its absolute value) whose DataPos is not past the #bind. A bind to
+ * itself (L61) is not followed, and neither is a chain (the bound stat's own
+ * opening #bind): which code it then gets depends on which stat runs first.
+ */
+export function openingBindTarget(programs: readonly BoardProgram[], statIndex: number): number {
+  const p = programs[statIndex]
+  if (!p || p.code.length === 0 || p.element !== E.OBJECT || p.stat.cycle === 0) return -1
+  for (const line of p.program.lines) {
+    if (line.kind === 'label') return -1
+    for (const op of line.ops) {
+      if (op.type === 'text' || op.type === 'blank') continue
+      if (op.type !== 'command' || op.command !== 'BIND' || op.conditional || !op.arg) return -1
+      if (p.stat.dataPos < 0 || p.stat.dataPos > op.from) return -1
+      const t = bindTarget(programs, statIndex, op.arg.word)
+      return t === statIndex ? -1 : t
+    }
+  }
+  return -1
+}
+
+/**
+ * resolveSend, where a visited stat whose program opens with `#bind <name>`
+ * (openingBindTarget) also holds the labels of the code it binds to, as it
+ * does from its first tick on. After the bind the stat answers to the bound
+ * code's `@` name, so a name lookup reaches those labels only when that is
+ * the target name; ALL and OTHERS always do. Recipients found this way carry
+ * `boundTo`. Lint uses this to decide whether a send can land (L65, L84);
+ * navigation keeps resolveSend, whose positions are in each recipient's own code.
+ */
+export function resolveSendAfterBinds(
+  programs: readonly BoardProgram[],
+  executor: number,
+  word: ByteString,
+  zapped = false,
+): SendResolution {
+  const r = resolveSend(programs, executor, word, zapped)
+  const colon = word.indexOf(':')
+  if (colon < 0) return r
+  const target = word.slice(0, colon).slice(0, 20)
+  const label = word.slice(colon + 1).slice(0, 20)
+  if (label === 'RESTART') return r // position 0 in every visited stat already
+  const have = new Set(r.recipients.map((x) => x.statIndex))
+  const extra: SendRecipient[] = []
+  for (const i of r.visited) {
+    if (have.has(i)) continue
+    const t = openingBindTarget(programs, i)
+    const bound = programs[t]
+    if (!bound || bound.code.length === 0) continue
+    if (target !== 'ALL' && target !== 'OTHERS' && target !== 'SELF' && bound.name !== target) continue
+    const pos = findString(bound.code, (zapped ? ZAPPED_LABEL_PREFIX : ACTIVE_LABEL_PREFIX) + label)
+    if (pos >= 0) extra.push({ statIndex: i, position: pos, boundTo: t })
+  }
+  if (extra.length === 0) return r
+  return { visited: r.visited, recipients: [...r.recipients, ...extra].sort((a, b) => a.statIndex - b.statIndex) }
+}
+
+/**
  * `#zap name:label` / `#restore name:label` (OOP.PAS:702-724; 03 §10.7, Q16):
  * the loop re-calls OopFindLabel with the global OopWord, which OopIterateStat
- * has overwritten with the found object's name. So only the first object
- * named `name` that has the label is affected; then, if that object's index
- * is lower than the executor's, the search continues untargeted in the
- * executor for a label named `name` (one more hit at most).
+ * (OopReadWord, OOP.PAS:248) has overwritten with the found object's name. So
+ * only the first object named `name` that has the label is affected; then, if
+ * that object's index is lower than the executor's, the search continues
+ * untargeted in the executor for a label named `name` (one more hit at most;
+ * OopFindLabel checks the executor only while iStat < statId, OOP.PAS:273-280).
+ * For #restore the inner loop (OOP.PAS:723) also restores exact `'name` lines
+ * in the object found. Lint L58 reports only the cases where this differs
+ * from what the author wrote.
  */
 export function namedZapRecipients(
   programs: readonly BoardProgram[],

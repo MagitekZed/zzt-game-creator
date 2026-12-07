@@ -32,6 +32,7 @@ import {
   TAB,
   charAt,
   findLabel,
+  findString,
   isDigit,
   isLabelContinuation,
   isWordChar,
@@ -42,6 +43,7 @@ import {
   upCaseString,
   OOP_WORD_MAX,
   PASCAL_STRING_MAX,
+  ZAPPED_LABEL_PREFIX,
 } from './lexer'
 import type { WordRead } from './lexer'
 import {
@@ -51,12 +53,14 @@ import {
   contextPrograms,
   contextStat,
   flagIsSetSomewhere,
+  openingBindTarget,
   programKindOf,
   resolveSend,
+  resolveSendAfterBinds,
   settableFlags,
   statsNamed,
 } from './context'
-import type { BoardProgram, OopContext, WorldFlagIndex } from './context'
+import type { BoardProgram, OopContext, SendRecipient, WorldFlagIndex } from './context'
 import {
   BUILTIN_LABELS,
   COMMANDS,
@@ -146,6 +150,13 @@ class Linter {
   readonly restoreLabels: ByteString[] = []
   /** Labels #zap can disable in this program (own and targeting objects). */
   readonly zapLabels: ByteString[] = []
+  /**
+   * This program's own #zaps that reach it (no target, SELF, ALL, its own name;
+   * OTHERS when another stat runs this code, see collectZapRestore), with their ops (L91).
+   */
+  readonly ownZaps: OopMessage[] = []
+  /** Labels other programs on the board can #zap here (their target reaches this object and the #zap is not in code that never runs; L91). */
+  readonly otherZapLabels: ByteString[] = []
 
   constructor(
     code: ByteString,
@@ -162,24 +173,60 @@ class Linter {
     this.collectZapRestore()
   }
 
+  /**
+   * Collects the #zap / #restore words that reach this program (ZAP / RESTORE,
+   * OOP.PAS:702-724). An own `OTHERS:` word counts when another stat runs this
+   * same code: OTHERS visits that stat (OopIterateStat, OOP.PAS:228-236), and
+   * its Data is this very buffer (a copy bound in the file, BoardOpen,
+   * GAME.PAS:261-263; or one whose program opens with #bind to it,
+   * OOP.PAS:795-797), so the "'" or ":" is written into this code. The same
+   * word run by that copy reaches this stat as OTHERS too.
+   */
   private collectZapRestore(): void {
+    const shared = this.codeIsShared()
     const own = (m: OopMessage): boolean =>
-      m.target === null || m.target === 'SELF' || m.target === 'ALL' || (this.selfName !== null && m.target === this.selfName)
+      m.target === null ||
+      m.target === 'SELF' ||
+      m.target === 'ALL' ||
+      (this.selfName !== null && m.target === this.selfName) ||
+      (shared && m.target === 'OTHERS')
     for (const m of this.program.messages) {
       if (m.kind === 'restore' && own(m)) this.restoreLabels.push(m.label)
-      if (m.kind === 'zap' && own(m)) this.zapLabels.push(m.label)
+      if (m.kind === 'zap' && own(m)) {
+        this.zapLabels.push(m.label)
+        this.ownZaps.push(m)
+      }
     }
     if (!this.programs || this.executor === undefined) return
     for (const p of this.programs) {
       if (p.statIndex === 0 || p.owner === this.programs[this.executor]?.owner || p.code === '') continue
+      // A program that opens with #bind runs the bound code from its first tick (OOP.PAS:791-799), which is visited as
+      // its own owner's program: its own lines between the #bind and the first entry point never run (opsNeverRun).
+      const rebound = openingBindTarget(this.programs, p.statIndex) >= 0
       for (const m of p.program.messages) {
         if ((m.kind !== 'zap' && m.kind !== 'restore') || m.target === null) continue
         const reaches =
           m.target === 'ALL' || (m.target === 'OTHERS' && p.statIndex !== this.executor) || (this.selfName !== null && m.target === this.selfName)
         if (!reaches) continue
         ;(m.kind === 'zap' ? this.zapLabels : this.restoreLabels).push(m.label)
+        if (m.kind === 'zap' && !opsNeverRun(p.program, rebound).has(m.op)) this.otherZapLabels.push(m.label)
       }
     }
+  }
+
+  /**
+   * Whether another stat on the board runs this code: one bound to the same
+   * owner in the file, or one whose program opens with `#bind` to it
+   * (openingBindTarget). Either way its Data is this code's buffer.
+   */
+  private codeIsShared(): boolean {
+    const programs = this.programs
+    const executor = this.executor
+    if (!programs || executor === undefined) return false
+    const owner = programs[executor]?.owner
+    return programs.some(
+      (p) => p.statIndex !== 0 && p.statIndex !== executor && (p.owner === owner || programs[openingBindTarget(programs, p.statIndex)]?.owner === owner),
+    )
   }
 
   // -- output -----------------------------------------------------------------
@@ -473,10 +520,57 @@ class Linter {
       )
       return
     }
-    const r = resolveSend(this.programs, this.executor, h.link)
-    if (r.recipients.length === 0) {
+    const outcome = this.targetedSendOutcome(h.link)
+    if (outcome === 'noRecipient') {
+      // Only OTHERS can visit nobody (OopIterateStat starts at stat 1 and skips the executor, OOP.PAS:222, 228-236).
+      this.add('L84', h.linkFrom, h.linkTo, `'${target}:' reaches no stat: this is the only stat on the board besides the player, so this hyperlink does nothing.`)
+    } else if (outcome === 'noLabel') {
       this.add('L84', h.linkFrom + target.length + 1, h.linkTo, `No object reached by '${target}:' has a label :${show(label)}, so this hyperlink does nothing.`)
     }
+  }
+
+  /**
+   * Whether a targeted send (`target:label`, B context) can land on a label at
+   * run time (L65, L84). A stat whose program opens with `#bind <name>` holds
+   * the bound code's labels (resolveSendAfterBinds, OOP.PAS:791-799). A label a
+   * reached object holds only zapped counts when some program on the board
+   * restores it for that object, like the executor's own labels (03 §16.3).
+   * 'noRecipient' when the target visits no stat at all (OTHERS from the only
+   * stat besides the player): L84 reports it, L65 does not.
+   */
+  private targetedSendOutcome(word: ByteString): 'lands' | 'noLabel' | 'noRecipient' {
+    const programs = this.programs
+    const executor = this.executor
+    if (!programs || executor === undefined) return 'lands'
+    const r = resolveSendAfterBinds(programs, executor, word)
+    if (r.recipients.length > 0) return 'lands'
+    if (r.visited.length === 0) return 'noRecipient'
+    return resolveSend(programs, executor, word, true).recipients.some((z) => this.restoredFor(programs, z)) ? 'lands' : 'noLabel'
+  }
+
+  /**
+   * Whether some program on the board can #restore the zapped label at `z`
+   * (OOP.PAS:712-724, 03 §10.7): a restore whose word reaches that line, with a
+   * target that reaches the holder (ALL; OTHERS from another stat; the
+   * holder's name), or the holder's own code restoring itself (no target, SELF).
+   */
+  private restoredFor(programs: readonly BoardProgram[], z: SendRecipient): boolean {
+    const holder = programs[z.statIndex]
+    if (!holder) return false
+    return programs.some((p) => {
+      if (p.statIndex === 0 || p.code === '') return false
+      const sameCode = p.owner === holder.owner
+      return p.program.messages.some((m) => {
+        if (m.kind !== 'restore' || m.label === 'RESTART') return false
+        const t = m.target
+        const reaches =
+          t === 'ALL' ||
+          (t === 'OTHERS' && p.statIndex !== z.statIndex) ||
+          (t !== null && !SPECIAL_TARGETS.has(t) && t === holder.name) ||
+          (sameCode && (t === null || t === 'SELF'))
+        return reaches && findLabel(holder.code, m.label, true) === z.position
+      })
+    })
   }
 
   /** L16 / L65 / L84 / L85 for a send to this object's own label. */
@@ -585,10 +679,12 @@ class Linter {
         if (!k1 || !k2) break
         const firstEmpty = k1.element.word === '' && k1.elementId === E.BOARD_EDGE
         this.matchKindRules(k1, 'change')
+        // OopPlaceTile only recolours when the element is unchanged (OOP.PAS:426-427): no stat is removed
+        // or created (AddStat runs only for a different element, OOP.PAS:428-431).
+        const recolour = k1.elementId !== null && k2.elementId === k1.elementId
         // A bad first kind halts the line (the second is then read as empty); an empty first kind is reported once.
-        if (k1.elementId !== null && !(firstEmpty && k2.element.word === '')) this.placedKindRules(k2, 'change')
-        // OopPlaceTile only recolours when the element is unchanged (OOP.PAS:426-427): no stat is removed.
-        if (k1.elementId !== null && k2.elementId !== k1.elementId) this.changeRemovesStats(k1)
+        if (k1.elementId !== null && !(firstEmpty && k2.element.word === '')) this.placedKindRules(k2, 'change', recolour)
+        if (k1.elementId !== null && !recolour) this.changeRemovesStats(k1)
         break
       }
       case 'IF':
@@ -690,8 +786,12 @@ class Linter {
     return true
   }
 
-  /** Kinds that are placed: #put, #become, the second kind of #change. */
-  private placedKindRules(k: OopKind, cmd: 'put' | 'become' | 'change'): void {
+  /**
+   * Kinds that are placed: #put, #become, the second kind of #change.
+   * `recolourOnly`: a #change to the element it matches, which only recolours
+   * (no new stat, so no L54).
+   */
+  private placedKindRules(k: OopKind, cmd: 'put' | 'become' | 'change', recolourOnly = false): void {
     if (this.unknownKind(k, cmd) || this.emptyKind(k, cmd)) return
     const id = k.elementId as number
     if (k.colour && isFixedColour(id)) {
@@ -701,7 +801,7 @@ class Linter {
       this.add('L55', k.from, k.to, '#become object creates an object with no code and character 0: this program is lost.')
       return
     }
-    const note = SURPRISING_STATS.get(id)
+    const note = recolourOnly ? undefined : SURPRISING_STATS.get(id)
     if (note) this.add('L54', k.element.from, k.element.to, `#${cmd} ${k.element.word.toLowerCase()} ${note}.`)
   }
 
@@ -850,8 +950,7 @@ class Linter {
     }
     if (kind !== 'send' && kind !== 'jump') return
     if (label === 'RESTART') return
-    const r = resolveSend(this.programs, this.executor, word)
-    if (r.recipients.length === 0 && r.visited.length > 0) {
+    if (this.targetedSendOutcome(word) === 'noLabel') {
       this.add('L65', from + target.length + 1, from + word.length, `No object reached by '${target.toLowerCase()}:' has a label :${show(label.toLowerCase())}, so the send does nothing.`)
     }
   }
@@ -912,14 +1011,65 @@ class Linter {
       return
     }
     if (target !== null && !SPECIAL_TARGETS.has(target)) {
-      this.add('L58', a.from, a.from + target.length, `#${cmd} ${target.toLowerCase()}:… affects only the first object named ${target}, and may then ${cmd} a label :${target.toLowerCase()} in this object (engine bug).`)
-      this.targetRules(target, label, a.word, a.from, op.command === 'ZAP' ? 'zap' : 'restore')
+      this.namedZapRule(cmd, target, label, a.from)
+      this.targetRules(target, label, a.word, a.from, cmd)
       return
     }
     if (op.command === 'RESTORE' && target !== null) {
       this.add('L59', a.from, a.to, `#restore ${target.toLowerCase()}:… restores only the first zapped copy of :${label.toLowerCase()} in each object.`)
     }
     if (op.command === 'RESTORE' && target === null) this.restoreCopiesRule(label, a.from)
+  }
+
+  /**
+   * L58 (B): the `#zap name:label` / `#restore name:label` engine bug, only
+   * where it changes what happens (namedZapRecipients, OOP.PAS:217-301,
+   * 702-724). After the first match OopWord holds that object's name, so the
+   * loop's next OopFindLabel has no target and only searches this object, and
+   * only while the match's index is lower than this object's. Only objects
+   * with the name that hold the label count (OopFindLabel skips the others,
+   * `goto FindNextStat`, OOP.PAS:284-295); either form counts, since #zap and
+   * #restore toggle it at run time. Observable when (a) two or more of them
+   * have their own code (stats bound to one program share it, so zapping the
+   * first zaps it for all of them): only the first one is affected; (b) one of
+   * them comes before this object and this object has a label named after the
+   * target (':' for #zap, "'" for #restore), which is then hit too; or (c) for
+   * #restore, one of them has an exact 'name line, which the inner loop
+   * (OOP.PAS:723) restores too. No object with the name is L64's case.
+   */
+  private namedZapRule(cmd: 'zap' | 'restore', target: string, label: ByteString, from: number): void {
+    const programs = this.programs
+    const executor = this.executor
+    if (!programs || executor === undefined) return
+    // A stat whose program opens with #bind runs the bound code, and answers to its @name, from its first tick
+    // (openingBindTarget, OOP.PAS:791-799); OopIterateStat reads the name from that code (OOP.PAS:243-251).
+    const runtime = (i: number): BoardProgram | undefined => programs[openingBindTarget(programs, i)] ?? programs[i]
+    const named: number[] = []
+    for (let i = 1; i < programs.length; i++) {
+      const p = runtime(i)
+      if (p && p.code.length > 0 && p.name === target) named.push(i)
+    }
+    if (named.length === 0) return
+    const restore = cmd === 'restore'
+    const t = target.toLowerCase()
+    const holders = named.filter((i) => {
+      const code = runtime(i)?.code ?? ''
+      return findLabel(code, label) >= 0 || findLabel(code, label, true) >= 0
+    })
+    const owners = new Set(holders.map((i) => runtime(i)?.owner))
+    const several = owners.size > 1
+    const earlier = holders.filter((i) => i < executor)
+    const hitsSelf = earlier.length > 0 && findLabel(this.code, target, restore) >= 0
+    const exactName = restore && label !== target && holders.some((i) => findString(runtime(i)?.code ?? '', `${ZAPPED_LABEL_PREFIX}${target}\r`) >= 0)
+    if (!several && !hitsSelf && !exactName) return
+    const parts = [`#${cmd} ${t}:${show(label.toLowerCase())} affects only the first object named ${target} that has the label`]
+    if (several) parts[0] += ` (${named.length} objects have this name: stats ${named.join(', ')})`
+    if (hitsSelf) {
+      const which = earlier.length === 1 ? `stat ${earlier[0]}` : `one of stats ${earlier.join(', ')}`
+      parts.push(`when that is ${which}, which comes before this object, it then also ${restore ? 'restores' : 'zaps'} this object's own ${restore ? "'" : ':'}${t} label`)
+    }
+    if (exactName) parts.push(`it also restores an exact '${t} line in that object`)
+    this.add('L58', from, from + target.length, `${parts.join('; ')} (engine bug).`)
   }
 
   /** L60: exact 'label copies after the first that #restore skips because the next line starts with a letter or '_'. */
@@ -1025,7 +1175,7 @@ class Linter {
 
   private flowRules(): void {
     const steps = this.flowSteps()
-    this.unreachableRule()
+    this.unreachableRule(this.finalOps(steps))
     this.segmentRules(steps)
     steps.forEach((st, k) => {
       if (st.kind !== 'op' || st.op.type !== 'command') return
@@ -1058,13 +1208,116 @@ class Linter {
     return t === null || t === 'SELF' || t === 'ALL' || (this.selfName !== null && t === this.selfName)
   }
 
-  /** An unconditional jump to an existing label of this program (or RESTART). */
-  private definiteSelfJump(op: OopCommandOp): boolean {
-    if (op.command === 'RESTART') return true
-    if (!op.send || (op.command !== 'SEND' && op.command !== null)) return false
-    const t = op.send.target
-    if (!(t === null || t === 'SELF' || t === 'ALL' || (this.selfName !== null && t === this.selfName))) return false
-    return op.send.label === 'RESTART' || resolveLabel(this.program, op.send.label) !== undefined
+  /**
+   * The unconditional instructions after which nothing runs until the next
+   * entry point (L91): #end, #die, #become, #go with a (0,0) direction, the
+   * end of the program, #restart and self-sends that always land (flowEnd).
+   *
+   * A self-send falls through when no active label matches (OopSend returns
+   * false, so SEND leaves lineFinished alone, OOP.PAS:729-732, 487-515,
+   * 262-301). So when every label the word reaches can be zapped first, the
+   * send is not a dead end: ZZT's counted loop (several copies of :loop, then
+   * #zap loop / #send loop, which falls through once all are zapped). Which
+   * zaps can run first depends on which other sends are dead ends, so this
+   * takes the largest consistent set: it starts with every self-send final,
+   * then drops each send that some zap can defeat, counting only zaps outside
+   * the code the current set makes unreachable, until nothing changes.
+   * Dropping a send can only make code reachable again, which only adds zaps,
+   * so this ends. The result is sound: until a send left in the set first
+   * falls through, nothing the set makes unreachable has run, so only zaps
+   * outside that code can have run, and none of them can defeat the send.
+   * Starting with no self-send final instead misses two loops whose only zaps
+   * sit in each other's cut-off lines.
+   */
+  private finalOps(steps: readonly FlowStep[]): Set<OopOp> {
+    const final = new Set<OopOp>()
+    const sends: Array<{ readonly k: number; readonly op: OopOp; readonly label: ByteString }> = []
+    const stepOf = new Map<OopOp, number>()
+    steps.forEach((st, k) => {
+      if (st.kind !== 'op') return
+      const op = st.op
+      stepOf.set(op, k)
+      const end = flowEnd(op, this.program, this.selfName)
+      if (end === null) return
+      final.add(op)
+      if (end === 'send' && op.type === 'command' && op.send) sends.push({ k, op, label: op.send.label })
+    })
+    // This program's own zaps that can count (03 L91): not of RESTART, not undone at once (undoneAtOnce).
+    const shared = this.codeIsShared()
+    const own: Array<{ readonly j: number; readonly label: ByteString }> = []
+    for (const m of this.ownZaps) {
+      const j = stepOf.get(m.op)
+      if (j === undefined || m.label === 'RESTART' || this.undoneAtOnce(steps, j, m, shared)) continue
+      own.push({ j, label: m.label })
+    }
+    // Per active label that no other program's zap can reach: the steps of the own zaps that can (built once).
+    // Zaps from other programs whose target reaches this object count unless they sit where their own program never
+    // runs (opsNeverRun; ZAP, OOP.PAS:702-710).
+    const zapsOf: number[][] = []
+    const labelOf: OopLabel[] = []
+    for (const l of this.program.labels) {
+      if (l.crPos < 0 || this.otherZapLabels.some((z) => z !== 'RESTART' && labelTextMatches(l.text, z))) continue
+      labelOf.push(l)
+      zapsOf.push(own.filter((z) => labelTextMatches(l.text, z.label)).map((z) => z.j))
+    }
+    // A send lands while some label it reaches has no own zap that can run before it: each zap is either unreachable
+    // or in the send's own tail (the lines up to the next entry point run only after the send fell through, so they
+    // cannot be what makes it fall through). Checked lazily, stopping at the first zap that can run.
+    const checks = sends.map((s) => {
+      let tailEnd = s.k + 1
+      while (tailEnd < steps.length && steps[tailEnd]?.kind !== 'label') tailEnd++
+      const entries: number[][] = []
+      labelOf.forEach((l, i) => {
+        if (labelTextMatches(l.text, s.label)) entries.push(zapsOf[i] ?? [])
+      })
+      return { op: s.op, k: s.k, tailEnd, entries }
+    })
+    for (let changed = true; changed; ) {
+      changed = false
+      const dead = deadSteps(steps, final)
+      for (const c of checks) {
+        if (!final.has(c.op) || c.entries.some((js) => js.every((j) => dead[j] || (j > c.k && j < c.tailEnd)))) continue
+        final.delete(c.op)
+        changed = true
+      }
+    }
+    return final
+  }
+
+  /**
+   * Whether the #zap `m` at step `j` is directly followed (only text, blank
+   * lines and labels between) by an unconditional #restore of the same word in
+   * this object (no target, SELF or ALL), and that #restore must turn back the
+   * very line the #zap hit, so the pair changes nothing. The #restore turns
+   * back the first zapped line the word matches (OOP.PAS:712-724), so this
+   * holds only when no "'" line in the program matches the word and no other
+   * zap that reaches this object (own or another program's, other pairs
+   * included) matches a label the word matches: then every line the word
+   * matches stays active. The #zap itself must zap one line only: no target or
+   * SELF, or any target when no other stat runs this code (`shared`, see
+   * codeIsShared). On shared code `#zap all:` / `others:` zaps a line for each
+   * stat that runs it (the ZAP loop, OOP.PAS:702-710), and one #restore turns
+   * back only one of them (plus exact 'word lines).
+   */
+  private undoneAtOnce(steps: readonly FlowStep[], j: number, m: OopMessage, shared: boolean): boolean {
+    const label = m.label
+    if (shared && m.target !== null && m.target !== 'SELF') return false
+    let restored = false
+    for (let i = j + 1; i < steps.length; i++) {
+      const st = steps[i]
+      if (!st || st.kind === 'label') continue
+      const op = st.op
+      if (op.type === 'text' || op.type === 'blank') continue
+      if (op.type !== 'command' || op.command !== 'RESTORE' || op.conditional || !op.send) return false
+      const t = op.send.target
+      restored = op.send.label === label && (t === null || t === 'SELF' || t === 'ALL')
+      break
+    }
+    if (!restored) return false
+    if (this.program.comments.some((c) => labelTextMatches(c.text, label))) return false
+    const lines = this.program.labels.filter((l) => labelTextMatches(l.text, label))
+    const others = [...this.otherZapLabels, ...this.ownZaps.filter((o) => o !== m).map((o) => o.label)]
+    return !others.some((z) => z !== 'RESTART' && lines.some((l) => labelTextMatches(l.text, z)))
   }
 
   private endsTurn(op: OopOp): 'always' | 'maybe' | 'never' {
@@ -1087,8 +1340,8 @@ class Linter {
     }
   }
 
-  /** L91: lines after an instruction that never falls through, up to the next entry point. */
-  private unreachableRule(): void {
+  /** L91: lines after an instruction that never falls through (`final`, see finalOps), up to the next entry point. */
+  private unreachableRule(final: ReadonlySet<OopOp>): void {
     let dead = false
     let run: OopLine[] = []
     const flush = (): void => {
@@ -1117,14 +1370,7 @@ class Linter {
         if (line.ops.some((op) => op.type !== 'blank')) run.push(line)
         continue
       }
-      for (const op of line.ops) {
-        if (op.conditional) continue
-        if (op.type === 'end') dead = true
-        if (op.type !== 'command' || op.failed) continue
-        const c = op.command
-        if (c === 'END' || c === 'DIE' || c === 'BECOME' || this.definiteSelfJump(op)) dead = true
-        if (c === 'GO' && op.direction?.zero === 'always') dead = true
-      }
+      if (line.ops.some((op) => final.has(op))) dead = true
     }
     flush()
   }
@@ -1221,8 +1467,19 @@ class Linter {
     }
   }
 
-  /** L69: #lock followed by a halt with no #unlock on the way. */
+  /**
+   * L69: #lock followed by a halt with no #unlock on the way. #die, #become and
+   * #endgame (Health := 0, the game ends: OOP.PAS:695-696) on the path make the
+   * lock moot, unless a #give health later in the same turn revives the player
+   * (revivedAfter). A lock blocks every send but the object's own (OopSend,
+   * OOP.PAS:507-513): the player's touch and shots, the engine's other messages
+   * (lockedEngineLabels) and other objects. When it only stops touch and shots
+   * from re-triggering it (no other program on the board sends to it and it has
+   * no handler for another engine message), it is the deliberate one-shot
+   * idiom, so the finding drops to STYLE.
+   */
   private lockRule(steps: readonly FlowStep[], k: number, lock: OopCommandOp): void {
+    let stop = 'The program ends while the object is still locked'
     for (let j = k + 1; j < steps.length; j++) {
       const st = steps[j]
       if (!st || st.kind !== 'op') continue
@@ -1233,12 +1490,91 @@ class Linter {
       if (op.command === 'UNLOCK' || this.mayJumpSelf(op)) return
       if (op.conditional) continue
       if (op.command === 'DIE' || op.command === 'BECOME') return
+      if (op.command === 'ENDGAME' && !this.revivedAfter(steps, j)) return
       if (op.command === 'END') {
-        this.add('L69', lock.from, lock.to, `The object stops at #end (line ${op.line + 1}) while still locked: nothing can send it a label again.`)
-        return
+        stop = `The object stops at #end (line ${op.line + 1}) while still locked`
+        break
       }
     }
-    this.add('L69', lock.from, lock.to, 'The program ends while the object is still locked: nothing can send it a label again.')
+    const engine = this.lockedEngineLabels()
+    if (engine.length === 0 && this.sentToByOthers() === false) {
+      this.add('L69', lock.from, lock.to, `${stop}: the player's touch and shots can never trigger it again. No other object on this board sends to it, so this reads as a deliberate one-shot.`, { severity: 'style' })
+      return
+    }
+    const handlers =
+      engine.length === 0
+        ? ''
+        : ` Its ${engine.join(' and ')} handler${engine.length > 1 ? 's' : ''} can never run again either: the engine's messages respect the lock.`
+    this.add('L69', lock.from, lock.to, `${stop}: nothing can send it a label again.${handlers}`)
+  }
+
+  /**
+   * Active labels for the engine messages a lock blocks besides TOUCH and SHOT:
+   * ENERGIZE (OopSend(0, 'ALL:ENERGIZE'), ELEMENTS.PAS:723: statId 0 is never
+   * the receiver, so the P2 test at OOP.PAS:508 applies), BOMBED (negative
+   * statId, ELEMENTS.PAS:1282) and, when the object can walk, THUD (negative
+   * statId, ELEMENTS.PAS:944). 03 §10.4, §10.6.
+   */
+  private lockedEngineLabels(): string[] {
+    const out: string[] = []
+    for (const name of ['ENERGIZE', 'BOMBED', 'THUD']) {
+      if (resolveLabel(this.program, name) === undefined) continue
+      if (name === 'THUD' && !this.mayWalk()) continue
+      out.push(`:${name.toLowerCase()}`)
+    }
+    return out
+  }
+
+  /** Whether the object can be walking: a #walk whose direction is not always (0,0) (OOP.PAS:631-634), or (B) a step already stored in its stat. */
+  private mayWalk(): boolean {
+    const stat = contextStat(this.ctx)
+    if (stat && (stat.stepX !== 0 || stat.stepY !== 0)) return true
+    return this.program.ops.some((op) => op.type === 'command' && op.command === 'WALK' && op.direction?.valid === true && op.direction.zero !== 'always')
+  }
+
+  /**
+   * Whether a #give health can run after the #endgame at step `k` in the same
+   * turn. #endgame only sets Health := 0 (OOP.PAS:695-696); the game ends when
+   * the player's tick finds Health <= 0 (ELEMENTS.PAS:1340), so a #give health
+   * before that keeps play going.
+   */
+  private revivedAfter(steps: readonly FlowStep[], k: number): boolean {
+    for (let j = k + 1; j < steps.length; j++) {
+      const st = steps[j]
+      if (!st || st.kind !== 'op') continue
+      const op = st.op
+      if (op.type === 'command' && op.command === 'GIVE' && op.arg?.word === 'HEALTH' && (op.value?.value ?? 0) > 0) return true
+      if (op.type === 'end') return false
+      if (!op.conditional && (this.endsTurn(op) === 'always' || (op.type === 'command' && this.mayJumpSelf(op)))) return false
+    }
+    return false
+  }
+
+  /**
+   * Whether another stat on the board sends to this object (#send, #name:label,
+   * hyperlinks) with a target that reaches it: its name, ALL or OTHERS.
+   * A stat whose program opens with #bind sends what the bound code sends
+   * (openingBindTarget, OOP.PAS:791-799), plus what its own lines after a label
+   * send (a send can reach that label before the bind runs; opsNeverRun).
+   * Undefined without board context.
+   */
+  private sentToByOthers(): boolean | undefined {
+    const programs = this.programs
+    const executor = this.executor
+    if (!programs || executor === undefined) return undefined
+    return programs.some((p) => {
+      if (p.statIndex === 0 || p.statIndex === executor) return false
+      const bound = programs[openingBindTarget(programs, p.statIndex)]
+      const dead = opsNeverRun(p.program, bound !== undefined)
+      const messages = bound ? [...bound.program.messages, ...p.program.messages.filter((m) => !dead.has(m.op))] : p.program.messages
+      return (
+        messages.some(
+          (m) =>
+            (m.kind === 'send' || m.kind === 'jump' || m.kind === 'hyperlink') &&
+            (m.target === 'ALL' || m.target === 'OTHERS' || (this.selfName !== null && m.target === this.selfName)),
+        )
+      )
+    })
   }
 
   /** L70: commands that still run after #endgame in the same turn. */
@@ -1288,6 +1624,90 @@ class Linter {
 }
 
 type FlowStep = { readonly kind: 'label'; readonly line: OopLine } | { readonly kind: 'op'; readonly op: OopOp }
+
+/**
+ * How an op ends the flow (L91): 'always' when, run unconditionally, it never
+ * goes on to the next instruction (#end, #die, #become, #restart, #go with a
+ * (0,0) direction, the end of the program, a self-send of RESTART, and a bare
+ * `#label` jump to a label the program has: it lands, or with every copy
+ * zapped it is a "Bad command" that stops the object, since the word has no
+ * ':' (OopError sets DataPos := -1, OOP.PAS:40-47, 800-807)); 'send' for an
+ * unconditional `#send` or a targeted jump (`#self:x`, `#all:x`, `#<own
+ * name>:x`) to a label the program has, which lands unless every copy can be
+ * zapped first, then falls through (Linter.finalOps); null otherwise.
+ */
+function flowEnd(op: OopOp, program: Program, selfName: string | null): 'always' | 'send' | null {
+  if (op.conditional) return null
+  if (op.type === 'end') return 'always'
+  if (op.type !== 'command' || op.failed) return null
+  const c = op.command
+  if (c === 'END' || c === 'DIE' || c === 'BECOME' || c === 'RESTART' || (c === 'GO' && op.direction?.zero === 'always')) return 'always'
+  if (!op.send || (c !== 'SEND' && c !== null)) return null
+  const t = op.send.target
+  if (!(t === null || t === 'SELF' || t === 'ALL' || (selfName !== null && t === selfName))) return null
+  if (op.send.label === 'RESTART') return 'always'
+  if (resolveLabel(program, op.send.label) === undefined) return null
+  return c === null && t === null ? 'always' : 'send'
+}
+
+const NEVER_RUN_CACHE = new WeakMap<Program, ReadonlySet<OopOp>>()
+const NEVER_RUN_REBOUND_CACHE = new WeakMap<Program, ReadonlySet<OopOp>>()
+
+/**
+ * The ops of another program on the board that never run, whatever the board
+ * does: those after an instruction that never goes on (flowEnd 'always') with
+ * no label and no "'" line before them (any "'" line counts as an entry
+ * point, since a #restore may turn it into a label, OOP.PAS:712-724). Its
+ * #sends and targeted self-jumps are left out: whether they land depends on
+ * zaps from the whole board (a bare jump never goes on, see flowEnd). L91
+ * does not count that program's #zaps there. `rebound`: the program opens with
+ * a #bind that lands (openingBindTarget), so that opening #bind ends the flow
+ * too: from then on the stat runs the bound code
+ * (OOP.PAS:791-799). Its own lines after a label still count, since a send
+ * may reach that label before the stat's first tick (OopSend sets DataPos,
+ * OOP.PAS:507-513) and the #bind then never runs.
+ */
+function opsNeverRun(program: Program, rebound = false): ReadonlySet<OopOp> {
+  const cache = rebound ? NEVER_RUN_REBOUND_CACHE : NEVER_RUN_CACHE
+  const cached = cache.get(program)
+  if (cached) return cached
+  const selfName = program.name?.word ?? null
+  const out = new Set<OopOp>()
+  let alive = true
+  // Only the opening #bind: the first command, before any label. A later #bind may fall through (conditional, or no
+  // stat with the name: OOP.PAS:791-799).
+  let opening = rebound
+  for (const line of program.lines) {
+    if (line.kind === 'label' || line.kind === 'comment') {
+      if (line.kind === 'label') opening = false
+      alive = true
+      continue
+    }
+    for (const op of line.ops) {
+      if (!alive) out.add(op)
+      else if (flowEnd(op, program, selfName) === 'always' || (opening && op.type === 'command' && op.command === 'BIND')) alive = false
+      if (op.type === 'command') opening = false
+    }
+  }
+  cache.set(program, out)
+  return out
+}
+
+/** Per flow step: true when it can never run, because an op in `final` comes first with no entry point between (L91). */
+function deadSteps(steps: readonly FlowStep[], final: ReadonlySet<OopOp>): boolean[] {
+  const dead: boolean[] = []
+  let alive = true
+  for (const st of steps) {
+    if (st.kind === 'label') {
+      alive = true
+      dead.push(false)
+      continue
+    }
+    dead.push(!alive)
+    if (alive && final.has(st.op)) alive = false
+  }
+  return dead
+}
 
 function applySuppressions(diags: OopDiagnostic[], suppressions: readonly OopSuppression[] | undefined): OopDiagnostic[] {
   if (!suppressions || suppressions.length === 0) return diags

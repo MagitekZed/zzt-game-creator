@@ -260,17 +260,36 @@ describe('element IDs (01 §9; 04 E-ID-1/2)', () => {
 })
 
 describe('stat positions (01 §4.7 message timer; 04 S-POS)', () => {
-  it('a stat at (0,0) is kept and reported as the message timer', () => {
+  it('a stat at (0,0) is kept and reported as the message timer, at info level (ZZT writes it itself; harmless)', () => {
     const block = boardBlock({ stats: [{}, { x: 0, y: 0, p2: 5 }] })
     const { board, issues } = parseBoardBlock(block)
     expect(board.stats[1]).toMatchObject({ x: 0, y: 0, p2: 5 })
-    expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_MESSAGE_TIMER, severity: 'warning', stat: 1 })])
+    expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_MESSAGE_TIMER, severity: 'info', stat: 1 })])
+    // Nothing a "problems ZZT may trip on" notice would count (error or warning).
+    expect(issues.filter((i) => i.severity !== 'info')).toEqual([])
     expectRoundTrips(block, board)
   })
 
-  it('a stat outside the board is reported', () => {
+  it('a stat outside the board is reported as an error', () => {
     const { issues } = parseBoardBlock(boardBlock({ stats: [{}, { x: 61, y: 3 }] }))
-    expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_OUT_OF_BOARD, stat: 1 })])
+    expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_OUT_OF_BOARD, severity: 'error', stat: 1 })])
+  })
+
+  it('stat 0 at (0,0) is not the message timer (DisplayMessage only adds a new stat): it stays an out-of-board error', () => {
+    const { issues } = parseBoardBlock(boardBlock({ stats: [{ x: 0, y: 0 }] }))
+    expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_OUT_OF_BOARD, severity: 'error', stat: 0 })])
+  })
+
+  it('only exactly (0,0) is the message timer: other edge-ring positions stay out-of-board errors', () => {
+    for (const [x, y] of [
+      [0, 1],
+      [1, 0],
+      [0, 26],
+      [61, 0],
+    ] as const) {
+      const { issues } = parseBoardBlock(boardBlock({ stats: [{}, { x, y }] }))
+      expect(issues).toEqual([expect.objectContaining({ code: ISSUE.STAT_OUT_OF_BOARD, severity: 'error', stat: 1 })])
+    }
   })
 })
 

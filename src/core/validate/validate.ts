@@ -3,15 +3,16 @@
  *
  * Board results are memoized per Board object (boards are immutable) together
  * with everything else they read: the board index, the number of boards, the
- * other boards a passage or exit refers to, the options, and the world torch
- * facts for R-DARK-2. Re-validating a world after one edit therefore re-checks
+ * other boards a passage or exit refers to, the options, the world torch
+ * facts for R-DARK-2 and, for board 0, whether play can enter it
+ * (P-PASS-4/5). Re-validating a world after one edit therefore re-checks
  * only the edited board and boards that refer to it.
  */
 
 import type { Board, World } from '../model'
 import { checkBoard } from './board'
 import { checkWorld } from './world'
-import { boardHasTorchSource } from './util'
+import { boardEntersTitle, boardHasTorchSource } from './util'
 import { resolveOptions } from './types'
 import type { BoardCheckContext, Diagnostic, ResolvedOptions, ValidateOptions } from './types'
 
@@ -26,7 +27,15 @@ interface CacheEntry {
   readonly optsKey: string
   readonly deps: ReadonlyArray<readonly [number, Board]>
   readonly torch: TorchFacts | undefined
+  /** ctx.titleEnterable() as read by the check, or undefined when it was not read. */
+  readonly title: boolean | undefined
   readonly diags: readonly Diagnostic[]
+}
+
+/** The world facts a board check may read lazily (each computed at most once per validation run). */
+interface WorldFacts {
+  readonly torch: () => TorchFacts
+  readonly title: () => boolean
 }
 
 const MAX_ENTRIES_PER_BOARD = 4
@@ -41,7 +50,7 @@ function freeze(d: Diagnostic): Diagnostic {
   return Object.freeze(d)
 }
 
-function boardDiagnostics(world: World, index: number, opts: ResolvedOptions, torchOf: () => TorchFacts): readonly Diagnostic[] {
+function boardDiagnostics(world: World, index: number, opts: ResolvedOptions, facts: WorldFacts): readonly Diagnostic[] {
   const board = world.boards[index]
   if (board === undefined) {
     throw new RangeError(`board ${index} does not exist (the world has boards 0..${world.boards.length - 1})`)
@@ -55,7 +64,8 @@ function boardDiagnostics(world: World, index: number, opts: ResolvedOptions, to
         e.boardCount === world.boards.length &&
         e.optsKey === key &&
         e.deps.every(([i, b]) => world.boards[i] === b) &&
-        (e.torch === undefined || sameTorch(e.torch, torchOf()))
+        (e.torch === undefined || sameTorch(e.torch, facts.torch())) &&
+        (e.title === undefined || e.title === facts.title())
       ) {
         return e.diags
       }
@@ -63,6 +73,7 @@ function boardDiagnostics(world: World, index: number, opts: ResolvedOptions, to
   }
   const deps = new Map<number, Board>()
   let torch: TorchFacts | undefined
+  let title: boolean | undefined
   const ctx: BoardCheckContext = {
     world,
     index,
@@ -73,12 +84,16 @@ function boardDiagnostics(world: World, index: number, opts: ResolvedOptions, to
       return b
     },
     torchContext(): TorchFacts {
-      torch = torchOf()
+      torch = facts.torch()
       return torch
+    },
+    titleEnterable(): boolean {
+      title = facts.title()
+      return title
     },
   }
   const diags = Object.freeze(checkBoard(ctx).map(freeze))
-  const entry: CacheEntry = { index, boardCount: world.boards.length, optsKey: key, deps: [...deps.entries()], torch, diags }
+  const entry: CacheEntry = { index, boardCount: world.boards.length, optsKey: key, deps: [...deps.entries()], torch, title, diags }
   const list = entries ?? []
   list.unshift(entry)
   if (list.length > MAX_ENTRIES_PER_BOARD) list.length = MAX_ENTRIES_PER_BOARD
@@ -90,11 +105,19 @@ function sameTorch(a: TorchFacts, b: TorchFacts): boolean {
   return a.startTorches === b.startTorches && a.anySource === b.anySource
 }
 
-function torchFactsGetter(world: World): () => TorchFacts {
-  let memo: TorchFacts | undefined
-  return () => {
-    memo ??= { startTorches: world.info.torches, anySource: world.boards.some(boardHasTorchSource) }
-    return memo
+function worldFacts(world: World): WorldFacts {
+  let torch: TorchFacts | undefined
+  let title: boolean | undefined
+  return {
+    torch: () => {
+      torch ??= { startTorches: world.info.torches, anySource: world.boards.some(boardHasTorchSource) }
+      return torch
+    },
+    // Board 0 is entered in play when play starts there or another board leads to it (types.ts titleEnterable).
+    title: () => {
+      title ??= world.info.currentBoard === 0 || world.boards.some((b, i) => i > 0 && boardEntersTitle(b))
+      return title
+    },
   }
 }
 
@@ -105,15 +128,15 @@ function torchFactsGetter(world: World): () => TorchFacts {
  * @throws RangeError when `boardIndex` does not exist.
  */
 export function validateBoard(world: World, boardIndex: number, opts: ValidateOptions = {}): Diagnostic[] {
-  return [...boardDiagnostics(world, boardIndex, resolveOptions(opts), torchFactsGetter(world))]
+  return [...boardDiagnostics(world, boardIndex, resolveOptions(opts), worldFacts(world))]
 }
 
 /** Every diagnostic of the world: world-level rules first, then each board in index order. */
 export function validateWorld(world: World, opts: ValidateOptions = {}): Diagnostic[] {
   const o = resolveOptions(opts)
   const out: Diagnostic[] = checkWorld(world, o).map(freeze)
-  const torchOf = torchFactsGetter(world)
-  for (let i = 0; i < world.boards.length; i++) out.push(...boardDiagnostics(world, i, o, torchOf))
+  const facts = worldFacts(world)
+  for (let i = 0; i < world.boards.length; i++) out.push(...boardDiagnostics(world, i, o, facts))
   return out
 }
 

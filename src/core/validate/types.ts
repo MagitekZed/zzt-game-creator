@@ -215,4 +215,11 @@ export interface BoardCheckContext {
   boardAt(i: number): Board | undefined
   /** World facts used by R-DARK-2 (records a dependency). */
   torchContext(): { readonly startTorches: number; readonly anySource: boolean }
+  /**
+   * Whether board 0 can be entered in play, so a player can touch its passages (P-PASS-4/5; records a
+   * dependency): play starts there (CurrentBoard = 0), or another board has a passage to 0 or a program that
+   * can create one. Otherwise board 0 is only the title screen, where stat 0 is the Monitor (GAME.PAS
+   * GameTitleLoop L1610–1645).
+   */
+  titleEnterable(): boolean
 }

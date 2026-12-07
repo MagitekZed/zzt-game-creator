@@ -136,6 +136,21 @@ export function checkPlayer(bi: number, s: Stat, tileOf: (x: number, y: number) 
   }
 }
 
+/**
+ * S-STACK-1: what the stat left behind becomes when `mover` leaves the shared tile first and its saved Under
+ * (`under`) comes back. A statted Under (a creature, an object, a passage, …) makes the other stat that element;
+ * anything else leaves it an orphan (S-ORPHAN-1).
+ */
+function stackLeftBehind(mover: number, under: number, stayer: number, tile: number): string {
+  const label = elementLabel(under)
+  if (elementUsesStatSafe(under)) {
+    return under === tile
+      ? `if stat ${mover} leaves first, its Under is ${article(label)}, so stat ${stayer} carries on as ${article(label)}`
+      : `if stat ${mover} leaves first, its Under is ${article(label)}, so stat ${stayer} starts behaving as ${article(label)}`
+  }
+  return `if stat ${mover} leaves first, stat ${stayer} is left on ${article(label)} tile as an orphan that does nothing`
+}
+
 export function checkStatPosition(
   board: Board,
   s: Stat,
@@ -152,7 +167,7 @@ export function checkStatPosition(
       'S-POS-2',
       'autofix',
       `Stat ${i} is a leftover message timer at (0,0).`,
-      'ZZT adds this stat while a message flashes at the bottom of the screen and saves it if the board is closed meanwhile. In a world file it lingers until the next message, or re-shows an old message once. The fix removes it and clears the stored message.',
+      'ZZT adds this stat while a message flashes at the bottom of the screen and saves it if the board is closed meanwhile. It is harmless: it ticks by the element in tile (0,0), which loading a board never resets, so it stays inert until the next message on this board removes it, unless the player arrives while a timer from another board\'s message is still in that tile; then it flashes the board\'s stored message once more and removes itself (ELEMENTS.PAS ElementMessageTimerTick). The fix removes it and clears the stored message.',
       loc,
       'stat-remove-message-timer',
     )
@@ -185,11 +200,16 @@ export function checkStatPosition(
         loc,
       )
     } else {
+      // Each stat ticks as the element on its tile (GamePlayLoop L1573). MoveStat and RemoveStat put the leaving stat's
+      // own Under back (GAME.PAS L1006–1027, L945), so the stat left behind becomes whatever that Under is.
+      const lower = board.stats[first] as Stat
       add(
         'S-STACK-1',
         'warn',
         `Stats ${first} and ${i} share the tile ${at(s.x, s.y)}.`,
-        `ZZT finds stats by position and always gets the lowest index, so stat ${i} still ticks but can never be touched, shot or edited in ZZT's editor. When either one moves or dies, the other is left on the restored floor as an orphan.`,
+        `ZZT finds stats by position and always gets the lowest index, so stat ${i} still ticks as the tile's element but can never be touched, shot or edited in ZZT's editor. ` +
+          `When one of them moves away or is removed, ZZT puts back that stat's saved Under tile, and the one left behind runs as whatever that tile is: ` +
+          `${stackLeftBehind(i, s.underElement, first, tile)}; ${stackLeftBehind(first, lower.underElement, i, tile)}.`,
         loc,
       )
     }

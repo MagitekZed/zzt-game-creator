@@ -292,7 +292,7 @@ function checkInfo(board: Board, bi: number, add: Add): void {
       'B-INFO-1',
       'warn',
       'The board has no title.',
-      'Titles appear in board lists (passage and exit destinations, the board switcher), here and in ZZT\'s own editor, which never creates an untitled board.',
+      'Titles are never shown in play, only in board lists (passage and exit destinations, the board switcher), here and in ZZT\'s own editor, whose board lists show an untitled board as a blank line. ZZT\'s editor insists on a title only for a new board: its Clear board command leaves the board untitled (EDITOR.PAS L762–767 → GAME.PAS BoardCreate L282), and so does an empty answer to its "New title for board" prompt (EDITOR.PAS L301–303).',
     )
   }
 
@@ -329,11 +329,22 @@ function checkInfo(board: Board, bi: number, add: Add): void {
       'board-message-clear',
     )
   } else if (info.message !== '') {
+    // When the stored message actually shows: a saved timer (S-POS-2) ticks by the element in tile (0,0), which BoardOpen
+    // never reloads (GAME.PAS L216–268), so only if a timer left there by another board's message is still in place.
+    const hasTimer = board.stats.some((s, i) => i > 0 && s.x === 0 && s.y === 0)
     add(
       'B-INFO-6',
       'autofix',
       'The board has a leftover flashing message.',
-      'This is the text of a message that was on screen when the board was saved. Only a message-timer stat at (0,0) shows it (ElementMessageTimerTick); without one it is never displayed and the next message replaces it. World files should leave it empty.',
+      hasTimer
+        ? 'This is the text of a message that was on screen when the board was saved, together with its message-timer stat at (0,0). ' +
+            'That timer shows the text again only if tile (0,0), which loading a board never resets, still holds a message timer when the player arrives: ' +
+            'that happens after leaving a board while its message was flashing (ElementMessageTimerTick; GAME.PAS DisplayMessage, BoardOpen). ' +
+            'Then the text flashes for the timer\'s remaining time; otherwise the timer stays inert and the next message replaces both. ' +
+            (bi === 0 ? 'On the title screen ZZT removes the timer before it ever ticks (GamePlayLoop L1503–1506). ' : '') +
+            'World files should leave it empty.'
+        : 'This is the text of a message that was on screen when the board was saved. Only a message-timer stat at (0,0) displays it ' +
+            '(ElementMessageTimerTick), and this board has none, so ZZT never shows it; the next message replaces it. World files should leave it empty.',
       {},
       'board-message-clear',
     )

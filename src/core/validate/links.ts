@@ -50,6 +50,9 @@ export function checkPassages(ctx: BoardCheckContext, board: Board, add: Add): v
         loc,
       )
     }
+    // On the title screen stat 0 is the Monitor, which never touches a passage (GAME.PAS GameTitleLoop L1610–1645), so
+    // where a board-0 passage lands matters only if play can enter board 0 (like checkExits' board-0 exemption).
+    if (bi === 0 && !ctx.titleEnterable()) continue
     const targetIndex = dest < n ? dest : bi
     const target = targetIndex === bi ? board : ctx.boardAt(targetIndex)
     if (target === undefined || target.parseError !== undefined) continue
